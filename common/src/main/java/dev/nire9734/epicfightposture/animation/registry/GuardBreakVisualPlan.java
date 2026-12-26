@@ -9,6 +9,10 @@ import java.util.*;
  */
 final class GuardBreakVisualPlan {
     static final int MAX_KEYS=8192;
+    // Long native execution pairs have denser tracks than guard break. Keep a
+    // distinct finite cap, shared by all server/client pair proof and plan gates.
+    static final int MAX_PAIRED_KEYS=32768;
+    static int keyBudget(boolean paired){return paired?MAX_PAIRED_KEYS:MAX_KEYS;}
     private static final double MAX_DELTA=.15, AXIS_EPS=.0001, MIN_MOVEMENT=1e-5;
     private static final double PAIRED_TOTAL_DELTA=.05;
     private final Map<String,Double> ratios;
@@ -50,7 +54,7 @@ final class GuardBreakVisualPlan {
         for(var entry:clip.tracks().entrySet()){
             String name=entry.getKey();
             keys+=entry.getValue().size();
-            if(keys>MAX_KEYS)return reject("KEY_BUDGET");
+            if(keys>keyBudget(paired))return reject("KEY_BUDGET");
             var x=a.node(name); var y=b.node(name);
             if(x==null||y==null)return reject("UNKNOWN_SOURCE_TRACK:"+name);
             if(x.parent()==null){nativeTracks.put(name,"ROOT_NATIVE");continue;}

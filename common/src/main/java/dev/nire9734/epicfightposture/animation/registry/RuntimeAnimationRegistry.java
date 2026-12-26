@@ -298,7 +298,7 @@ public final class RuntimeAnimationRegistry {
                     bounded=false;failure="MISSING_SHEET_OR_KEYS:"+entry.getKey();break;
                 }
                 keys+=sheet.getKeyframes().length;
-                if(keys>GuardBreakVisualPlan.MAX_KEYS){
+                if(keys>GuardBreakVisualPlan.keyBudget(true)){
                     bounded=false;failure="KEY_BUDGET:"+keys;break;
                 }
             }

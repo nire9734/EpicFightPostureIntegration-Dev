@@ -33,6 +33,26 @@ class GuardBreakVisualPlanTest {
         assertTrue(guard.allowedTotal(.075));
         assertFalse(pair.ratios().containsKey("root"));
     }
+    @Test void densePairedClipsUseSeparateFiniteKeyBudget(){
+        var s=rig(1,1);var target=rig(1.5f,1);
+        int limit=GuardBreakVisualPlan.keyBudget(true);
+        assertEquals(8192,GuardBreakVisualPlan.keyBudget(false));
+        assertEquals(32768,limit);
+        assertTrue(limit<PoseRetargeter.MAX_KEYS);
+        var dense=new ArrayList<PoseRetargeter.Key>();
+        for(int i=0;i<=limit;i++)
+            dense.add(new PoseRetargeter.Key(i/(float)limit,new SkeletonVec3(.1f,0,0),
+                    SkeletonQuat.IDENTITY,new SkeletonVec3(1,1,1)));
+        var within=new PoseRetargeter.Clip(s.fingerprint(),1,
+                Map.of("arm",dense.subList(0,limit)));
+        assertEquals("KEY_BUDGET",GuardBreakVisualPlan.assess(s,target,within).reason());
+        var pair=GuardBreakVisualPlan.assessPaired(s,target,within);
+        assertTrue(pair.plan().isPresent(),pair.reason());
+        assertTrue(pair.plan().orElseThrow().allowedTotal(.05));
+        assertFalse(pair.plan().orElseThrow().allowedTotal(.051));
+        var over=new PoseRetargeter.Clip(s.fingerprint(),1,Map.of("arm",dense));
+        assertEquals("KEY_BUDGET",GuardBreakVisualPlan.assessPaired(s,target,over).reason());
+    }
     @Test void onlyMeasuredTranslationWithBoundedRatioIsSelected(){
         var source=rig(1,1);var target=rig(1.5f,.75f);var clip=clip(source,.1f);
         var plan=GuardBreakVisualPlan.prepare(source,target,clip).orElseThrow();

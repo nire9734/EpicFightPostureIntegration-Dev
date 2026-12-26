@@ -56,7 +56,7 @@ final class ClientPairVisualCorrection {
             for(var sheet:raw.getJointTransforms().values()){
                 if(sheet==null||sheet.getKeyframes()==null){bounded=false;break;}
                 keys+=sheet.getKeyframes().length;
-                if(keys>GuardBreakVisualPlan.MAX_KEYS){bounded=false;break;}
+                if(keys>GuardBreakVisualPlan.keyBudget(true)){bounded=false;break;}
             }
             if(bounded){
                 var inspected=EpicFightClipAdapter.inspect(EpicFightSkeletonReader.inspect(rig).fingerprint(),raw);
