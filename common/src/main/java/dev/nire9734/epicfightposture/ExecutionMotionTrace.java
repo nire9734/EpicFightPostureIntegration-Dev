@@ -7,6 +7,7 @@ import net.shelmarow.combat_evolution.execution.ExecutionTask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
+import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 
 /**
  * Opt-in observation of native CE task motion. This records actual entity positions,
