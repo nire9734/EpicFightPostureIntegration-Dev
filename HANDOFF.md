@@ -1,10 +1,10 @@
 # HANDOFF — 現在地（更新: 2026-12-26 JST）
 
 ## 1. 開発再開
-- 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行は初回セットアップ中。実在するrefと固定SHAを照合してから作業する。
+- 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行完了。Devの3.5.0は固定基準SHAと一致、元のGit履歴を保持。758 tree entries（うち647 blob）の path/mode/SHA が全一致。以後はDevのコードHEADを照合して作業する。
 - 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
 - 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
-- **固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`**。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。これはそのSHAの証拠でありDev側の将来HEADには流用不可。
+- **固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`**。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（DevでのCIは未実行）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
 - Forge 1.20.1 / Java17: EF20.15.5 + CE2.3.8.1。NeoForge 1.21.1 / Java21: EF21.18.0 + CE2.3.8。MEA等は任意。
 
 ## 2. 直近の実装
