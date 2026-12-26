@@ -22,8 +22,10 @@
 - Forge log latest(20261226-074453) でCitadel Keeperの支持補正描画、Resurrection tachi及びDawn Day Night Ritus Daggerのnative pair retargetを観測。最新RUNTIME.5/6の実機検証は未完。NeoForge実機、専用サーバー、remote観測、21.18.0パリィも未認定。
 - `-Defpi.runtimeDiagnostics=true` と `-Defpi.executionMotionDiagnostics=true`（必要時）のログを要求。相関は時刻・actor ID・clip ID、draw confirmed と START/FINISH の違いに注意。
 
+- RUNTIME.6実機観測（Forge、2026-12-26 JST、ユーザー報告：被処刑Mobの浮き・プレイヤーの方向ずれ・接地異常）：Iron Golem通常処刑2件（CE sword＋専用victim clip）、Endersent 7件（Dawn Day light_greatsword）。地形9/9 `NATIVE_SCOPE`、代替・拒否0。Endersentの外部typeは明示scope外、Golemの個別除外理由は現ログで未確定。全9 taskの観測中victim `onGround=false`、両者の各task内Y座標一定（物理支持・描画浮きの証明ではない）。開始時player entityYawと対象方向差最大約136°、patchYawは別。途中の相対距離・方向には原クリップの意図もあるため即異常と断定しない。Endersent guardはThigh_R/Lのみ描画補正、接地 `unverified bind floor` で拒否（ClientRuntimeContact.geometry: |floor|>.15または高さ範囲外）、処刑ペアretarget/contact/pair draw証拠なし。RUNTIME.6有効性未検証、品質問題未解決。ログ本体・個人情報はrepoに保存しない。
+
 ## 4. 次の作業
-1. **RUNTIME.6実機検証待ち**（固定SHAの旧CI成果物を使用可能。平地・崖・壁、暗殺、拒否時guard継続、操作解除、RUNTIME.5で既存自動Mobの対象外化がないかを確認）。ユーザーは統合診断をON、必要時terrain/motion診断をON。`latest.log` とMob/武器/場所/動作・結果を提出。地形有無の比較は同条件で `-Defpi.disableRuntimeTerrain=true` を使用。検証規約 `docs/ai/VERIFICATION.md` の実機節のみ参照。不具合なら最小修正。未観測なので完了扱いしない。
+1. **RUNTIME.6実機検証待ち**（固定SHAの旧CI成果物を使用可能。平地・崖・壁、暗殺、拒否時guard継続、操作解除、RUNTIME.5で既存自動Mobの対象外化がないかを確認）。ユーザーは統合診断をON、必要時terrain/motion診断をON。`latest.log` とMob/武器/場所/動作・結果を提出。地形有無の比較は同条件で `-Defpi.disableRuntimeTerrain=true` を使用。検証規約 `docs/ai/VERIFICATION.md` の実機節のみ参照。現観測の問題を先に限定調査。RUNTIME.6のscope除外理由の細分化、native taskの位置/方向と描画方向、モデルbind floorと接地適格性、実際のexecution visual binding/描画経路を区別して確認し、根拠に沿い最小修正。外部/customを無条件に有効化しない。地形効果は未観測なので完了扱いしない。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
 3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
 
