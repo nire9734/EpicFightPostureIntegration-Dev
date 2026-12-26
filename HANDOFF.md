@@ -4,7 +4,7 @@
 - 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行完了。移行時の3.5.0は旧repo同一SHA・元のGit履歴を保持。移行後の開発はDevのみ。以後はDevのコードHEADを照合して作業する。
 - 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
 - 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
-- **現在コードHEAD: `ffa49511500f95b11407be41739e1e23d01fe2d9`**（RUNTIME.6a処刑キー予算分離）。Dev [CI 51942614305](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51942614305) in_progress。直前診断HEAD `f58e7a3165c1f20e26ad518fdcc8984333b35d07` のCI 51941598134 はsuccess（新HEADの証明ではない）。
+- **現在コードHEAD: `ffa49511500f95b11407be41739e1e23d01fe2d9`**（RUNTIME.6a処刑キー予算分離）。Dev [CI 51942614305](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51942614305) success。直前診断HEAD `f58e7a3165c1f20e26ad518fdcc8984333b35d07` のCI 51941598134 はsuccess（新HEADの証明ではない）。
 - 実機観測・旧CIの固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（Devの初回CIについては次項）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
 - Dev初回CI [51935314404](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51935314404)（同コードSHA、push）：Forge/NeoForgeのbuild/test・JAR内容検証、NeoForgeの互換report形式比較は成功。両JAR uploadのみ `Artifact storage quota has been hit` で失敗。Windows bootstrapも成功。CI全成功とは扱わない。予算/保存枠の対処後に必要なら再実行。不要なソース変更や旧成果物削除はしない。
 - 旧RUNTIME.6基準の比較用には旧run 51933707619の同一ソースSHA・アップロード成功済み成果物を利用可（6a新診断は含まない）（Forge artifact 17907065004、NeoForge 17906421841）。旧runのJAR SHA256: Forge `dd95c3aa2adad615f116d69ea0f5429482a3586d4794e58f34880782f9ccad26`、NeoForge `678fc07cbc86011d05b6ebb1f2e0be9920cfab516a535b0dec878788e2647778`。Dev生成JARはForgeのみSHA差あり（`288685f2db160985b0952a68bd20ae215008eff64bac5be410e7ef6a05604c9d`）、同一バイナリとは扱わない。NeoForge SHA一致。Devの成果物は未取得・未アップロード。
@@ -18,7 +18,7 @@
 - RUNTIME.5: EFPI所有自動人型の体幹管理/HUDを3種類のnative資産適合で実際に制御。stock CEペアのwitnessのみで、汎用選択/任意の既存パッチの新判定ではない。512件LRU、サーバー権威。
 - **RUNTIME.6:** CE標準ペア・平坦な接地対象、元のnative配置→地形/配置経路チェック→最大13角度代替を選択。元クリップの根座標は予測のみ。未知の位置や外部/custom/空中等はnative維持。危険な配置は拒否、予測単独では拒否しない。動的全経路・途中中断は未統合。統合診断を追加。初CI失敗はHookGuard.reportのアクセス制約のみ。修正済み・再CI全成功。
 
-- **RUNTIME.6a**: `docs/3.5.0/RUNTIME.6a-field-investigation.md` に制約・診断・平面実機結果を記録。既存paired補正はRoot/回転保持、並進合計.05、接地.035かつ下降禁止、onGround必須。診断によりEndersent処刑のserver digest拒否（KEY_BUDGET:8672）を確定。今回、4 production Javaの処刑共同予算を8192→32768に分離（guard従来通り8192、一般変換200000以内）、server両actor proof/client両actor digest/paired planを統一。合成境界回帰test追加。識別・全キーdigest・安全補正限界・位置・角度・同期・ダメージは変更せず。新CI進行中。Forge実機で両actor proof成立・victim draw確認、主要骨格ratio制限とGROUND_GATE拒否を特定。詳細は下記。
+- **RUNTIME.6a**: `docs/3.5.0/RUNTIME.6a-field-investigation.md` に制約・診断・平面実機結果を記録。既存paired補正はRoot/回転保持、並進合計.05、接地.035かつ下降禁止、onGround必須。診断によりEndersent処刑のserver digest拒否（KEY_BUDGET:8672）を確定。今回、4 production Javaの処刑共同予算を8192→32768に分離（guard従来通り8192、一般変換200000以内）、server両actor proof/client両actor digest/paired planを統一。合成境界回帰test追加。識別・全キーdigest・安全補正限界・位置・角度・同期・ダメージは変更せず。当該HEADのCI success。Forge実機で両actor proof成立・victim draw確認、主要骨格ratio制限とGROUND_GATE拒否を特定。詳細は下記。
 
 ## 3. 実機根拠（以前のビルド、最終候補の認定ではない）
 - Forge: WoM武器の問題が解決、Dawn Day 9種すべて対応をユーザー確認。右クリック連打問題改善。古代の騎士等の関節メッシュ分割、Haunted Knight等のサイズ変化、guard Yaw震え修正を確認。
@@ -35,10 +35,10 @@
 
 - 6a平面実機ログ latest(20261226-113853): 20:38:17/29のEndersent Dawn Day light_greatsword 2 task、両actor Y=-60固定、server VICTIM_DIGEST_UNAVAILABLE:KEY_BUDGET:8672（上限超過時点の累計、全キー数ではない）、client NO_VISUAL_BINDING、NATIVE_SCOPE。victim非接地131/131×2、executor116/131・125/131。Root観測はvictim局所Y最小約-.6583、executor約-.2929、model matrix並進0（world mesh支持高ではない）。Zombie比較なし。旧player浮きは段差上のY固定により下方1ブロック空間が生じたとユーザー説明。平面の描画品質・方向・物理支持は別に検証。ログ本体保存なし。
 
-- 6a予算分離後実機 latest(20261226-114626): Endersent/Dawn Day light_greatsword 2 task 20:45:45/59。server proof両方成立（actorProof=true）、client AUTO_VISUAL・draw confirmed Thigh_L/R（ratio約1.318）。Torso 9.062、Hand/Elbow 8.727、Leg/Knee 4.587、Tool 9.595はRATIO_LIMIT、Root native。他はNO_MEANINGFUL_TRANSLATION。GROUND_GATE（onGround=false、Y=-60、velocityY=-.078375、noGravity=false等）でcontact拒否。guard bind floor=-.178600654の拒否は従来通り。actor draw/matched live pairログなし（補正未証明）。FINISH後TASK_NOT_CONFIRMEDは別。両task victim非接地131/131、executor 0/131・127/131、Y=-60。executor最大水平変位7.484/2.499、victim2.615両方、1回目の操作有無・見た目はユーザー確認待ち。地形NATIVE_SCOPE。実機で予算分離の機能確認、接地・方向品質未認定。ログ本体保存なし。
+- 6a予算分離後実機 latest(20261226-114626): Endersent/Dawn Day light_greatsword 2 task 20:45:45/59。server proof両方成立（actorProof=true）、client AUTO_VISUAL・draw confirmed Thigh_L/R（ratio約1.318）。Torso 9.062、Hand/Elbow 8.727、Leg/Knee 4.587、Tool 9.595はRATIO_LIMIT、Root native。他はNO_MEANINGFUL_TRANSLATION。GROUND_GATE（onGround=false、Y=-60、velocityY=-.078375、noGravity=false等）でcontact拒否。guard bind floor=-.178600654の拒否は従来通り。actor draw/matched live pairログなし（補正未証明）。FINISH後TASK_NOT_CONFIRMEDは別。両task victim非接地131/131、executor 0/131・127/131、Y=-60。executor最大水平変位7.484/2.499、victim2.615両方、ユーザー確認：浮きは改善を感じない、操作していないのにスライドした。両taskの全131tickサンプルでplayer水平速度0、Y=-60、patchYaw=38.658463一定（entity/bodyYawは変化）。同一相対配置・クリップ・patchYawでも実座標の経路差あり。tick間の速度/直接移動/位置パケットの寄与は未分離。地形NATIVE_SCOPE。実機で予算分離の機能確認、接地・方向品質未認定。ログ本体保存なし。
 
 ## 4. 次の作業
-1. **RUNTIME.6a実機結果受理・CI完了待ち**：server両actor proofとvictim draw成立。ユーザーに見た目（背中/全身の浮き）、初回の移動入力有無を確認。次の6b（方向・座標）、6c（大きな骨格比・支持部位・onGround非依存の安全条件・下降/上限の再設計）、6d（外部ペア地形）を検討する。比率上限やground gateを無条件に外さない。RUNTIME.6効果は別途検証。
+1. **RUNTIME.6a有限調査・予算修正確認済み（外観未解決）**：CI success、server両actor proofとvictim draw成立。ユーザー確認は上記。次は6bの座標・方向の経路帰属。既存 `ExecutionPlayerHeading` はnative自動heading解放だけを抑え、移動やcameraは変更しない。既存 `ExecutionYawProtection` は指定victim clipに限定。`docs/3.5.0/TERRAIN.3-YAW.md` / `RUNTIME.6.md` にEF MODEL_COORD/TRACE_TARGET_DISTANCE、CE初期配置契約の既存監査あり。同一taskにおける実移動・実モデル角・native位置更新/パケットを分離し、根拠に基づく限定修正。6cは大きな骨格比・支持部位・onGround非依存の安全条件・下降/上限の再設計。6d外部ペア地形。比率上限やground gateを無条件に外さない。RUNTIME.6効果は別途検証。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
 3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
 
