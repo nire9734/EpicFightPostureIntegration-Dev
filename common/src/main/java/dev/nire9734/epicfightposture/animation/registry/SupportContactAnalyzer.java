@@ -121,6 +121,37 @@ public final class SupportContactAnalyzer {
     public static Result analyze(SkeletonProfile skeleton,PoseRetargeter.Clip clip,Surface surface,Options options) {
         return analyze(skeleton,clip,surface,options,null,false);
     }
+    /** Runtime source evidence only: an unweighted branch that is not an
+     * ancestor of ANY positive skin influence cannot affect the sampled surface.
+     * Do not evaluate its animation channels (e.g. hidden accessory scale=0).
+     * Keep the ordinary sampler and all relevant scale/pose checks unchanged. */
+    static Result analyzeRuntimeSource(SkeletonProfile skeleton,PoseRetargeter.Clip clip,Surface surface,Options options) {
+        if(skeleton==null||clip==null||surface==null||options==null
+                ||!skeleton.fingerprint().equals(clip.skeleton())||!skeleton.fingerprint().equals(surface.skeleton()))
+            return failure(Status.INVALID_INPUT,"surface/skeleton/clip mismatch or missing input");
+        var byName=new HashMap<String,SkeletonProfile.Bone>();
+        for(var bone:skeleton.bones())byName.put(bone.name(),bone);
+        if(!byName.keySet().containsAll(clip.tracks().keySet()))
+            return failure(Status.INVALID_INPUT,"unknown clip track");
+        var required=new HashSet<String>();
+        for(var region:surface.regions())for(var point:region.points())for(var name:point.weights().keySet()){
+            String joint=name;
+            while(joint!=null&&required.add(joint)){
+                var bone=byName.get(joint);
+                if(bone==null)return failure(Status.INVALID_INPUT,"unknown influence/ancestor joint");
+                joint=bone.parent();
+            }
+        }
+        var tracks=new TreeMap<String,List<PoseRetargeter.Key>>();
+        for(var entry:clip.tracks().entrySet())if(required.contains(entry.getKey()))tracks.put(entry.getKey(),entry.getValue());
+        // The generic clip contract requires at least one track. Preserve its
+        // fail-closed behavior if there is no animated surface dependency.
+        if(tracks.isEmpty()||tracks.size()==clip.tracks().size())return analyze(skeleton,clip,surface,options);
+        var filtered=new PoseRetargeter.Clip(clip.skeleton(),clip.seconds(),tracks);
+        var result=analyze(skeleton,filtered,surface,options);
+        return new Result(result.status(),result.skeleton(),result.duration(),result.options(),result.segments(),
+                result.intervals(),result.reason()+"; excluded unrelated tracks="+(clip.tracks().size()-tracks.size()));
+    }
     // Same geometry and grid for corrected poses, not a separate approximation.
     static Result analyze(SkeletonProfile skeleton,PoseRetargeter.Clip clip,Surface surface,Options options,
                           ContactCorrection.Curve correction) {

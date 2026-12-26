@@ -120,6 +120,30 @@ class SupportContactAnalyzerTest {
         assertTrue(bad.segments().stream().allMatch(Segment::penetrating));
         assertTrue(bad.intervals().isEmpty());
     }
+    @Test void runtimeSourceIgnoresOnlyBranchesWithoutSkinOrAncestorInfluence() {
+        var rig=SkeletonProfile.of(List.of(bone(0,"root",null,0,1,0),bone(1,"foot","root",0,-1,0),
+                bone(2,"accessory","root",1,0,0),bone(3,"attachment","accessory",0,0,0)));
+        var root=List.of(key(0,SkeletonVec3.ZERO),key(1,SkeletonVec3.ZERO));
+        var hidden=List.of(new PoseRetargeter.Key(0,SkeletonVec3.ZERO,SkeletonQuat.IDENTITY,v(0,0,0)),
+                new PoseRetargeter.Key(1,SkeletonVec3.ZERO,SkeletonQuat.IDENTITY,v(0,0,0)));
+        var withHidden=clip(rig,Map.of("root",root,"accessory",hidden));
+        var without=clip(rig,Map.of("root",root));
+        var foot=surface(rig,region("foot",point("sole",v(0,0,0),"foot")));
+        var reference=analyze(rig,without,foot,ground());
+        assertEquals(Status.INVALID_INPUT,analyze(rig,withHidden,foot,ground()).status());
+        var actual=analyzeRuntimeSource(rig,withHidden,foot,ground());
+        assertTrue(actual.analyzed(),actual.reason());
+        assertEquals(reference.segments(),actual.segments());
+        assertEquals(reference.intervals(),actual.intervals());
+        assertTrue(actual.reason().contains("excluded unrelated tracks=1"));
+        // An unweighted ancestor still moves its descendant; never drop it.
+        var weightedDescendant=surface(rig,region("attachment",point("tip",v(1,1,0),"attachment")));
+        assertEquals(Status.INVALID_INPUT,analyzeRuntimeSource(rig,withHidden,weightedDescendant,ground()).status());
+        var mixed=new Point("mixed",v(0,0,0),Map.of("foot",.99,"accessory",.01));
+        assertEquals(Status.INVALID_INPUT,analyzeRuntimeSource(rig,withHidden,surface(rig,region("mixed",mixed)),ground()).status());
+        var badTrack=clip(rig,Map.of("root",root,"unknown",hidden));
+        assertEquals(Status.INVALID_INPUT,analyzeRuntimeSource(rig,badTrack,foot,ground()).status());
+    }
     @Test void genericManyLimbsAndMalformedGeometryAreBoundedAndFailClosed() {
         var bones=new ArrayList<SkeletonProfile.Bone>();bones.add(bone(0,"root",null,0,0,0));
         var vertices=new ArrayList<Point>();

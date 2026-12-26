@@ -199,15 +199,16 @@ final class ClientRuntimeContact {
             try{
                 var g=geometry(Meshes.BIPED.get(),sourceRig,sourceProfile,true);
                 var options=new Options(new Plane(new SkeletonVec3(0,1,0),g.floor()),20,.035,.12,.20,.10,List.of());
-                var result=SupportContactAnalyzer.analyze(sourceProfile,channels,g.surface(),options);
+                var result=SupportContactAnalyzer.analyzeRuntimeSource(sourceProfile,channels,g.surface(),options);
                 var candidates=RuntimeSupportCorrection.candidates(result);
                 sourceReason=result.status()+":"+result.reason();
                 source=candidates.isEmpty()?Optional.empty():Optional.of(new Source(candidates));
             }catch(RuntimeException|LinkageError failure){source=Optional.empty();sourceReason=failure.getClass().getSimpleName()+":"+failure.getMessage();}
             if(sources.size()>=MAX_SOURCES)sources.clear();
             sources.put(clip,source);
-            if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] source={} candidates={} sourceReason={}",
-                    sourceProfile.fingerprint(),source.map(s->s.candidates().size()).orElse(0),sourceReason);
+            if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] source={} candidates={} sourceReason={} windows={}",
+                    sourceProfile.fingerprint(),source.map(s->s.candidates().size()).orElse(0),sourceReason,
+                     source.map(s->s.candidates().stream().limit(24).map(c->c.region()+":"+c.start()+"-"+c.end()).toList()).orElse(List.of()));
         }
         var active=source.map(s->s.candidates().stream().filter(c->c.weight(time)>0).toList()).orElse(List.of());
         String inactive=source.isEmpty()?"SOURCE_SUPPORT_NONE":active.isEmpty()?"SUPPORT_WINDOW_INACTIVE":null;
