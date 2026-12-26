@@ -27,8 +27,9 @@ public final class ClientGuardBreakRetarget {
     private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics");
     private static final int MAX_MODELS=128,MAX_RIGS=1024,MAX_SOURCES=32;
     private static final Map<Armature,Optional<SkeletonProfile>> rigs=new WeakHashMap<>();
-    private static final Map<PlanKey,GuardBreakVisualPlan.Assessment> models=new LinkedHashMap<>(16,.75f,true);
-    private static final Set<GuardBreakVisualPlan> drew=Collections.newSetFromMap(new WeakHashMap<>());
+    private record Model(GuardBreakVisualPlan.Assessment local,AnimationClip converted) {}
+    private static final Map<PlanKey,Model> models=new LinkedHashMap<>(16,.75f,true);
+    private static final Set<Object> drew=Collections.newSetFromMap(new WeakHashMap<>());
     private enum Role { GUARD_BREAK, EXECUTION, ASSASSINATION, NATIVE_PAIR }
     private static final Set<String> rejectedProofs=new LinkedHashSet<>();
     private static final Set<String> pairOutcomes=new LinkedHashSet<>();
@@ -49,7 +50,7 @@ public final class ClientGuardBreakRetarget {
     private static long workTick=Long.MIN_VALUE;
     private static int work;
     private record Scope(LivingEntityPatch<?> patch,StaticAnimation animation,AnimationClip clip,
-                         GuardBreakVisualPlan plan,long generation,Role role,SourceState source,
+                         GuardBreakVisualPlan plan,AnimationClip converted,long generation,Role role,SourceState source,
                          SkeletonProfile target,Sample sample,ExecutionVisualBinding visual){}
     private static final class Sample {
         float time=Float.NaN;
@@ -136,26 +137,35 @@ public final class ClientGuardBreakRetarget {
         var targetShape=profile(target);
         if(targetShape.isEmpty())return null;
         var key=new PlanKey(known,targetShape.get().fingerprint(),role);
-        var assessment=models.get(key);
-        if(assessment==null){
+        var model=models.get(key);
+        if(model==null){
             if(work>=4)return null;
             work++;
-            assessment=role==Role.GUARD_BREAK
+            var assessment=role==Role.GUARD_BREAK
                     ?GuardBreakVisualPlan.assess(known.profile,targetShape.get(),known.channels)
                     :GuardBreakVisualPlan.assessPaired(known.profile,targetShape.get(),known.channels);
-            models.put(key,assessment);
+            AnimationClip converted=null;
+            if(role==Role.GUARD_BREAK&&RuntimeAnimationRegistry.reviewedGuardAnimation(animation)
+                    &&!NativeActionCoverage.compatible(new NativeActionCoverage.Clip(
+                    animation.getRegistryName().toString(),known.profile,known.channels.tracks().keySet()),targetShape.get())){
+                var prepared=GuardRetargetPlan.prepare(known.profile,targetShape.get(),known.channels);
+                if(prepared!=null)converted=EpicFightClipAdapter.materializePreview(prepared.converted());
+            }
+            model=new Model(assessment,converted);
+            models.put(key,model);
             if(models.size()>MAX_MODELS)models.remove(models.keySet().iterator().next());
             if(DIAGNOSTICS)LogUtils.getLogger().info("{} source={} target={} result={} entity={} entityId={} role={} clip={} reason={} ratios={} nativeTracks={}",
-                    tag(role),known.profile.fingerprint(),key.target(),assessment.plan().isPresent()?"AUTO_VISUAL":"NATIVE",
+                    tag(role),known.profile.fingerprint(),key.target(),converted!=null?"BIND_RETARGET":assessment.plan().isPresent()?"AUTO_VISUAL":"NATIVE",
                     patch.getOriginal().getType(),patch.getOriginal().getId(),role,animation.getRegistryName(),assessment.reason(),
                     assessment.plan().map(GuardBreakVisualPlan::ratios).orElse(Map.of()),assessment.nativeTracks());
         }
         // Contact correction is independent of whether a moving local channel needed scaling.
+        var assessment=model.local();
         boolean contactOnly=!known.profile.fingerprint().equals(targetShape.get().fingerprint())
                 &&(assessment.reason().equals("NO_SAFE_MOVING_TRACK")
                 ||assessment.reason().equals("IDENTICAL_BIND_RIG"));
-        return assessment.plan().isPresent()||contactOnly?new Scope(patch,animation,raw,
-                assessment.plan().orElse(null),generation,role,known,targetShape.get(),new Sample(),visual):null;
+        return model.converted()!=null||assessment.plan().isPresent()||contactOnly?new Scope(patch,animation,raw,
+                assessment.plan().orElse(null),model.converted(),generation,role,known,targetShape.get(),new Sample(),visual):null;
     }
     /** Actual renderer frame, scoped to our runtime mesh renderer. */
     public static void withContactFrame(LivingEntityPatch<?> patch,org.joml.Matrix4f base,float partial,
@@ -251,8 +261,8 @@ public final class ClientGuardBreakRetarget {
                 entity.getType(),entity.getId(),clip,reason);
     }
     private static synchronized void noteDraw(Scope scope,float time){
-        if(drew.add(scope.plan()))LogUtils.getLogger().info("{} draw confirmed time={} tracks={} entity={} entityId={} role={} clip={}",
-                tag(scope.role()),time,scope.plan().ratios().keySet(),scope.patch().getOriginal().getType(),
+        if(drew.add(scope.converted()!=null?scope.converted():scope.plan()))LogUtils.getLogger().info("{} draw confirmed time={} tracks={} entity={} entityId={} role={} clip={}",
+                tag(scope.role()),time,(scope.converted()!=null?scope.converted().getJointTransforms().keySet():scope.plan().ratios().keySet()),scope.patch().getOriginal().getType(),
                 scope.patch().getOriginal().getId(),scope.role(),scope.animation().getRegistryName());
     }
     public static Pose raw(DynamicAnimation animation,LivingEntityPatch<?> patch,float time,Pose nativePose){
@@ -261,13 +271,29 @@ public final class ClientGuardBreakRetarget {
         try{
             if(scope.animation().getAnimationClip()!=scope.clip())return nativePose;
             scope.sample().note(time);
-            if(scope.plan()==null)return nativePose;
+            if(scope.plan()==null&&scope.converted()==null)return nativePose;
             double weight=GuardBreakVisualPlan.weight(time,scope.clip().getClipTime());
             if(weight==0)return nativePose;
-            var result=apply(scope.plan(),weight,nativePose);
+            var result=scope.converted()!=null?applyConverted(scope.converted(),time,weight,nativePose):apply(scope.plan(),weight,nativePose);
             if(DIAGNOSTICS&&result!=nativePose)noteDraw(scope,time);
             return result;
         }catch(RuntimeException|LinkageError failure){return nativePose;}
+    }
+    static Pose applyConverted(AnimationClip clip,float time,double weight,Pose nativePose){
+        if(!Double.isFinite(weight)||weight<=0||weight>1)return nativePose;
+        var converted=clip.getPoseInTime(time);
+        var input=nativePose.getJointTransformData();
+        var result=new Pose();
+        // Keep native non-converted tracks for EF's native blend/link contract;
+        // the target rig ignores the optional missing head helper.
+        result.getJointTransformData().putAll(input);
+        for(var entry:converted.getJointTransformData().entrySet()){
+            var old=input.get(entry.getKey());
+            if(!EpicFightClipAdapter.plain(old)||!EpicFightClipAdapter.plain(entry.getValue()))return nativePose;
+            result.getJointTransformData().put(entry.getKey(),
+                    JointTransform.interpolateTransform(old,entry.getValue(),(float)weight,null));
+        }
+        return result;
     }
     static Pose apply(GuardBreakVisualPlan plan,double weight,Pose nativePose){
         if(!Double.isFinite(weight)||weight<=0||weight>1)return nativePose;

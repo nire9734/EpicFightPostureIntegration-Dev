@@ -9,7 +9,8 @@ import dev.nire9734.epicfightposture.animation.registry.AnimationAssetRegistry.A
  * A compatible registered native pair is not a full physical playback proof.
  */
 final class NativeActionCoverage {
-    record Clip(String id, SkeletonProfile rig, Set<String> tracks) {
+    record Clip(String id, SkeletonProfile rig, Set<String> tracks, PoseRetargeter.Clip channels) {
+        Clip(String id,SkeletonProfile rig,Set<String> tracks){this(id,rig,tracks,null);}
         Clip { tracks = Set.copyOf(tracks); }
     }
     record Candidate(Action action, String id, Clip actor, Clip victim) {
@@ -34,7 +35,7 @@ final class NativeActionCoverage {
         for(var action:Action.values()){
             var available=candidates.stream().filter(c->c.action()==action)
                     .filter(c->action!=Action.GUARD_BREAK || c.victim().id().equals(guard)).toList();
-            var best=available.stream().filter(c->compatible(c.victim(),target)
+            var best=available.stream().filter(c->(action==Action.GUARD_BREAK?guardCompatible(c.victim(),target):compatible(c.victim(),target))
                             && (c.actor()==null || compatible(c.actor(),actorRig)))
                     .min(Comparator.<Candidate>comparingInt(c->c.victim().rig().fingerprint()
                             .equals(target.fingerprint())?0:1).thenComparing(Candidate::id));
@@ -52,9 +53,15 @@ final class NativeActionCoverage {
         Candidate best=null;
         double bestScore=-1;
         for(var candidate:candidates){
-            if(candidate.action()!=Action.GUARD_BREAK||!compatible(candidate.victim(),target))continue;
+            if(candidate.action()!=Action.GUARD_BREAK)continue;
             var source=candidate.victim().rig();
-            var match=SkeletonMatcher.compare(SkeletonFeatures.of(source),features);
+            SkeletonMatcher.Match match;
+            if(compatible(candidate.victim(),target))match=SkeletonMatcher.compare(SkeletonFeatures.of(source),features);
+            else {
+                var converted=guardConversion(candidate.victim(),target);
+                if(converted==null)continue;
+                match=converted.match();
+            }
             boolean legacy=candidate.victim().id().equals(legacyGuard);
             boolean exact=source.fingerprint().equals(target.fingerprint());
             if(!legacy&&!exact&&(match.geometryReviewRequired()||match.scaleEstimate()<.5
@@ -71,6 +78,13 @@ final class NativeActionCoverage {
         return best==null?legacyGuard:best.victim().id();
     }
 
+    static GuardRetargetPlan.Prepared guardConversion(Clip clip,SkeletonProfile target){
+        if(clip==null||clip.channels()==null||!clip.tracks().equals(clip.channels().tracks().keySet()))return null;
+        return GuardRetargetPlan.prepare(clip.rig(),target,clip.channels());
+    }
+    static boolean guardCompatible(Clip clip,SkeletonProfile target){
+        return compatible(clip,target)||guardConversion(clip,target)!=null;
+    }
     static boolean compatible(Clip clip,SkeletonProfile target){
         if(clip==null||target==null||clip.rig()==null||clip.tracks().isEmpty())return false;
         var source=clip.rig();

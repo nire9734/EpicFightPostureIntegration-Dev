@@ -40,6 +40,17 @@ class EpicFightClipAdapterTest {
         assertNull(rejected.clip());
         assertThrows(IllegalArgumentException.class,()->EpicFightClipAdapter.materializePreview(rejected));
     }
+    @Test void convertedRuntimeSampleBlendsWithoutMutatingNativePose(){
+        var nativePose=new Pose();
+        nativePose.getJointTransformData().put("arm",identity());
+        var clip=one(JointTransform.fromPrimitives(1,0,0,0,0,0,1,1,1,1));
+        assertSame(nativePose,ClientGuardBreakRetarget.applyConverted(clip,0,0,nativePose));
+        var sample=ClientGuardBreakRetarget.applyConverted(clip,0,.5,nativePose);
+        assertNotSame(nativePose,sample);
+        assertEquals(.5f,sample.getJointTransformData().get("arm").translation().x,1e-5);
+        assertEquals(0f,nativePose.getJointTransformData().get("arm").translation().x,1e-5);
+        assertEquals(1f,clip.getJointTransforms().get("arm").getKeyframes()[0].transform().translation().x,1e-5);
+    }
     @Test void installedBipedGuardBreakCanProduceAnEndermanPreview() throws Exception {
         var source=EpicFightSkeletonMatchTest.read("biped");var target=EpicFightSkeletonMatchTest.read("enderman");
         var build=RetargetPlan.prepare(source,target);

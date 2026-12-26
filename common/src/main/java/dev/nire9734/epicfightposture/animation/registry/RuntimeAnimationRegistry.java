@@ -163,6 +163,9 @@ public final class RuntimeAnimationRegistry {
     }
 
     private static NativeActionCoverage.Clip nativeClip(AssetAccessor<? extends StaticAnimation> accessor){
+        return nativeClip(accessor,false);
+    }
+    private static NativeActionCoverage.Clip nativeClip(AssetAccessor<? extends StaticAnimation> accessor,boolean guard){
         try {
             if(accessor==null||accessor.isEmpty()||accessor.registryName()==null
                     ||AnimationManager.byKey(accessor.registryName().toString())!=accessor)return null;
@@ -172,7 +175,7 @@ public final class RuntimeAnimationRegistry {
             var rig=profile(animation.getArmature().get());
             var inspected=EpicFightClipAdapter.inspect(rig.fingerprint(),animation.getAnimationClip());
             if(!inspected.available())return null;
-            return new NativeActionCoverage.Clip(accessor.registryName().toString(),rig,inspected.clip().tracks().keySet());
+            return new NativeActionCoverage.Clip(accessor.registryName().toString(),rig,inspected.clip().tracks().keySet(),guard?inspected.clip():null);
         }catch(RuntimeException | LinkageError unavailable){return null;}
     }
 
@@ -196,8 +199,13 @@ public final class RuntimeAnimationRegistry {
                     if(keys>GuardBreakVisualPlan.MAX_KEYS)return null;
                 }
             }
-            return nativeClip(accessor);
+            return nativeClip(accessor,accessor.get().getClass()==LongHitAnimation.class);
         }catch(RuntimeException|LinkageError unavailable){return null;}
+    }
+
+    static boolean reviewedGuardAnimation(StaticAnimation animation){
+        return animation!=null&&animation.getClass()==LongHitAnimation.class
+                &&reviewedGuardAccessors().stream().anyMatch(a->a!=null&&!a.isEmpty()&&a.get()==animation);
     }
 
     public static synchronized void clearClientGuardChecks(){
@@ -224,7 +232,7 @@ public final class RuntimeAnimationRegistry {
                 }
                 if(!known.containsKey(real)){
                     var candidate=reviewedGuardClip(real);
-                    known.put(real,NativeActionCoverage.compatible(candidate,EpicFightSkeletonReader.inspect(rig)));
+                    known.put(real,NativeActionCoverage.guardCompatible(candidate,EpicFightSkeletonReader.inspect(rig)));
                 }
                 return Boolean.TRUE.equals(known.get(real))?real:fallback;
             }
