@@ -1,0 +1,28 @@
+# HANDOFF — 現在地（更新: 2026-12-26 JST）
+
+## 1. 開発再開
+- 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行は初回セットアップ中。実在するrefと固定SHAを照合してから作業する。
+- 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
+- 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
+- **固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`**。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。これはそのSHAの証拠でありDev側の将来HEADには流用不可。
+- Forge 1.20.1 / Java17: EF20.15.5 + CE2.3.8.1。NeoForge 1.21.1 / Java21: EF21.18.0 + CE2.3.8。MEA等は任意。
+
+## 2. 直近の実装
+- RUNTIME.1A/B: EFPI自動互換人型のguard描画、関節ローカル並進補正・サイズ修正・Yaw震え修正。回転軸の異なる骨格やフルIKは未統合。
+- RUNTIME.2A/B: 実際のnative task/clip/digest/UUIDによる処刑・暗殺ペア描画補正、独自関節メッシュ分割、実行者側のアニメ終了後操作解除。対象外/未知はnativeへ。
+- RUNTIME.3: 実メッシュの支持部位を評価して限定的な垂直表示補正。Foot Lock/汎用IKは未統合。
+- RUNTIME.4: 実行者の描画済み姿勢と単一collider jointをproxyにした小幅な上半身ペア表示補正。武器先端/実接触保証ではない。
+- RUNTIME.5: EFPI所有自動人型の体幹管理/HUDを3種類のnative資産適合で実際に制御。stock CEペアのwitnessのみで、汎用選択/任意の既存パッチの新判定ではない。512件LRU、サーバー権威。
+- **RUNTIME.6:** CE標準ペア・平坦な接地対象、元のnative配置→地形/配置経路チェック→最大13角度代替を選択。元クリップの根座標は予測のみ。未知の位置や外部/custom/空中等はnative維持。危険な配置は拒否、予測単独では拒否しない。動的全経路・途中中断は未統合。統合診断を追加。初CI失敗はHookGuard.reportのアクセス制約のみ。修正済み・再CI全成功。
+
+## 3. 実機根拠（以前のビルド、最終候補の認定ではない）
+- Forge: WoM武器の問題が解決、Dawn Day 9種すべて対応をユーザー確認。右クリック連打問題改善。古代の騎士等の関節メッシュ分割、Haunted Knight等のサイズ変化、guard Yaw震え修正を確認。
+- Forge log latest(20261226-074453) でCitadel Keeperの支持補正描画、Resurrection tachi及びDawn Day Night Ritus Daggerのnative pair retargetを観測。最新RUNTIME.5/6の実機検証は未完。NeoForge実機、専用サーバー、remote観測、21.18.0パリィも未認定。
+- `-Defpi.runtimeDiagnostics=true` と `-Defpi.executionMotionDiagnostics=true`（必要時）のログを要求。相関は時刻・actor ID・clip ID、draw confirmed と START/FINISH の違いに注意。
+
+## 4. 次の作業
+1. **RUNTIME.6実機検証**（直近CI成功、最新JARで平地・崖、壁、暗殺、guard継続、操作解除。RUNTIME.5で既存自動Mobが不意に対象外にならないことも確認）。不具合なら最小修正。
+2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
+3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
+
+過去の工程詳細はコードブランチ `docs/3.5.0/`。全件再読不要。新規開発時にこのファイルを上書き更新し、新旧状態の重複を防ぐ。
