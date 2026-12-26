@@ -3,7 +3,8 @@
 ## 1. 再開条件
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。文書main・コード3.5.0。mainのAGENTS.mdを読んでコードHEADを照合、変更対象と差分のみ取得。公開用 `nire9734/EpicFightPostureIntegration` への書込・統合・リリースは別途承認必須。
 - 3.4.1継承基準 `1dc486f53a14292dfb1801abdad904df3c7ceab1`。整理前MIN.3 `15a9f8be003c771b04b3f313ca55d44d0a8be91d`、[CI 51974915675](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51974915675) 全3成功、実機未確認。
-- **現在コードHEAD: `4656e0f62d7af62a3693d8f84ee987a25260f4e8`（CLEANUP.2 import修正）**。初回 `4f0b6911a4ff5f053b1d012033e979fc251484d3` [CI 52019612292](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52019612292) NeoForge compile失敗（ExecutionMotionTraceのLivingEntityPatch importを誤削除、連鎖型推論2件）。importのみ復元。再 [CI 52019798879](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52019798879) Forge/NeoForge success、Windows in_progress（全CI未完、実機未認定）。CI結果を先に照合。Forge 1.20.1 / Java17 EF20.15.5 CE2.3.8.1、NeoForge 1.21.1 / Java21 EF21.18.0 CE2.3.8。Windows bootstrap含む全3確認。実機未確認。
+- CLEANUP.2基準 `4656e0f62d7af62a3693d8f84ee987a25260f4e8`、[CI 52019798879](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52019798879) Forge/NeoForge/Windows 全3成功、実機未確認。初回import漏れ修正済み。
+- **現在コードHEAD: `b6c7d4047cf3aaa153ea521dd2517fe5c9ef223f`（RUNTIME.7a）**。[CI 52021857610](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52021857610) Forge/NeoForge success、Windows in_progress。実機未確認。Forge 1.20.1 / Java17 EF20.15.5 CE2.3.8.1、NeoForge 1.21.1 / Java21 EF21.18.0 CE2.3.8。
 - Git履歴に旧コード・全旧テスト・詳細な旧HANDOFFを保全（mainの直前版、blob `b6e75b9176c74b077f19aea97d06b017f0f4eaa0`）。過去のログ/画像/外部JAR自体はrepoに保存しない。説明文書は `docs/ai/CLEANUP.1-runtime-effect-audit.md`、`docs/ai/RUNTIME.6b-c-cause-audit.md`、コード枝 `docs/3.5.0/`（歴史記録、現行の起動引数と混同しない）。
 
 ## 2. 現行方針とCLEANUP.2
@@ -15,12 +16,20 @@
 - 新診断は `-Defpi.runtimeDiagnostics=true` のみ。旧disableRuntimeContact/disableRuntimeFullBodyIk/runtimeContactMode/disableRuntimeTerrain/disableRuntimePairCorrection、個別guard・execution retarget/yaw/contact/motion/input関連比較・診断flags、disableExecutorTailReleaseを廃止。3.4以前の既存診断は維持。MOVE_REQUEST各tick/ROOT半秒ログ削除、motion START/FINISH/SUMMARYと重要gate/draw/heading/eligibilityを保持。統合フラグの通常ログ量は実機確認待ち。
 - 削除後参照は3.4.1→MIN.3の変更ファイルpatch・実編集本文で照合、両Mixin JSON parse合格。正式CI・実機の成立とは区別する。
 
-## 3. 実機検証の現状
+## 3. RUNTIME.7a — ガードブレイクの限定実割当
+- ユーザーがRUNTIME.7開始を明示承認。8ファイル変更、既存テスト維持・NativeActionCoverageTestに2件追加。両loaderのEFPI所有LightweightHumanoidPatchの実getHitAnimation(NEUTRALIZE)を固定BIPEDからRuntimeAnimationRegistry.autoHumanoidGuardへ接続。既存ネイティブpatch/golem/spiderは変更しない。
+- EF Forge20.15.5/Neo21.18.0のBIPED_COMMON_NEUTRALIZED、ENDERMAN_NEUTRALIZED、VEX_NEUTRALIZEDは登録時にplain LongHitAnimation constructorのみ（各JARのbuild bootstrap/lambdaを限定照合）。別Mob固有コールバックを追加していないこの3種のみ新しい実割当の対象。登録identity・実clipのtrack/rig検証、代替はexact class/20秒/8192key上限。候補選択は同名親子/同軸の既存native-compatible契約、exact bind優先、非exactは既存SkeletonMatcherの構造/体格スコア＋scale差・相対骨長伸縮の制約（.5–2/最大2）、同点はlegacy優先。条件を満たさなければ既存BIPED。一般の観測候補はまだ実割当しない。
+- サーバーにて3種の既存stock witness適合を満たす場合のみ代替ガードを選択。選択結果はfingerprint×世代の512件LRU、既存admissionは実割当されたガードのidentityを判定。CE両版isTargetGuardBreakは再生中accessor==patch.getHitAnimation(NEUTRALIZE)を判定することを実bytecodeで確認。クライアントは自分で代替を決めず、EFが同期した実再生中の reviewed guard をローカルrigで確認し認識。描画retarget/yawも実getHitAnimationに接続。採用MIN.3は非BIPEDの選択済みguardにも対応、pairedの源制約は維持。
+- 診断 `[EFPI-RUNTIME-GUARD] playback` は成功stun後、実animator real clipが割当と一致した場合のみ出力。`[EFPI-RUNTIME-ELIGIBILITY]` selectedと区別する。既存接地・CEペア・ダメージ・位置・イベント・元のclipは変更しない。動的経路・IK・開発プレビューは復活しない。
+- **限界**：EF Endermanは21joint（Head_Top追加）、Vexは17joint（翼・尾）、BIPED20joint。両版のguard clipには各専用jointのtrackが存在。Enderman/BIPED共有jointのbind basis差も確認済み。標準BIPED系の自動rigでは新ガードが拒否される可能性が高く、EndersentでEndermanが採用されたとは言えない。一般の異軸/不足関節を含む安全retargetの実接続は7b以降。全ユーザー環境で別アニメが再生できる証明はない。
+- 処刑/暗殺の一般選択は未接続。CE両版Typeはattacker/victim accessor・offset・rotationOffset・totalTickに加えdeathAnimationsByArmatureを保持、item/entity/category resolverはprovider callbackを呼ぶ。観測ペアや類似度だけの置換は禁止。7b以降はRetargetPlan/PoseRetargeterの実接続と候補ごとの経路を限定検証。実行者clip・イベント時計・座標・死亡資産を保持し、確かな再利用契約のある登録pairのみ。元の武器/専用Mob native選択を優先、未確認なら既存処理を維持。
+
+## 4. 実機検証の現状
 - 旧6bでEndersent 7taskの開始時patchYaw保持（packet拒否1回観測）、ユーザー「向き正常」「スライド未再発」だがスライドは元からほぼ1回で原因未確定。平坦でもEndersent guardの脚浮き/腕埋没、処刑転倒時の全身浮き。Deepling Bruteは比較的自然、標準Zombieは問題なし（ユーザー報告）。自動適応骨格差が有力。段差に伴うplayerのY固定/下方空間の症状は別。
 - MIN.1最下点実機評価「悪くないかも」→腕除外希望、MIN.2「当面これでいい」→上下変化を平滑化する希望でMIN.3採用。MIN.3・CLEANUP.2の実機は未認定。
 - 次回実機：Endersent平面guard・Dawn Day大剣処刑・暗殺、Deepling・Zombie対照。開始/終了、接地、腕埋没、急な上下、プレイヤー方向/スライド、既存装備・専用Mob回帰。必要なら `-Defpi.runtimeDiagnostics=true` とlatest.log。NeoForge/専用サーバー/remote/21.18.0パリィ未認定。
 
-## 4. 次の工程（承認済み）
-1. CLEANUP.2 CIの結果を確認、失敗時は削除の参照/ビルド不整合を限定修正。実機回帰（上記）をユーザーに依頼。CLEANUP.2完了はCI・実機の根拠を分ける。
-2. **RUNTIME.7 自動探索・選択・実割当**：ユーザー明示承認済み。既存候補index/registry/retarget/eligibility/syncと実際のguard/通常処刑/暗殺経路を照合し、異なるMob向け候補を安全に発見/決定/割当する。3種類すべて適用できる場合のみ自動体幹/HUD。実候補の再生とCE pair/event/damage/同期契約を守る。単に候補スコアを計算するだけでは完了としない。既存機能へ実接続できない研究コードは最終段階で除去。過剰な新規機能や不採用補正の復活なし。設計参照 `docs/ai/ROADMAP.md` `docs/ai/SOURCE_MAP.md` の該当箇所のみ。安全な割当が確認できない候補は無理に再生しない。
+## 5. 次の工程（承認済み）
+1. RUNTIME.7a Windows CI結果を確認。CLEANUP.2と7aの実機回帰はまとめて実施可能。Endersent/Deepling/Zombie等でguardの実clipと体幹/HUD、処刑/暗殺成立、接地・方向を確認。
+2. **RUNTIME.7b以降 自動探索・選択・実割当**：ユーザー明示承認済み。7aは限定guardのみ。異軸/関節差を既存汎用retargetへ実接続する場合の安全条件とCEペアの再利用契約を確認して実装。既存候補index/registry/retarget/eligibility/syncと実際のguard/通常処刑/暗殺経路を照合し、異なるMob向け候補を安全に発見/決定/割当する。3種類すべて適用できる場合のみ自動体幹/HUD。実候補の再生とCE pair/event/damage/同期契約を守る。単に候補スコアを計算するだけでは完了としない。既存機能へ実接続できない研究コードは最終段階で除去。過剰な新規機能や不採用補正の復活なし。設計参照 `docs/ai/ROADMAP.md` `docs/ai/SOURCE_MAP.md` の該当箇所のみ。安全な割当が確認できない候補は無理に再生しない。
 3. RUNTIME.8 同期/cache/性能、必要最小限のQUALITY・FINAL：両loader CI/実際の割当証拠/既存回帰/未接続コード監査。最終リリースは別途承認。HANDOFFを各工程で上書き更新。
