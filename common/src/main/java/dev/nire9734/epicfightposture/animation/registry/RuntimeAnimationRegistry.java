@@ -32,7 +32,7 @@ public final class RuntimeAnimationRegistry {
     private static final AnimationEligibilityCache eligibilityCache = new AnimationEligibilityCache(512);
     private static final Map<AnimationAssetRegistry.Asset,Optional<String>> clipDigests = new LinkedHashMap<>(16,.75f,true);
     private static long digestRevision=-1;
-    private record VisualDigest(AnimationClip clip,Armature rig,String digest) {}
+    private record VisualDigest(AnimationClip clip,Armature rig,String digest,String failure) {}
     private static final Map<StaticAnimation,VisualDigest> visualDigests=new IdentityHashMap<>();
 
     // Bounded stock-only baseline; not the expanding discovery/observed-pair index.
@@ -247,8 +247,8 @@ public final class RuntimeAnimationRegistry {
             if(a.getClass()!=ExecutionAttackAnimation.class||v.getClass()!=ExecutionHitAnimation.class)
                 return rejectVisual(diagnostic,diagnostic==null?"CLIP_CLASS_MISMATCH":
                         "CLIP_CLASS_MISMATCH:"+a.getClass().getName()+"/"+v.getClass().getName());
-            String digest=visualDigest(v);
-            return digest==null?rejectVisual(diagnostic,"VICTIM_DIGEST_UNAVAILABLE"):new ExecutionVisualBinding(
+            String digest=visualDigest(v,diagnostic);
+            return digest==null?null:new ExecutionVisualBinding(
                     attack.registryName().toString(),victim.registryName().toString(),digest);
         }catch(RuntimeException|LinkageError unavailable){
             return rejectVisual(diagnostic,"REGISTRY_PROOF_EXCEPTION:"+unavailable.getClass().getName());
@@ -273,28 +273,47 @@ public final class RuntimeAnimationRegistry {
     }
 
     private static String visualDigest(StaticAnimation v){
-        if(v==null||v.isInvalid())return null;
+        return visualDigest(v,null);
+    }
+
+    private static String visualDigest(StaticAnimation v,java.util.function.Consumer<String> diagnostic){
+        if(v==null||v.isInvalid()){
+            rejectVisual(diagnostic,"VICTIM_DIGEST_UNAVAILABLE:INVALID_ANIMATION");
+            return null;
+        }
         var raw=v.getAnimationClip();var accessor=v.getArmature();
-        if(raw==null||accessor==null||accessor.isEmpty()||accessor.get()==null)return null;
+        if(raw==null||accessor==null||accessor.isEmpty()||accessor.get()==null){
+            rejectVisual(diagnostic,"VICTIM_DIGEST_UNAVAILABLE:CLIP_OR_RIG_MISSING");
+            return null;
+        }
         var rig=accessor.get();var known=visualDigests.get(v);
         if(known==null||known.clip()!=raw||known.rig()!=rig){
-            String digest=null;
+            String digest=null,failure=null;
             long keys=0;
             boolean bounded=raw.getJointTransforms().size()<=PoseRetargeter.MAX_TRACKS;
-            if(bounded)for(var sheet:raw.getJointTransforms().values()){
-                if(sheet==null||sheet.getKeyframes()==null){bounded=false;break;}
+            if(!bounded)failure="TRACK_BUDGET:"+raw.getJointTransforms().size();
+            if(bounded)for(var entry:raw.getJointTransforms().entrySet()){
+                var sheet=entry.getValue();
+                if(sheet==null||sheet.getKeyframes()==null){
+                    bounded=false;failure="MISSING_SHEET_OR_KEYS:"+entry.getKey();break;
+                }
                 keys+=sheet.getKeyframes().length;
-                if(keys>GuardBreakVisualPlan.MAX_KEYS){bounded=false;break;}
+                if(keys>GuardBreakVisualPlan.MAX_KEYS){
+                    bounded=false;failure="KEY_BUDGET:"+keys;break;
+                }
             }
             if(bounded){
                 var checked=EpicFightClipAdapter.inspect(profile(rig).fingerprint(),raw);
                 if(checked.available())digest=AnimationEvidenceDigest.clip(checked.clip());
+                else failure=checked.failure()+":"+checked.reason();
             }
-            known=new VisualDigest(raw,rig,digest);
+            known=new VisualDigest(raw,rig,digest,failure);
             if(visualDigests.size()>=128&&!visualDigests.containsKey(v))
                 visualDigests.remove(visualDigests.keySet().iterator().next());
             visualDigests.put(v,known);
         }
+        if(known.digest()==null&&diagnostic!=null)
+            rejectVisual(diagnostic,"VICTIM_DIGEST_UNAVAILABLE:"+known.failure());
         return known.digest();
     }
 

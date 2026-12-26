@@ -6,6 +6,7 @@ import dev.nire9734.epicfightposture.client.ClientPostureStore;
 import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
 import net.shelmarow.combat_evolution.gameassets.ExecutionSkillAnimations;
 import net.shelmarow.combat_evolution.gameassets.animation.ExecutionHitAnimation;
+import net.shelmarow.combat_evolution.gameassets.animation.ExecutionAttackAnimation;
 import yesman.epicfight.api.animation.AnimationClip;
 import yesman.epicfight.api.animation.AnimationManager;
 import yesman.epicfight.api.animation.Animator;
@@ -35,6 +36,7 @@ public final class ClientGuardBreakRetarget {
     private enum Role { GUARD_BREAK, EXECUTION, ASSASSINATION, NATIVE_PAIR }
     private static final Set<String> rejectedProofs=new LinkedHashSet<>();
     private static final Set<String> pairOutcomes=new LinkedHashSet<>();
+    private static final Set<String> rootSamples=new LinkedHashSet<>();
     // SourceState deliberately has identity equality; cache keys never hash clip contents.
     private static final class SourceState {
         final AnimationClip raw;
@@ -66,7 +68,7 @@ public final class ClientGuardBreakRetarget {
     private ClientGuardBreakRetarget(){}
 
     public static synchronized void clear(){
-        generation++; ClientRuntimeContact.clear(); ClientPairVisualCorrection.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();
+        generation++; ClientRuntimeContact.clear(); ClientPairVisualCorrection.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();rootSamples.clear();
         workTick=Long.MIN_VALUE;work=0;SCOPE.remove();
     }
     private static Optional<SkeletonProfile> profile(Armature rig){
@@ -230,8 +232,38 @@ public final class ClientGuardBreakRetarget {
                     }
                 }catch(RuntimeException|LinkageError failure){/* Last valid pose is safe fallback. */}
             }
+            if(DIAGNOSTICS&&!comparison)noteRootSample(patch,rig,animator,partial,pose);
             return pose;
         }finally{if(prior==null)SCOPE.remove();else SCOPE.set(prior);}
+    }
+    /** Sample the final normal render pose, independently of proof admission.
+     * The raw joint and model-frame values are not mesh or world support evidence. */
+    private static synchronized void noteRootSample(LivingEntityPatch<?> patch,Armature rig,Animator animator,float partial,Pose pose){
+        if(rootSamples.size()>=128||pose==null||rig==null||!Float.isFinite(partial)||partial<0||partial>1)return;
+        try{
+            var e=patch.getOriginal();
+            if(e==null||!e.level().isClientSide()||rig!=patch.getArmature())return;
+            var player=animator.getPlayerFor(null);
+            if(player==null||player.isEmpty()||player.isEnd())return;
+            var current=player.getRealAnimation();
+            if(current==null||current.isEmpty()||current!=player.getAnimation()||current.registryName()==null)return;
+            var clip=current.get();
+            String role=clip instanceof ExecutionAttackAnimation?"EXECUTOR":clip instanceof ExecutionHitAnimation?"VICTIM":null;
+            if(role==null)return;
+            float time=player.getPrevElapsedTime()+(player.getElapsedTime()-player.getPrevElapsedTime())*partial;
+            if(!Float.isFinite(time)||time<0||time>20)return;
+            String key=e.getUUID()+"|"+current.registryName()+"|"+(int)(time*2);
+            if(rootSamples.contains(key))return;
+            var root=pose.getJointTransformData().get(rig.rootJoint.getName());
+            if(root==null)return;
+            var t=root.translation();var q=root.rotation();
+            var matrix=patch.getModelMatrix(partial);
+            if(matrix==null)return;
+            if(rootSamples.add(key))LogUtils.getLogger().info(
+                    "[EFPI-RUNTIME-ROOT] role={} entity={} entityId={} clip={} time={} tick={} root={} localTranslation={},{},{} localRotation={},{},{},{} modelTranslation={},{},{} entityY={} onGround={} entityYaw={} bodyYaw={} (render pose, not support proof)",
+                    role,e.getType(),e.getId(),current.registryName(),time,e.level().getGameTime(),rig.rootJoint.getName(),
+                    t.x,t.y,t.z,q.x,q.y,q.z,q.w,matrix.m30,matrix.m31,matrix.m32,e.getY(),e.onGround(),e.getYRot(),e.yBodyRot);
+        }catch(RuntimeException|LinkageError ignored){/* Diagnostic observation must never affect animation. */}
     }
     private static synchronized void notePairOutcome(LivingEntityPatch<?> patch,String clip,String reason){
         if(!DIAGNOSTICS||pairOutcomes.size()>=128)return;
