@@ -27,7 +27,9 @@ final class ClientRuntimeContact {
     private static final int MAX_WORLD_CELLS=1024,MAX_IK_WORK=160000;
     private static final boolean IK_DISABLED=Boolean.getBoolean("efpi.disableRuntimeFullBodyIk");
     // Dev comparison build: select the prior contact policy with -Defpi.runtimeContactMode=ik.
-    private static final boolean MINIMUM_MODE="minimum".equalsIgnoreCase(System.getProperty("efpi.runtimeContactMode","minimum"));
+    private static final String CONTACT_MODE=System.getProperty("efpi.runtimeContactMode","minimum");
+    private static final boolean MINIMUM_ALL="minimum-all".equalsIgnoreCase(CONTACT_MODE);
+    private static final boolean MINIMUM_MODE=MINIMUM_ALL||"minimum".equalsIgnoreCase(CONTACT_MODE);
     private static final Map<AnimationClip,Optional<Source>> sources=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Geometry> meshes=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Armature> rejected=new IdentityHashMap<>();
@@ -58,7 +60,7 @@ final class ClientRuntimeContact {
     private record Source(List<RuntimeSupportCorrection.Candidate> candidates,RuntimeSupportCorrection.ClearanceCurve clearance,
                           Map<String,RuntimeSupportCorrection.ClearanceCurve> regional,SkeletonFeatures features,double height){}
     private record Geometry(Armature rig,Surface surface,String[] regions,double floor,
-                            SkeletonFeatures.Basis rootBasis,double height,SkeletonFeatures features,List<String> ikJoints){}
+                            SkeletonFeatures.Basis rootBasis,double height,SkeletonFeatures features,List<String> ikJoints,boolean[] supportWithoutArms,int excludedArmVertices){}
     private record Heights(Map<String,Double> regions,double minimum,double maxY,double minX,double maxX,double minZ,double maxZ,
                            Map<String,Integer> lowest,double[] vertices){}
     static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();histories.clear();diagnosticGates.clear();temporalDiagnostics.clear();cells.clear();world=null;FRAME.remove();tick=Long.MIN_VALUE;work=builds=ikWork=0;}
@@ -145,6 +147,8 @@ final class ClientRuntimeContact {
         if(xyz.length%3!=0||counts.length!=xyz.length/3||counts.length==0||counts.length>MAX_VERTICES
                 ||joints.length!=counts.length||indices.length!=counts.length)throw new IllegalArgumentException("mesh budget");
         var points=new ArrayList<Point>();String[] regions=new String[counts.length];
+        var armJoints=RuntimeMinimumContact.armJoints(profile);
+        boolean[] supportWithoutArms=new boolean[counts.length];int excludedArmVertices=0;
         double floor=Double.POSITIVE_INFINITY,top=Double.NEGATIVE_INFINITY;
         for(int i=0;i<counts.length;i++){
             if(counts[i]<1||counts[i]>8||joints[i].length<counts[i]||indices[i].length<counts[i])
@@ -158,6 +162,8 @@ final class ClientRuntimeContact {
             var p=new SkeletonVec3(xyz[3*i],xyz[3*i+1],xyz[3*i+2]);
             if(!Float.isFinite(p.x())||!Float.isFinite(p.y())||!Float.isFinite(p.z()))throw new IllegalArgumentException("invalid point");
             var point=new Point("v"+i,p,ws);points.add(point);
+            supportWithoutArms[i]=!RuntimeMinimumContact.armDominated(point.weights(),armJoints);
+            if(!supportWithoutArms[i])excludedArmVertices++;
             regions[i]=point.weights().entrySet().stream().sorted(Comparator
                     .<Map.Entry<String,Double>>comparingDouble(x->-x.getValue()).thenComparing(Map.Entry::getKey))
                     .findFirst().orElseThrow().getKey();
@@ -177,7 +183,7 @@ final class ClientRuntimeContact {
             while(joint!=null&&jointSet.add(joint))joint=features.node(joint).parent();
         }
         return new Geometry(rig,Surface.byDominantJoint(profile.fingerprint(),points),regions,floor,root.localBasis(),top-floor,
-                features,List.copyOf(jointSet));
+                features,List.copyOf(jointSet),supportWithoutArms,excludedArmVertices);
     }
     private static Heights heights(SkinnedMesh mesh,Geometry g,Pose pose,WorldFrame frame){
         var matrices=g.rig().getPoseAsTransformMatrix(pose,true);
@@ -330,7 +336,11 @@ final class ClientRuntimeContact {
      * body along world Y. No source support inference, IK or temporal blend. */
     private static Pose minimumPose(LivingEntityPatch<?> patch,SkeletonProfile profile,Geometry g,SkinnedMesh mesh,
                                     Pose pose,WorldFrame frame,Heights before,float time,boolean paired){
-        var shift=RuntimeMinimumContact.offset(before.minimum());
+        boolean[] support=MINIMUM_ALL?null:g.supportWithoutArms();
+        int lowest=RuntimeMinimumContact.lowestIndex(before.vertices(),support);
+        if(lowest<0){gate(patch,profile,time,"MINIMUM_NO_SUPPORT_VERTICES",before);return pose;}
+        double supportBefore=before.vertices()[lowest];
+        var shift=RuntimeMinimumContact.offset(supportBefore);
         if(shift.isEmpty()){gate(patch,profile,time,"MINIMUM_OFFSET_UNSUPPORTED",before);return pose;}
         double offset=shift.getAsDouble();
         if(!flat(world,frame,before,offset)){gate(patch,profile,time,"MINIMUM_FOOTPRINT_UNVERIFIED",before);return pose;}
@@ -345,16 +355,17 @@ final class ClientRuntimeContact {
                 (float)(p.x+local.x()),(float)(p.y+local.y()),(float)(p.z+local.z()),
                 q.x(),q.y(),q.z(),q.w(),s.x,s.y,s.z));
         var after=heights(mesh,g,out,frame);
-        if(!RuntimeMinimumContact.validShift(before.vertices(),after.vertices(),offset)
+        if(!RuntimeMinimumContact.validShift(before.vertices(),after.vertices(),offset,support)
                 ||Math.abs(after.minX()-before.minX())>.002||Math.abs(after.maxX()-before.maxX())>.002
                 ||Math.abs(after.minZ()-before.minZ())>.002||Math.abs(after.maxZ()-before.maxZ())>.002
                 ||!flat(world,frame,after,0)){
             gate(patch,profile,time,"MINIMUM_SHIFT_UNVERIFIED",before);return pose;
         }
         if(DIAGNOSTICS&&temporalDiagnostics.size()<128&&temporalDiagnostics.add(gateKey(patch,profile,time,"MINIMUM_DRAW")))
-            LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw confirmed MESH_MINIMUM entity={} entityId={} paired={} time={} offset={} beforeMin={} afterMin={} lowestRegion={} plane={}",
-                    patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,before.minimum(),after.minimum(),
-                    after.regions().entrySet().stream().min(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("unknown"),frame.plane());
+            LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw confirmed MESH_MINIMUM entity={} entityId={} paired={} time={} mode={} offset={} beforeMin={} afterMin={} allBeforeMin={} allAfterMin={} excludedArmVertices={} lowestRegion={} plane={}",
+                    patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,MINIMUM_ALL?"ALL":"WITHOUT_ARMS",offset,
+                    supportBefore,after.vertices()[RuntimeMinimumContact.lowestIndex(after.vertices(),support)],before.minimum(),after.minimum(),
+                    MINIMUM_ALL?0:g.excludedArmVertices(),g.regions()[lowest],frame.plane());
         return out;
     }
     private static Pose candidate(LivingEntityPatch<?> patch,SkeletonProfile targetProfile,Optional<Source> source,
