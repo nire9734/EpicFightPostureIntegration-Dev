@@ -5,10 +5,8 @@ import dev.nire9734.epicfightposture.PostureExecutionEligibility;
 import dev.nire9734.epicfightposture.client.ClientPostureStore;
 import net.minecraft.world.entity.LivingEntity;
 import yesman.epicfight.api.animation.AnimationManager;
-import yesman.epicfight.api.animation.types.StaticAnimation;
 import yesman.epicfight.api.utils.math.MathUtils;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
-import yesman.epicfight.gameasset.Animations;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 import yesman.epicfight.world.damagesource.StunType;
 import java.util.Collections;
@@ -31,10 +29,9 @@ public final class ClientGuardBreakYaw {
                     ||entity.isPassenger())return nativeMatrix;
             var state=ClientPostureStore.get(entity.getId(),entity.getUUID());
             var player=patch.getAnimator().getPlayerFor(null);
-            AnimationManager.AnimationAccessor<? extends StaticAnimation> guard=Animations.BIPED_COMMON_NEUTRALIZED;
+            var guard=patch.getHitAnimation(StunType.NEUTRALIZE);
             if(state==null||!state.broken||player==null||player.isEmpty()||player.isEnd()
                     ||guard==null||guard.isEmpty()||player.getRealAnimation()!=guard
-                    ||patch.getHitAnimation(StunType.NEUTRALIZE)!=guard
                     ||AnimationManager.byKey(guard.registryName().toString())!=guard
                     ||!patch.overrideRender()||!PostureExecutionEligibility.isGuardBreakPlaying(patch))
                 return nativeMatrix;

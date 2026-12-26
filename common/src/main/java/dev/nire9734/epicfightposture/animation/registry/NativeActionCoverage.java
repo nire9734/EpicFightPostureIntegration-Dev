@@ -44,7 +44,34 @@ final class NativeActionCoverage {
         return new Decision(selected,missing);
     }
 
-    private static boolean compatible(Clip clip,SkeletonProfile target){
+    /** Rank only already reviewed guard resources; keep the legacy guard on ties
+     * or when a new source requires more than the current visual contract. */
+    static String selectGuard(SkeletonProfile target,String legacyGuard,List<Candidate> candidates){
+        if(target==null)return legacyGuard;
+        var features=SkeletonFeatures.of(target);
+        Candidate best=null;
+        double bestScore=-1;
+        for(var candidate:candidates){
+            if(candidate.action()!=Action.GUARD_BREAK||!compatible(candidate.victim(),target))continue;
+            var source=candidate.victim().rig();
+            var match=SkeletonMatcher.compare(SkeletonFeatures.of(source),features);
+            boolean legacy=candidate.victim().id().equals(legacyGuard);
+            boolean exact=source.fingerprint().equals(target.fingerprint());
+            if(!legacy&&!exact&&(match.geometryReviewRequired()||match.scaleEstimate()<.5
+                    ||match.scaleEstimate()>2||match.maxRelativeSegmentStretch()>2))continue;
+            double score=exact?2:match.geometryReviewRequired()?0:
+                    match.score()/(1+Math.abs(Math.log(match.scaleEstimate())));
+            if(!Double.isFinite(score))continue;
+            if(best==null||score>bestScore+1e-9||Math.abs(score-bestScore)<=1e-9
+                    &&(legacy&&!best.victim().id().equals(legacyGuard)
+                    ||!legacy&&!best.victim().id().equals(legacyGuard)&&candidate.id().compareTo(best.id())<0)){
+                best=candidate;bestScore=score;
+            }
+        }
+        return best==null?legacyGuard:best.victim().id();
+    }
+
+    static boolean compatible(Clip clip,SkeletonProfile target){
         if(clip==null||target==null||clip.rig()==null||clip.tracks().isEmpty())return false;
         var source=clip.rig();
         if(source.fingerprint().equals(target.fingerprint())){

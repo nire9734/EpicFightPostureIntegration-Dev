@@ -1,6 +1,7 @@
 package dev.nire9734.epicfightposture.compat.humanoid;
 
 import net.minecraft.world.entity.LivingEntity;
+import dev.nire9734.epicfightposture.animation.registry.RuntimeAnimationRegistry;
 import yesman.epicfight.api.animation.Animator;
 import yesman.epicfight.api.animation.LivingMotions;
 import yesman.epicfight.api.animation.types.StaticAnimation;
@@ -48,7 +49,9 @@ public final class LightweightHumanoidPatch extends LivingEntityPatch<LivingEnti
         if (stunType != StunType.NEUTRALIZE) {
             return false;
         }
-        return super.applyStun(stunType, stunTime);
+        boolean accepted=super.applyStun(stunType, stunTime);
+        if(accepted)RuntimeAnimationRegistry.noteAutoHumanoidGuardPlayback(this);
+        return accepted;
     }
 
     @Override
@@ -57,7 +60,7 @@ public final class LightweightHumanoidPatch extends LivingEntityPatch<LivingEnti
             return null;
         }
         return stunType == StunType.NEUTRALIZE
-                ? Animations.BIPED_COMMON_NEUTRALIZED
+                ? RuntimeAnimationRegistry.autoHumanoidGuard(this)
                 : null;
     }
 

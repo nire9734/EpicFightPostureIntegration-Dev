@@ -187,7 +187,7 @@ final class ClientRuntimeContact {
                     ?"FRAME_IDENTITY_MISMATCH":f.relative==null?f.rejection:"GROUND_MOTION_UNVERIFIED",null);
             minimumHistories.remove(patch);return pose;
         }
-        if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty()){minimumHistories.remove(patch);return pose;}
+        if(channels.seconds()>20||(paired&&(Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty()))){minimumHistories.remove(patch);return pose;}
         if(sourceProfile.fingerprint().equals(targetProfile.fingerprint())||time<0||time>clip.getClipTime()){
             minimumHistories.remove(patch);return pose;
         }

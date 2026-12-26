@@ -15,7 +15,6 @@ import yesman.epicfight.api.animation.types.DynamicAnimation;
 import yesman.epicfight.api.animation.types.StaticAnimation;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.client.model.SkinnedMesh;
-import yesman.epicfight.gameasset.Animations;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 import yesman.epicfight.world.damagesource.StunType;
 import java.util.*;
@@ -64,7 +63,7 @@ public final class ClientGuardBreakRetarget {
     private ClientGuardBreakRetarget(){}
 
     public static synchronized void clear(){
-        generation++; ClientRuntimeContact.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();
+        generation++; RuntimeAnimationRegistry.clearClientGuardChecks(); ClientRuntimeContact.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();
         workTick=Long.MIN_VALUE;work=0;SCOPE.remove();
     }
     private static Optional<SkeletonProfile> profile(Armature rig){
@@ -199,8 +198,8 @@ public final class ClientGuardBreakRetarget {
                                     &&AnimationManager.byKey(current.registryName().toString())==current){
                                 Role role=null;
                                 ExecutionVisualBinding visual=null;
-                                AnimationManager.AnimationAccessor<? extends StaticAnimation> guard=Animations.BIPED_COMMON_NEUTRALIZED;
-                                if(current==guard&&patch.getHitAnimation(StunType.NEUTRALIZE)==guard){
+                                var guard=patch.getHitAnimation(StunType.NEUTRALIZE);
+                                if(current==guard){
                                     var state=ClientPostureStore.get(entity.getId(),entity.getUUID());
                                     if(state!=null&&state.broken&&PostureExecutionEligibility.isGuardBreakPlaying(patch))
                                         role=Role.GUARD_BREAK;

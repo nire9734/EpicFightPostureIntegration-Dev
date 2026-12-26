@@ -61,4 +61,18 @@ class NativeActionCoverageTest {
         var decision=NativeActionCoverage.evaluate(biped,biped,"guard",List.of(close,rear,execution,guard));
         assertEquals("normal",decision.selected().get(EXECUTION));
     }
+    @Test void reviewedGuardFollowsExactBindThenClosestSafeProportions(){
+        var alternate=new NativeActionCoverage.Candidate(GUARD_BREAK,"other",null,clip("other",rig(1.8f,false,"Arm")));
+        assertEquals("guard",NativeActionCoverage.selectGuard(biped,"guard",List.of(alternate,guard)));
+        assertEquals("other",NativeActionCoverage.selectGuard(rig(1.8f,false,"Arm"),"guard",List.of(guard,alternate)));
+        assertEquals("other",NativeActionCoverage.selectGuard(rig(1.7f,false,"Arm"),"guard",List.of(guard,alternate)));
+        assertEquals("other",NativeActionCoverage.selectGuard(rig(1.7f,false,"Arm"),"guard",List.of(alternate,guard)));
+    }
+    @Test void unsupportedGuardNeverReplacesLegacy(){
+        var wrong=new NativeActionCoverage.Candidate(GUARD_BREAK,"wrong",null,clip("wrong",rig(1.7f,true,"Arm")));
+        var distant=new NativeActionCoverage.Candidate(GUARD_BREAK,"distant",null,clip("distant",rig(10,false,"Arm")));
+        var bad=new NativeActionCoverage.Candidate(GUARD_BREAK,"bad",null,new NativeActionCoverage.Clip("bad",biped,Set.of("Unknown")));
+        assertEquals("guard",NativeActionCoverage.selectGuard(biped,"guard",List.of(wrong,distant,bad,guard)));
+        assertEquals("guard",NativeActionCoverage.selectGuard(rig(1,false,"Leg"),"guard",List.of(wrong,distant,bad)));
+    }
 }

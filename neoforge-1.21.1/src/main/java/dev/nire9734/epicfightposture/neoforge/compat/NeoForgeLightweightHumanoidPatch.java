@@ -3,6 +3,7 @@ package dev.nire9734.epicfightposture.neoforge.compat;
 import dev.nire9734.epicfightposture.PatchInitialization;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.LivingEntity;
+import dev.nire9734.epicfightposture.animation.registry.RuntimeAnimationRegistry;
 import yesman.epicfight.api.animation.Animator;
 import yesman.epicfight.api.animation.LivingMotions;
 import yesman.epicfight.api.animation.types.StaticAnimation;
@@ -58,15 +59,17 @@ public final class NeoForgeLightweightHumanoidPatch<T extends LivingEntity> exte
 
     @Override
     public boolean applyStun(StunType stunType, float time) {
-        return stunType == StunType.NEUTRALIZE
+        boolean accepted=stunType == StunType.NEUTRALIZE
                 && NeoForgeAutoCompatibility.canUsePatch(this)
                 && super.applyStun(stunType, time);
+        if(accepted)RuntimeAnimationRegistry.noteAutoHumanoidGuardPlayback(this);
+        return accepted;
     }
 
     @Override
     public AssetAccessor<? extends StaticAnimation> getHitAnimation(StunType stunType) {
         return stunType == StunType.NEUTRALIZE && NeoForgeAutoCompatibility.canUsePatch(this)
-                ? Animations.BIPED_COMMON_NEUTRALIZED
+                ? RuntimeAnimationRegistry.autoHumanoidGuard(this)
                 : null;
     }
 
