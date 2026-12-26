@@ -320,10 +320,21 @@ public final class RuntimeAnimationRegistry {
             if(!serverPatch(executor)||!serverPatch(target))return true;
             var targetRig=profile(target.getArmature());
             if(NativeActionCoverage.legacyPairCompatible(action,targetRig,nativeActorRig,nativeCandidates))return true;
-            // Expanded bind admission has no authority over a foreign resolver
-            // result. Reject before placement/start, not by returning a null Type.
+            // A foreign type is not a reusable inventory witness. It can only
+            // be checked here as the actual native resolver result for these
+            // participants, with registered identity and the same task proof
+            // used for confirmed visual binding. Never replace the Type.
             var actorRig=profile(executor.getArmature());
             var candidate=type==null?null:nativeStockPairs.get(type);
+            if(candidate==null&&type!=null&&nativeVisualBinding(type)!=null){
+                var actor=nativeClip(type.executionAnimation());
+                var resolvedVictim=nativeClip(type.executedAnimation(),true);
+                if(actor!=null&&resolvedVictim!=null&&resolvedVictim.channels()!=null){
+                    var verified=new NativeActionCoverage.Clip(resolvedVictim.id(),resolvedVictim.rig(),
+                            resolvedVictim.tracks(),resolvedVictim.channels(),true);
+                    candidate=new NativeActionCoverage.Candidate(action,verified.id(),actor,verified);
+                }
+            }
             var victim=candidate==null?null:candidate.victim();
             boolean allowed=NativeActionCoverage.allowsExtendedPair(action,candidate,targetRig,actorRig);
             if(RUNTIME_DIAGNOSTICS&&pairDecisionLogs<128){

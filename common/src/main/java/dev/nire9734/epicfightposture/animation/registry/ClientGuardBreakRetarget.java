@@ -152,8 +152,7 @@ public final class ClientGuardBreakRetarget {
                     prepared=GuardRetargetPlan.prepare(known.profile,targetShape.get(),known.channels);
                 // The role and digest checks above use the confirmed task, not
                 // an inferred weapon category or an independently chosen clip.
-                else if((role==Role.EXECUTION||role==Role.ASSASSINATION)
-                        &&RuntimeAnimationRegistry.reviewedPairAnimation(animation))
+                else if(role!=Role.GUARD_BREAK&&animation.getClass()==ExecutionHitAnimation.class)
                     prepared=GuardRetargetPlan.preparePaired(known.profile,targetShape.get(),known.channels);
                 if(prepared!=null)converted=EpicFightClipAdapter.materializePreview(prepared.converted());
             }
