@@ -4,7 +4,7 @@
 - 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行完了。移行時の3.5.0は旧repo同一SHA・元のGit履歴を保持。移行後の開発はDevのみ。以後はDevのコードHEADを照合して作業する。
 - 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
 - 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
-- **現在コードHEAD: `cb3897c21ab7dce146114a9ac4ee63300f434b18`**（RUNTIME.6a診断追加）。Dev [CI 51939612900](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51939612900) 実行中、ビルド/テスト/成果物未確定。
+- **現在コードHEAD: `f58e7a3165c1f20e26ad518fdcc8984333b35d07`**（RUNTIME.6a追加診断）。Dev CI 51941598134 in_progress。直前診断HEAD `cb3897c21ab7dce146114a9ac4ee63300f434b18` の [CI 51939612900](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51939612900) はForge/NeoForge/Windows全成功。新HEADのCI証明ではない。
 - 実機観測・旧CIの固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（Devの初回CIについては次項）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
 - Dev初回CI [51935314404](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51935314404)（同コードSHA、push）：Forge/NeoForgeのbuild/test・JAR内容検証、NeoForgeの互換report形式比較は成功。両JAR uploadのみ `Artifact storage quota has been hit` で失敗。Windows bootstrapも成功。CI全成功とは扱わない。予算/保存枠の対処後に必要なら再実行。不要なソース変更や旧成果物削除はしない。
 - 旧RUNTIME.6基準の比較用には旧run 51933707619の同一ソースSHA・アップロード成功済み成果物を利用可（6a新診断は含まない）（Forge artifact 17907065004、NeoForge 17906421841）。旧runのJAR SHA256: Forge `dd95c3aa2adad615f116d69ea0f5429482a3586d4794e58f34880782f9ccad26`、NeoForge `678fc07cbc86011d05b6ebb1f2e0be9920cfab516a535b0dec878788e2647778`。Dev生成JARはForgeのみSHA差あり（`288685f2db160985b0952a68bd20ae215008eff64bac5be410e7ef6a05604c9d`）、同一バイナリとは扱わない。NeoForge SHA一致。Devの成果物は未取得・未アップロード。
@@ -31,8 +31,10 @@
 
 - 動画撮影時ログ追加照合：同日20:00:17〜23のEndersent通常処刑1 task（Dawn Day light_greatsword_execute/executed、20:00:25 pause）。動画と同一セッションで時系列整合するが録画開始の絶対時刻は未確定。開始/終了含む133記録で両者Y=72一定、victim onGround=false全記録、SUMMARY 131中131。地形NATIVE_SCOPE、guard draw確認、contact source候補5のみ（今回bind拒否のログなし）、execution pair retarget/contact/pair drawログなし。処刑補正が描画に到達した証拠なし。動画の浮きと同セッションの実座標不変から、描画・アニメーション基準と支持判定を優先調査。ログ本体は保存しない。
 
+- 6a最新実機ログ：20:28:30/45のEndersent通常処刑2件、同じDawn Day pair。双方開始時server `VICTIM_DIGEST_UNAVAILABLE`、client `NO_VISUAL_BINDING`、地形 `NATIVE_SCOPE`。FINISH後 `TASK_NOT_CONFIRMED` は終了後観測で開始拒否とは別。guard時bind floor=-0.178600654、top=6.0、|floor|>.15で拒否と確定。1回目player Y71/victim Y70、2回目共に70、各task中一定。player非接地128/131・131/131、victim各131/131。ユーザー報告：背中が地面に接しない、playerも浮く。実際の支持高さ未測定、原因を同一と断定しない。追加診断はdigestキャッシュに拒否詳細（予算/inspect failure/rig欠落等）・実際の通常render最終poseのRoot並進/回転・model matrix並進・entityY/yawを半秒bucket、最大128件で記録（proof非依存、renderer通過時のみ、world supportではない）。挙動は変更なし。
+
 ## 4. 次の作業
-1. **RUNTIME.6a CI/実機診断待ち**：最新Dev JAR取得後、同武器・平坦な固い地面でEndersent処刑1回、可能ならZombie比較。統合診断+motionをON、latest.logでserver proof/actorProofまたはreason、client gate、contact、drawを確認。旧成果物では新診断不可。CIのartifact quota問題が再発したら保存枠の対処を別途依頼（旧repoを変更しない）。証拠に基づき6b方向、6c支持/リターゲティング、6d外部ペアを進める。実際のRoot/支持の値・拒否点未確定。RUNTIME.6地形効果は別途実機検証（平地・崖・壁、暗殺、拒否時guard継続、操作解除、5の回帰）。
+1. **RUNTIME.6a追加診断CI/実機待ち**：新JARを確認し、同武器・平坦な固い地面でEndersent通常処刑（可能なら同条件Zombie比較）。runtimeDiagnostics+motion、latest.logのVICTIM_DIGEST_UNAVAILABLE詳細とEFPI-RUNTIME-ROOT executor/victimを確認。背中・playerの浮きは物理支持と描画姿勢を分ける。ダイジェスト検証を無条件に緩和せず、既存paired下降禁止・.035 limit・ground gateの安全再設計を6c、方向6b、外部ペア6dへ。地形効果は別途検証。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
 3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
 
