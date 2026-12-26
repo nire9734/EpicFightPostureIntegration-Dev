@@ -1,10 +1,10 @@
-# HANDOFF — 現在地（更新: 2026-12-26 JST）
+# HANDOFF — 現在地（更新: 2026-12-27 JST）
 
 ## 1. 開発再開
 - 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行完了。移行時の3.5.0は旧repo同一SHA・元のGit履歴を保持。移行後の開発はDevのみ。以後はDevのコードHEADを照合して作業する。
 - 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
 - 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
-- **現在コードHEAD: `375f27260ce04a6849b83fb2cdb357b7df65df72`**（RUNTIME.6c source支持解析修正）。Dev [CI 51965149316](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51965149316) Windows in_progress / Forge in_progress / NeoForge success、実機未検証。描画経路修正HEAD `4184a11ca4d9c857c70649ffbf9b6b7fd50317e2` CI 51963970904 全3成功（Forge artifact 17917549901 / NeoForge artifact 17918390935）、実機world frame/mesh計測成立、源clip解析拒否で補正未適用。旧6c初回HEAD `3c9e24fb7a5561a77cc46b76092b134d048d8c7f` CI 51962634405 全3成功。6b固定HEAD `c9cb2c8a1d8eb2c8eab27c5cb870a1e3dd804f0f` CI 51959325549 全3成功。
+- **現在コードHEAD: `234050cd1da26e6a3f726ee4ed98e2e058f92513`**（RUNTIME.6c source clearanceによる大型個体Root表示補正候補）。Dev [CI 51966140417](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51966140417) 開始、実機未検証。源支持解析修正HEAD `375f27260ce04a6849b83fb2cdb357b7df65df72` CI 51965149316 Forge/NeoForge成功、Windows実行中。実機源解析成立・補正未適用（下記）。描画経路修正HEAD `4184a11ca4d9c857c70649ffbf9b6b7fd50317e2` CI 51963970904 全3成功（Forge artifact 17917549901 / NeoForge artifact 17918390935）、実機world frame/mesh計測成立、源clip解析拒否で補正未適用。旧6c初回HEAD `3c9e24fb7a5561a77cc46b76092b134d048d8c7f` CI 51962634405 全3成功。6b固定HEAD `c9cb2c8a1d8eb2c8eab27c5cb870a1e3dd804f0f` CI 51959325549 全3成功。
 - 実機観測・旧CIの固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（Devの初回CIについては次項）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
 - Dev初回CI [51935314404](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51935314404)（同コードSHA、push）：Forge/NeoForgeのbuild/test・JAR内容検証、NeoForgeの互換report形式比較は成功。両JAR uploadのみ `Artifact storage quota has been hit` で失敗。Windows bootstrapも成功。CI全成功とは扱わない。予算/保存枠の対処後に必要なら再実行。不要なソース変更や旧成果物削除はしない。
 - 旧RUNTIME.6基準の比較用には旧run 51933707619の同一ソースSHA・アップロード成功済み成果物を利用可（6a新診断は含まない）（Forge artifact 17907065004、NeoForge 17906421841）。旧runのJAR SHA256: Forge `dd95c3aa2adad615f116d69ea0f5429482a3586d4794e58f34880782f9ccad26`、NeoForge `678fc07cbc86011d05b6ebb1f2e0be9920cfab516a535b0dec878788e2647778`。Dev生成JARはForgeのみSHA差あり（`288685f2db160985b0952a68bd20ae215008eff64bac5be410e7ef6a05604c9d`）、同一バイナリとは扱わない。NeoForge SHA一致。Devの成果物は未取得・未アップロード。
@@ -27,6 +27,8 @@
 - **RUNTIME.6c描画経路修正**: 前候補はSpecialStateHumanoidRenderer両loaderだけworld frame scopeを提供、別のSpecialStateGeckoRenderer/SpecialStateLionfishRenderer/NeoForgeRiggedSpecialRendererの直接setArmaturePose経路に未接続。今回各経路の実body PoseStackとbaseの組を一回のEF pose sample直前に渡す。Lionfish/NeoForge modelpartはsource model準備後のbody-only scale適用時に一回sampleし、既存layer/attachment drawは維持。他のNeoForge rigged backendも同様に接続。zero外部描画offset・upright affine・平面支持等既存安全gate継続。frame拒否理由をNO_RENDER_SCOPE/EXTERNAL_RENDER_OFFSET/FRAME_NOT_CAPTURED/FRAME_MATRIX_UNSUPPORTED等に分離、source解析結果・支持候補なし/窓外時も診断有効なら実mesh heightを半秒1回/既存上限で観測、root/shift検証拒否も記録。純粋matrix回帰test追加。接地補正の数値・位置・方向・アニメ資産は変更しない。実機未認定。
 
 - **RUNTIME.6c source支持解析修正**: Dawn Day light_greatsword_executed の Tool_R/L は各542全key scale=(0,0,0)（提供JAR確認）。EF Forge20.15.5/Neo21.18.0標準biped meshの正重みは両Toolに存在せず、両関節は葉。ContactPoseSamplerが全trackのscale .125–8要求で拒否しSOURCE_SUPPORT_NONE。runtime源mesh分析のみ、正重みのある全関節＋全祖先を閉包として必要trackを抽出、無関係track除外後に従来厳格分析を再利用。未知track/関連scale異常は拒否、全身アニメ再生・digest・描画・接地閾値は不変。合成回帰testで0scale無影響branchの除外と結果一致、正重み/祖先/未知trackの拒否を検証。source候補期間最大24の診断追加。CI/実機確認待ち。源支持の成立、world fit、複数接地問題は未解決の可能性あり。
+
+- **RUNTIME.6c source clearance補正候補**: 旧条件は静止material point・同一region fitに依存し、実機Torso/Thigh支持中も対象最低region不一致、転倒中全身浮きで補正0。source解析済み全mesh regionsの各sample端点の最低高さを平面差として統合し、有限4096点の時刻曲線をcache。source最低点が±.18以内（±.04で最大、前後.075sも判定、補間/連続fade）、対象world height/source高さ1.25–4、対象最低点正、既存pair fitなしのときだけ原clearance×身長比を残し、過剰な浮きを下方root表示補正（最大2.5かつheight*.45、clip fade）。同一静止regionは要求しない（region接触を解決したとは扱わない）。source空中/深い貫通、対象埋没、既存pair fit等では新補正拒否。従来stationary policyはfallback、実world footprint/平面、native mesh全region/XZ/移動量/貫通再検証を維持。診断sourceMin、mode=SOURCE_CLEARANCE/STATIONARY_SUPPORT追加。合成curve/巨大浮き/境界test。実体座標・同期・登録clip変更なし。手の埋没と足の浮きの同時解消、背中の接地と複数支点/IK、時間的連続性の実機保証は未達。
 
 ## 3. 実機根拠（以前のビルド、最終候補の認定ではない）
 - Forge: WoM武器の問題が解決、Dawn Day 9種すべて対応をユーザー確認。右クリック連打問題改善。古代の騎士等の関節メッシュ分割、Haunted Knight等のサイズ変化、guard Yaw震え修正を確認。
@@ -53,9 +55,11 @@
 
 - 6c描画経路修正実機 latest(20261226-145910): Endersent Dawn Day light_greatsword 1 task、131 tick全victim Y=-60。RENDER_FRAME_UNVERIFIED 0、実mesh heights計測16件（guard SUPPORT_WINDOW_INACTIVE 2、処刑 SOURCE_SUPPORT_NONE 14）。source guard候補5、処刑0 INVALID_INPUT:unsupported scale、WORLD_SUPPORT draw 0。処刑time .504s 最下点-.918、3.019s -1.026、4.008s +2.252、4.512s +1.909、5.009s +1.466 blocks。スクショ転倒浮遊と整合。guard窓外の補正なし。source解析修正後、支持期間とworld fitを切り分ける。ログ・外部資産非保存。
 
+- 6c源支持解析修正実機 latest(20261226-150749): Endersent 1 task、131tick Y=-60一定。源解析guard5/処刑21候補、各ANALYZED・除外track2。WORLD_SUPPORT_NO_FIT 9、SUPPORT_WINDOW_INACTIVE 13、draw 0。処刑4.348s minimum+2.2522（source Torso/Thigh_R候補、target最低Leg_R、Torso region無し）、5.012s +1.4667（Hand_L最低）、3.013s -1.0263（Hand_L埋没）。guard1.008s Hand_R -1.2449/Leg_L+.8070。rootの単純上下では同時支持/貫通解決不能。source clearance候補を追加し、最低点が正の浮遊のみまず減らす。ログ本体非保存。
+
 ## 4. 次の作業
 - 原因候補の有限監査: `docs/ai/RUNTIME.6b-c-cause-audit.md`（Dev main）。手元5ログ14 Endersent taskを横断比較、開始patchYaw差最大0.000006°、victim非接地1834/1834、13/14 executor最大変位約2.5、例外はFINISH含め7.538、全tick水平速度0・grounded状態が他と異なる。client最終方位/移動writer/実支持面は未確定。ソース非変更。
-1. **RUNTIME.6c source支持解析修正の実機確認**：6a予算・6b開始heading・6c world frame計測は限定確認済み。source支持解析修正CI後、Endersent平面でguard・Dawn Day大剣処刑・可能ならCE暗殺、Zombie対照。sourceReason（除外track数）、候補期間、WORLD_SUPPORT draw有無、前後world最低点・元support regions、WORLD_SUPPORT_NO_FIT等の理由を実機確認。浮き/貫通が相反する箇所は局所骨格区間の意味に基づく補正、源poseの支持期間、複数支持とペア接触の両立が必要。大きな骨格比の単純解除をしない。6d外部ペア地形、RUNTIME.6効果確認は別。スライド再発時のみ既存MOVE_REQUESTとserver座標の因果確認。
+1. **RUNTIME.6c source clearance修正の実機確認**：6a予算・6b開始heading・6c world frame/源支持解析は限定確認済み。source clearance修正CI後、Endersent平面でguard・Dawn Day大剣処刑・可能ならCE暗殺、Zombie対照。sourceMin、mode=SOURCE_CLEARANCE、WORLD_SUPPORT draw有無、前後world最低点・元support regions、WORLD_SUPPORT_NO_FIT等の理由を実機確認。浮き/貫通が相反する箇所は局所骨格区間の意味に基づく補正、源poseの支持期間、複数支持とペア接触の両立が必要。大きな骨格比の単純解除をしない。6d外部ペア地形、RUNTIME.6効果確認は別。スライド再発時のみ既存MOVE_REQUESTとserver座標の因果確認。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
 3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
 
