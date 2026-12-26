@@ -57,4 +57,39 @@ class RuntimeMinimumContactTest {
         assertEquals(-1,RuntimeMinimumContact.lowestIndex(new double[]{1,2},new boolean[]{false,false}));
         assertFalse(RuntimeMinimumContact.validShift(new double[]{1,2},new double[]{0,1},-1,new boolean[]{false,false}));
     }
+    @Test void suddenTargetsAreRateLimitedInBothDirections(){
+        assertEquals(-.2,RuntimeMinimumContact.smooth(0,-2,.02,4),1e-9);
+        assertEquals(.2,RuntimeMinimumContact.smooth(0,2,.02,4),1e-9);
+        assertEquals(-1.8,RuntimeMinimumContact.smooth(-2,2,.02,4),1e-9);
+        assertEquals(-2,RuntimeMinimumContact.smooth(-2,0,0,4),1e-9);
+    }
+    @Test void stableContactConvergesWithoutOvershoot(){
+        double y=0;
+        for(int i=0;i<100;i++){
+            double next=RuntimeMinimumContact.smooth(y,-2,.01,4);
+            assertTrue(next<=y&&next>=-2&&Math.abs(next-y)<=.100001);
+            y=next;
+        }
+        assertEquals(-2,y,1e-6);
+    }
+    @Test void clipEndReleasesWithinRateLimitEvenWithConstantTarget(){
+        double y=-2;
+        for(int i=1;i<=20;i++){
+            double next=RuntimeMinimumContact.smooth(y,-2,.01,Math.max(0,.2-i*.01));
+            assertTrue(Math.abs(next-y)<=.100001);
+            y=next;
+        }
+        assertEquals(0,y,1e-9);
+    }
+    @Test void smoothShiftAllowsTemporaryContactResidualButNotDeformation(){
+        double[] before={.1,2,3},after={-.1,1.8,2.8};
+        boolean[] support={false,true,true};
+        assertTrue(RuntimeMinimumContact.validUniformShift(before,after,-.2,support));
+        assertFalse(RuntimeMinimumContact.validShift(before,after,-.2,support));
+        assertFalse(RuntimeMinimumContact.validUniformShift(before,new double[]{-.1,1.8,2.6},-.2,support));
+        assertFalse(RuntimeMinimumContact.validUniformShift(before,after,-.2,new boolean[]{false,false,false}));
+        assertTrue(RuntimeMinimumContact.continuous(1,1.05f));
+        assertFalse(RuntimeMinimumContact.continuous(1,.99f));
+        assertFalse(RuntimeMinimumContact.continuous(1,1.2f));
+    }
 }

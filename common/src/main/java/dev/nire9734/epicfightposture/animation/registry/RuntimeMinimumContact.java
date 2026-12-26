@@ -2,7 +2,7 @@ package dev.nire9734.epicfightposture.animation.registry;
 
 import java.util.*;
 
-/** Experimental exact lowest-vertex contact, not source contact intent. */
+/** Lowest-vertex contact target and bounded render-only height correction. */
 final class RuntimeMinimumContact {
     static final double TOLERANCE=.002;
     // Deliberately reject extreme poses instead of partially clamping them.
@@ -45,10 +45,31 @@ final class RuntimeMinimumContact {
         }
         return lowest;
     }
+    // Animation-clock seconds. Two blocks need at least .20s, even for a
+    // discontinuous target. Small changes ease in rather than jitter.
+    static final double MAX_RATE=10.0, RESPONSE=.045;
+    static boolean continuous(float oldTime,float newTime){
+        return Float.isFinite(oldTime)&&Float.isFinite(newTime)&&newTime>=oldTime&&newTime-oldTime<=.15f;
+    }
+    static double smooth(double previous,double target,double dt,double remaining){
+        if(!Double.isFinite(previous)||!Double.isFinite(target)||!Double.isFinite(dt)
+                ||!Double.isFinite(remaining)||dt<0||dt>.151||Math.abs(previous)>12||Math.abs(target)>12)return 0;
+        // Leave enough animation time to return to native at the clip end.
+        double cap=Math.min(12,MAX_RATE*Math.max(0,remaining));
+        double goal=Math.max(-cap,Math.min(cap,target));
+        double want=(goal-previous)*-Math.expm1(-dt/RESPONSE);
+        double step=Math.max(-MAX_RATE*dt,Math.min(MAX_RATE*dt,want));
+        return Math.max(-cap,Math.min(cap,previous+step));
+    }
     static boolean validShift(double[] before,double[] after,double offset){
         return validShift(before,after,offset,null);
     }
     static boolean validShift(double[] before,double[] after,double offset,boolean[] support){
+        if(!validUniformShift(before,after,offset,support))return false;
+        int a=lowestIndex(before,support),b=lowestIndex(after,support);
+        return Math.abs(before[a]+offset)<=TOLERANCE&&Math.abs(after[b])<=TOLERANCE;
+    }
+    static boolean validUniformShift(double[] before,double[] after,double offset,boolean[] support){
         if(before==null||after==null||before.length==0||before.length!=after.length
                 ||!Double.isFinite(offset)||Math.abs(offset)>12)return false;
         if(support!=null&&support.length!=before.length)return false;
@@ -58,7 +79,7 @@ final class RuntimeMinimumContact {
                     ||Math.abs(after[i]-before[i]-offset)>TOLERANCE)return false;
             if(support==null||support[i]){minBefore=Math.min(minBefore,before[i]);minAfter=Math.min(minAfter,after[i]);}
         }
-        return Math.abs(minBefore+offset)<=TOLERANCE&&Math.abs(minAfter)<=TOLERANCE;
+        return Double.isFinite(minBefore)&&Double.isFinite(minAfter)&&Math.abs(minBefore+offset-minAfter)<=TOLERANCE;
     }
     private RuntimeMinimumContact(){}
 }
