@@ -109,7 +109,7 @@ public final class ExecutionPlayerHeading {
     }
 
     private static void trace(String source, PlayerPatch<?> patch, float requested) {
-        if (ExecutionDiagnostics.enabled() || Boolean.getBoolean("efpi.executionMotionDiagnostics")) {
+        if (ExecutionDiagnostics.enabled() || Boolean.getBoolean("efpi.runtimeDiagnostics")) {
             var actor = patch.getOriginal();
             synchronized (LAST_TRACE) {
                 long tick = actor.level().getGameTime();

@@ -26,7 +26,6 @@ import yesman.epicfight.world.capabilities.EpicFightCapabilities;
  */
 public final class ExecutionExecutorTailRelease {
     private static final Logger LOGGER=LoggerFactory.getLogger("EFPI Executor Tail");
-    private static final boolean DISABLED=Boolean.getBoolean("efpi.disableExecutorTailRelease");
     private static final Map<LivingEntity,Lease> LEASES=new WeakHashMap<>();
     private static final class Lease {
         final WeakReference<ExecutionTask> task;
@@ -57,7 +56,7 @@ public final class ExecutionExecutorTailRelease {
                 &&ExecutionTaskState.nativeTaskFor(victim)==task;
     }
     public static boolean effectAbsent(LivingEntity actor,Supplier<MobEffectInstance> read){
-        try{return !DISABLED&&serverPlayer(actor)&&read.get()==null;}
+        try{return serverPlayer(actor)&&read.get()==null;}
         catch(RuntimeException|LinkageError failure){HookGuard.report("executor tail effect ownership",failure);return false;}
     }
     public static void begin(ExecutionTask task,boolean effectWasAbsent,Supplier<MobEffectInstance> read){
@@ -66,7 +65,7 @@ public final class ExecutionExecutorTailRelease {
             var actor=view.efpi$executor();
             if(!owns(task,actor))return;
             LEASES.remove(actor); // a newly adopted task supersedes any previous proof
-            if(DISABLED||!effectWasAbsent)return;
+            if(!effectWasAbsent)return;
             var effect=read.get();
             var type=view.efpi$executionType();
             if(effect==null||effect.getAmplifier()!=1||effect.getDuration()<=0||type==null)return;
@@ -80,7 +79,7 @@ public final class ExecutionExecutorTailRelease {
             var lease=new Lease(task,effect,expected,(ServerLevel)actor.level(),player);
             if(!observePlayback(lease,player))return;
             LEASES.put(actor,lease);
-            if(ExecutionDiagnostics.enabled())LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=TRACKING executorId={} clip={} effectTicks={}",
+            if((ExecutionDiagnostics.enabled()||Boolean.getBoolean("efpi.runtimeDiagnostics")))LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=TRACKING executorId={} clip={} effectTicks={}",
                     actor.getId(),expected.registryName(),effect.getDuration());
         });
     }
@@ -114,7 +113,7 @@ public final class ExecutionExecutorTailRelease {
             return ()->HookGuard.run("executor tail animation end",()->{
                 if(LEASES.get(actor)==lease&&owns(lease.task.get(),actor)&&lease.level.get()==actor.level()){
                     lease.policy.complete();
-                    if(ExecutionDiagnostics.enabled())LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=NATURAL_END executorId={} clip={} elapsed={} total={}",
+                    if((ExecutionDiagnostics.enabled()||Boolean.getBoolean("efpi.runtimeDiagnostics")))LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=NATURAL_END executorId={} clip={} elapsed={} total={}",
                             actor.getId(),lease.expected.registryName(),elapsed,total);
                 }
             });
@@ -136,7 +135,7 @@ public final class ExecutionExecutorTailRelease {
                 var player=patch==null?null:patch.getAnimator().getPlayerFor(null);
                 if(!observePlayback(lease,player)){
                     LEASES.remove(actor);
-                    if(ExecutionDiagnostics.enabled())LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=NATIVE_FALLBACK executorId={} reason=PLAYBACK_INTERRUPTED",actor.getId());
+                    if((ExecutionDiagnostics.enabled()||Boolean.getBoolean("efpi.runtimeDiagnostics")))LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=NATIVE_FALLBACK executorId={} reason=PLAYBACK_INTERRUPTED",actor.getId());
                     return;
                 }
             }
@@ -145,14 +144,14 @@ public final class ExecutionExecutorTailRelease {
                     current!=null&&current==lease.effect.get(),current!=null&&current.getAmplifier()==1)){
                 if(lease.policy.invalid()){
                     LEASES.remove(actor);
-                    if(ExecutionDiagnostics.enabled())LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=NATIVE_FALLBACK executorId={} reason=EFFECT_EXPIRED_OR_CHANGED",actor.getId());
+                    if((ExecutionDiagnostics.enabled()||Boolean.getBoolean("efpi.runtimeDiagnostics")))LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=NATIVE_FALLBACK executorId={} reason=EFFECT_EXPIRED_OR_CHANGED",actor.getId());
                 }
                 return;
             }
             // Install the narrow duplicate-task guard BEFORE removal, including any reentrant hook.
             lease.policy.released();
             if(remove.getAsBoolean()){
-                if(ExecutionDiagnostics.enabled())LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=RELEASED executorId={} victimId={} clip={} remainingEffectTicks={} nativeTaskActive=true",
+                if((ExecutionDiagnostics.enabled()||Boolean.getBoolean("efpi.runtimeDiagnostics")))LOGGER.info("[EFPI-EXECUTOR-RELEASE] stage=RELEASED executorId={} victimId={} clip={} remainingEffectTicks={} nativeTaskActive=true",
                         actor.getId(),view.efpi$target().getId(),lease.expected.registryName(),current.getDuration());
             }
         });

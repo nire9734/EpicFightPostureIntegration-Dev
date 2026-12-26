@@ -6,7 +6,6 @@ import dev.nire9734.epicfightposture.client.ClientPostureStore;
 import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
 import net.shelmarow.combat_evolution.gameassets.ExecutionSkillAnimations;
 import net.shelmarow.combat_evolution.gameassets.animation.ExecutionHitAnimation;
-import net.shelmarow.combat_evolution.gameassets.animation.ExecutionAttackAnimation;
 import yesman.epicfight.api.animation.AnimationClip;
 import yesman.epicfight.api.animation.AnimationManager;
 import yesman.epicfight.api.animation.Animator;
@@ -26,9 +25,7 @@ import java.util.function.Supplier;
  * Guard and confirmed native CE victim clips share the render-scoped sampler.
  * The server animation, pairing, timing, placement and eligibility stay native. */
 public final class ClientGuardBreakRetarget {
-    private static final boolean DISABLED=Boolean.getBoolean("efpi.disableGuardBreakVisualRetarget");
-    private static final boolean PAIR_DISABLED=Boolean.getBoolean("efpi.disableExecutionVisualRetarget");
-    private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics")||Boolean.getBoolean("efpi.guardBreakVisualRetargetDiagnostics");
+    private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics");
     private static final int MAX_MODELS=128,MAX_RIGS=1024,MAX_SOURCES=32;
     private static final Map<Armature,Optional<SkeletonProfile>> rigs=new WeakHashMap<>();
     private static final Map<PlanKey,GuardBreakVisualPlan.Assessment> models=new LinkedHashMap<>(16,.75f,true);
@@ -36,7 +33,6 @@ public final class ClientGuardBreakRetarget {
     private enum Role { GUARD_BREAK, EXECUTION, ASSASSINATION, NATIVE_PAIR }
     private static final Set<String> rejectedProofs=new LinkedHashSet<>();
     private static final Set<String> pairOutcomes=new LinkedHashSet<>();
-    private static final Set<String> rootSamples=new LinkedHashSet<>();
     // SourceState deliberately has identity equality; cache keys never hash clip contents.
     private static final class SourceState {
         final AnimationClip raw;
@@ -68,7 +64,7 @@ public final class ClientGuardBreakRetarget {
     private ClientGuardBreakRetarget(){}
 
     public static synchronized void clear(){
-        generation++; ClientRuntimeContact.clear(); ClientPairVisualCorrection.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();rootSamples.clear();
+        generation++; ClientRuntimeContact.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();
         workTick=Long.MIN_VALUE;work=0;SCOPE.remove();
     }
     private static Optional<SkeletonProfile> profile(Armature rig){
@@ -156,7 +152,7 @@ public final class ClientGuardBreakRetarget {
                     assessment.plan().map(GuardBreakVisualPlan::ratios).orElse(Map.of()),assessment.nativeTracks());
         }
         // Contact correction is independent of whether a moving local channel needed scaling.
-        boolean contactOnly=(ClientRuntimeContact.enabled()||(role!=Role.GUARD_BREAK&&ClientPairVisualCorrection.enabled()))
+        boolean contactOnly=!known.profile.fingerprint().equals(targetShape.get().fingerprint())
                 &&(assessment.reason().equals("NO_SAFE_MOVING_TRACK")
                 ||assessment.reason().equals("IDENTICAL_BIND_RIG"));
         return assessment.plan().isPresent()||contactOnly?new Scope(patch,animation,raw,
@@ -190,7 +186,7 @@ public final class ClientGuardBreakRetarget {
                               Supplier<SkinnedMesh> mesh,Supplier<Pose> nativeSample){
         Scope prior=SCOPE.get();SCOPE.remove();
         try{
-            if(owned&&(!DISABLED||!PAIR_DISABLED)&&!ClientAnimationPreview.comparisonActive()){
+            if(owned){
                 try{
                     var entity=patch.getOriginal();
                     if(entity!=null&&entity.level().isClientSide()&&entity.isAlive()&&!entity.isRemoved()
@@ -204,11 +200,11 @@ public final class ClientGuardBreakRetarget {
                                 Role role=null;
                                 ExecutionVisualBinding visual=null;
                                 AnimationManager.AnimationAccessor<? extends StaticAnimation> guard=Animations.BIPED_COMMON_NEUTRALIZED;
-                                if(!DISABLED&&current==guard&&patch.getHitAnimation(StunType.NEUTRALIZE)==guard){
+                                if(current==guard&&patch.getHitAnimation(StunType.NEUTRALIZE)==guard){
                                     var state=ClientPostureStore.get(entity.getId(),entity.getUUID());
                                     if(state!=null&&state.broken&&PostureExecutionEligibility.isGuardBreakPlaying(patch))
                                         role=Role.GUARD_BREAK;
-                                }else if(!PAIR_DISABLED&&!entity.isPassenger()){
+                                }else if(!entity.isPassenger()){
                                     visual=ClientExecutionProtection.visualBinding(entity.getId(),entity.getUUID());
                                     if(visual!=null&&visual.victimClip().equals(current.registryName().toString())
                                             &&current.get().getClass()==ExecutionHitAnimation.class){
@@ -235,53 +231,18 @@ public final class ClientGuardBreakRetarget {
                 }catch(RuntimeException|LinkageError failure){SCOPE.remove();}
             }
             Pose pose=nativeSample.get();
-            boolean comparison=ClientAnimationPreview.comparisonActive()||ClientCombatPoseTrial.comparisonActive();
-            if(!comparison)ClientPairVisualCorrection.observe(patch,rig,animator,partial,pose);
             var scope=SCOPE.get();
-            if(scope!=null&&scope.generation()==generation&&scope.sample().seen&&!scope.sample().ambiguous&&!comparison){
+            if(scope!=null&&scope.generation()==generation&&scope.sample().seen&&!scope.sample().ambiguous){
                 try{
                     if(scope.animation().getAnimationClip()==scope.clip()){
-                        Pose beforeFit=pose;
-                        if(scope.role()!=Role.GUARD_BREAK)pose=ClientPairVisualCorrection.apply(patch,scope.source().rig,
-                                scope.clip(),rig,scope.target(),scope.visual(),scope.sample().time,partial,pose);
-                        if(ClientRuntimeContact.enabled())pose=ClientRuntimeContact.apply(patch,scope.source().rig,scope.source().profile,
+                        pose=ClientRuntimeContact.apply(patch,scope.source().rig,scope.source().profile,
                                 scope.source().channels,scope.clip(),rig,scope.target(),mesh.get(),
-                                scope.sample().time,partial,scope.role()!=Role.GUARD_BREAK,pose!=beforeFit,pose);
+                                scope.sample().time,partial,scope.role()!=Role.GUARD_BREAK,pose);
                     }
                 }catch(RuntimeException|LinkageError failure){/* Last valid pose is safe fallback. */}
             }
-            if(DIAGNOSTICS&&!comparison)noteRootSample(patch,rig,animator,partial,pose);
             return pose;
         }finally{if(prior==null)SCOPE.remove();else SCOPE.set(prior);}
-    }
-    /** Sample the final normal render pose, independently of proof admission.
-     * The raw joint and model-frame values are not mesh or world support evidence. */
-    private static synchronized void noteRootSample(LivingEntityPatch<?> patch,Armature rig,Animator animator,float partial,Pose pose){
-        if(rootSamples.size()>=128||pose==null||rig==null||!Float.isFinite(partial)||partial<0||partial>1)return;
-        try{
-            var e=patch.getOriginal();
-            if(e==null||!e.level().isClientSide()||rig!=patch.getArmature())return;
-            var player=animator.getPlayerFor(null);
-            if(player==null||player.isEmpty()||player.isEnd())return;
-            var current=player.getRealAnimation();
-            if(current==null||current.isEmpty()||current!=player.getAnimation()||current.registryName()==null)return;
-            var clip=current.get();
-            String role=clip instanceof ExecutionAttackAnimation?"EXECUTOR":clip instanceof ExecutionHitAnimation?"VICTIM":null;
-            if(role==null)return;
-            float time=player.getPrevElapsedTime()+(player.getElapsedTime()-player.getPrevElapsedTime())*partial;
-            if(!Float.isFinite(time)||time<0||time>20)return;
-            String key=e.getUUID()+"|"+current.registryName()+"|"+(int)(time*2);
-            if(rootSamples.contains(key))return;
-            var root=pose.getJointTransformData().get(rig.rootJoint.getName());
-            if(root==null)return;
-            var t=root.translation();var q=root.rotation();
-            var matrix=patch.getModelMatrix(partial);
-            if(matrix==null)return;
-            if(rootSamples.add(key))LogUtils.getLogger().info(
-                    "[EFPI-RUNTIME-ROOT] role={} entity={} entityId={} clip={} time={} tick={} root={} localTranslation={},{},{} localRotation={},{},{},{} modelTranslation={},{},{} entityY={} onGround={} entityYaw={} bodyYaw={} (render pose, not support proof)",
-                    role,e.getType(),e.getId(),current.registryName(),time,e.level().getGameTime(),rig.rootJoint.getName(),
-                    t.x,t.y,t.z,q.x,q.y,q.z,q.w,matrix.m30,matrix.m31,matrix.m32,e.getY(),e.onGround(),e.getYRot(),e.yBodyRot);
-        }catch(RuntimeException|LinkageError ignored){/* Diagnostic observation must never affect animation. */}
     }
     private static synchronized void notePairOutcome(LivingEntityPatch<?> patch,String clip,String reason){
         if(!DIAGNOSTICS||pairOutcomes.size()>=128)return;

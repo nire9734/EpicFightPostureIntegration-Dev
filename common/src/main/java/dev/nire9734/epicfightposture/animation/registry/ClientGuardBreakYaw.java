@@ -19,13 +19,12 @@ import java.util.WeakHashMap;
  * The entity, head, root animation, server and execution yaw lease are untouched.
  */
 public final class ClientGuardBreakYaw {
-    private static final boolean DISABLED=Boolean.getBoolean("efpi.disableGuardBreakYawCorrection");
-    private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.guardBreakVisualRetargetDiagnostics");
+    private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics");
     private static final Set<LivingEntity> REPORTED=Collections.newSetFromMap(new WeakHashMap<>());
     private ClientGuardBreakYaw(){}
 
     public static OpenMatrix4f adjust(boolean owned,LivingEntityPatch<?> patch,float partial,OpenMatrix4f nativeMatrix){
-        if(DISABLED||!owned||patch==null||ClientAnimationPreview.comparisonActive())return nativeMatrix;
+        if(!owned||patch==null)return nativeMatrix;
         try{
             var entity=patch.getOriginal();
             if(entity==null||!entity.level().isClientSide()||!entity.isAlive()||entity.isRemoved()

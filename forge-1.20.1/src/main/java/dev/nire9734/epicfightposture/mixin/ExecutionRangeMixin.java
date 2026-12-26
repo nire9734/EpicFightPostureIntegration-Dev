@@ -421,11 +421,10 @@ public abstract class ExecutionRangeMixin {
         boolean generic=ExecutionRange.usesGenericPlacement(executor,target,type);
         Vec3 actualOffset=generic?ExecutionRange.executionOffset(target,offset):offset;
         var nativeTransform=original.call(level,executor,target,actualOffset);
-        var transform=dev.nire9734.epicfightposture.animation.registry.RuntimeTerrainPlacement.choose(
-                level,executor,target,actualOffset,type,nativeTransform,generic);
+        var transform=nativeTransform!=null&&(!generic||ExecutionRange.executionDestinationAllowed(executor,nativeTransform.position()))?nativeTransform:null;
         GolemExecutionDiagnostics.placement(executor,target,
-                transform==null?(nativeTransform==null?"CE_POSITION_NULL":"TERRAIN_OR_TRAVEL_REJECTED")
-                        :transform==nativeTransform?"POSITION_OK":"TERRAIN_ALTERNATIVE",type);
+                transform==null?(nativeTransform==null?"CE_POSITION_NULL":"TRAVEL_REJECTED")
+                        :"POSITION_OK",type);
         return transform;
     }
 

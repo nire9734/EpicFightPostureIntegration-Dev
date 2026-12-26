@@ -92,4 +92,26 @@ class RuntimeMinimumContactTest {
         assertFalse(RuntimeMinimumContact.continuous(1,.99f));
         assertFalse(RuntimeMinimumContact.continuous(1,1.2f));
     }
+    @Test void footprintCoversNegativeCoordinatesAndAdjustedHeightWithoutUnboundedQueries(){
+        var f=RuntimeMinimumContact.footprint(-2.1,-.1,-.2,1.1,-60,-54,.2).orElseThrow();
+        assertEquals(-3,f.x0());assertEquals(-1,f.x1());
+        assertEquals(-1,f.z0());assertEquals(1,f.z1());
+        assertEquals(-61,f.floor());assertEquals(-54,f.high());
+        assertTrue(RuntimeMinimumContact.footprint(0,30,0,30,0,3,0).isEmpty());
+        assertTrue(RuntimeMinimumContact.footprint(0,1,0,1,0,30,0).isEmpty());
+        assertTrue(RuntimeMinimumContact.footprint(0,1,0,1,0,Double.NaN,0).isEmpty());
+        assertTrue(RuntimeMinimumContact.footprint(0,1,0,1,.5,2,0).isEmpty());
+    }
+    @Test void rendererRelativeFrameIncludesActualUniformBodyScaleAndCancelsCamera(){
+        var camera=new org.joml.Matrix4f().translation(11,-5,20).rotateX(.4f).rotateY(-.7f);
+        var body=new org.joml.Matrix4f(camera).translate(0,.25f,0).rotateY(1.2f).scale(2f);
+        var actual=ClientRuntimeContact.uprightRelative(camera,body);
+        assertNotNull(actual);
+        assertEquals(2f,actual.m11(),1e-4);
+        assertEquals(.25f,actual.m31(),1e-4);
+        assertNotNull(ClientRuntimeContact.uprightRelative(camera,new org.joml.Matrix4f(camera).scale(1.25f)));
+        assertNull(ClientRuntimeContact.uprightRelative(camera,new org.joml.Matrix4f(camera).rotateX(.2f)));
+        assertNull(ClientRuntimeContact.uprightRelative(camera,new org.joml.Matrix4f(camera).scale(1,-1,1)));
+        assertNull(ClientRuntimeContact.uprightRelative(camera,new org.joml.Matrix4f(camera).scale(0)));
+    }
 }

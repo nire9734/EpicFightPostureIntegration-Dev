@@ -66,7 +66,6 @@ sourceSets {
             include 'dev/nire9734/epicfightposture/ExecutionExecutorTailPolicy.java'
             include 'dev/nire9734/epicfightposture/ExecutionExecutorTailRelease.java'
             include 'dev/nire9734/epicfightposture/ExecutionMotionTrace.java'
-            include 'dev/nire9734/epicfightposture/ExecutionSessionObservation.java'
             include 'dev/nire9734/epicfightposture/ExecutionDamagePolicy.java'
             include 'dev/nire9734/epicfightposture/ExecutionDiagnostics.java'
             include 'dev/nire9734/epicfightposture/GuardBreakSoundBatch.java'

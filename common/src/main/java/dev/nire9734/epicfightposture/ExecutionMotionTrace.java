@@ -3,14 +3,10 @@ package dev.nire9734.epicfightposture;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
-import java.util.Map;
-import java.util.WeakHashMap;
-import yesman.epicfight.world.capabilities.entitypatch.player.PlayerPatch;
 import net.shelmarow.combat_evolution.execution.ExecutionTask;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
-import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 
 /**
  * Opt-in observation of native CE task motion. This records actual entity positions,
@@ -19,8 +15,7 @@ import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
  */
 public final class ExecutionMotionTrace {
     private static final Logger LOGGER = LoggerFactory.getLogger("EFPI Execution Motion");
-    private static final boolean DETAIL = Boolean.getBoolean("efpi.executionMotionDiagnostics");
-    private static final boolean ENABLED = DETAIL || Boolean.getBoolean("efpi.runtimeDiagnostics");
+    private static final boolean ENABLED = Boolean.getBoolean("efpi.runtimeDiagnostics");
     static final int MAX_TICK_SAMPLES = 240;
 
     static final class Budget {
@@ -33,48 +28,6 @@ public final class ExecutionMotionTrace {
             return true;
         }
         int count() { return count; }
-    }
-
-    // Separate client/server entities are distinct weak keys; the integrated server
-    // and render thread can both sample without sharing mutable budget state.
-    private static final Map<LivingEntity, SourceBudget> SOURCE = new WeakHashMap<>();
-    private static final class SourceBudget {
-        String clip;
-        float elapsed = -1;
-        long lastSeen = Long.MIN_VALUE;
-        Budget budget = new Budget();
-    }
-
-    /** Observe the actual EF displacement vector immediately before native move.
-     * It is a request, not the collision-resolved displacement. Never changes it. */
-    public static void nativeMoveRequest(LivingEntityPatch<?> patch, Vec3 requested) {
-        if (!DETAIL || !(patch instanceof PlayerPatch<?>)) return;
-        HookGuard.run("native execution move request", () -> {
-            var actor = patch.getOriginal();
-            if (actor == null || actor.isRemoved() || requested == null) return;
-            var player = patch.getAnimator().getPlayerFor(null);
-            if (player == null || player.isEnd()) return;
-            var clip = player.getRealAnimation();
-            if (clip == null || clip.isEmpty() || clip.registryName() == null
-                    || !ExecutionInputAuthority.isNativeExecutorAnimation(clip.get())) return;
-            String id = clip.registryName().toString();
-            if (!actor.level().isClientSide() && !ExecutionTaskState.confirmedExecutorClip(actor, id)) return;
-            long now = actor.level().getGameTime();
-            float elapsed = player.getElapsedTime();
-            if (!Float.isFinite(elapsed)) return;
-            synchronized (SOURCE) {
-                SourceBudget state = SOURCE.computeIfAbsent(actor, ignored -> new SourceBudget());
-                if (!id.equals(state.clip) || elapsed < state.elapsed || now < state.lastSeen
-                        || now - state.lastSeen > 20) state.budget = new Budget();
-                state.clip = id;
-                state.elapsed = elapsed;
-                state.lastSeen = now;
-                if (!state.budget.take(now)) return;
-            }
-            LOGGER.info("EFPI MOVE_REQUEST side={} id={} gameTime={} clip={} elapsed={} posBefore={} requested={} velocity={} patchYaw={} onGround={}",
-                    actor.level().isClientSide() ? "client" : "server", actor.getId(), now, id, elapsed,
-                    vec(actor.position()), vec(requested), vec(actor.getDeltaMovement()), patch.getYRot(), actor.onGround());
-        });
     }
 
     private final Budget budget = new Budget();
@@ -133,9 +86,6 @@ public final class ExecutionMotionTrace {
                 Vec3 va=view.efpi$target().position().subtract(victimOrigin);
                 executorMaxHorizontal=Math.max(executorMaxHorizontal,Math.hypot(ea.x,ea.z));
                 victimMaxHorizontal=Math.max(victimMaxHorizontal,Math.hypot(va.x,va.z));
-                if(DETAIL)write(view, "TICK");
-                if (DETAIL && budget.count() == MAX_TICK_SAMPLES)
-                    LOGGER.info("EFPI MOTION stage=LIMIT task={} samples={}", token, budget.count());
             }
         } catch (RuntimeException | LinkageError failure) {
             finished = true;

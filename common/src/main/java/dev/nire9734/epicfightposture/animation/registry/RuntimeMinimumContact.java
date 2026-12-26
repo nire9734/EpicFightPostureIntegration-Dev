@@ -81,5 +81,18 @@ final class RuntimeMinimumContact {
         }
         return Double.isFinite(minBefore)&&Double.isFinite(minAfter)&&Math.abs(minBefore+offset-minAfter)<=TOLERANCE;
     }
+    record Footprint(int x0,int x1,int z0,int z1,int floor,int high){}
+    static Optional<Footprint> footprint(double minX,double maxX,double minZ,double maxZ,
+                                         double plane,double maxY,double offset){
+        for(double v:new double[]{minX,maxX,minZ,maxZ,plane,maxY,offset})
+            if(!Double.isFinite(v)||Math.abs(v)>30_000_032)return Optional.empty();
+        if(minX>maxX||minZ>maxZ||plane!=Math.rint(plane))return Optional.empty();
+        int x0=(int)Math.floor(minX),x1=(int)Math.floor(maxX);
+        int z0=(int)Math.floor(minZ),z1=(int)Math.floor(maxZ);
+        int floor=(int)plane-1,high=(int)Math.floor(Math.max(maxY,maxY+offset)+.01);
+        long width=(long)x1-x0+1,depth=(long)z1-z0+1,vertical=(long)high-floor;
+        if(width<1||depth<1||width>128||depth>128||width*depth>128||vertical<0||vertical>24)return Optional.empty();
+        return Optional.of(new Footprint(x0,x1,z0,z1,floor,high));
+    }
     private RuntimeMinimumContact(){}
 }

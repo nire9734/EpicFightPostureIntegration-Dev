@@ -40,7 +40,7 @@ public final class ExecutionInputRouter {
                            WeakReference<ItemStack> weapon,int tick){}
     private static Pending pending;
     private static boolean nativeHookSeen;
-    private static final boolean TRACE=Boolean.getBoolean("efpi.inputDiagnostics");
+    private static final boolean TRACE=Boolean.getBoolean("efpi.runtimeDiagnostics");
     private static WeakReference<LocalPlayer> queriedPlayer=new WeakReference<>(null);
     private static int queriedId=-1,queryTick=-100;
     private ExecutionInputRouter(){}

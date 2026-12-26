@@ -32,7 +32,6 @@
     "ExecutionVictimGoalMixin",
     "ExecutionYawProtectionMixin",
     "ExecutionSkillInputMixin",
-    "ExecutionMoveRequestMixin",
     "ExecutionStartupYawPacketMixin",
     "ExecutionPlayerHeadingMixin"
   ],
@@ -40,7 +39,7 @@
     "defaultRequire": 1
   },
   "client": [
-    "AnimationPreviewRendererMixin",
+    "RuntimeAnimationRendererMixin",
     "CombatPoseSampleMixin",
     "ExecutionEffectClientEventMixin",
     "ExecutionIndependentClientEffectsMixin",
