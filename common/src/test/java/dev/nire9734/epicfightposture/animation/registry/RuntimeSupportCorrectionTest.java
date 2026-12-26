@@ -36,6 +36,7 @@ class RuntimeSupportCorrectionTest {
     @Test void pairedNeverLowersAndRejectsLargeCorrections(){
         var support=List.of(new RuntimeSupportCorrection.Candidate("Hand","a",0,1));
         assertEquals(0,RuntimeSupportCorrection.offset(support,.5,Map.of("Hand",.03),.03,true,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.offset(support,.5,Map.of("Hand",1.2),1.2,true,1),1e-9);
         assertEquals(.02,RuntimeSupportCorrection.offset(support,.5,Map.of("Hand",-.02),-.02,true,1),1e-9);
         assertEquals(0,RuntimeSupportCorrection.offset(support,.5,Map.of("Hand",-.06),-.06,true,1),1e-9);
         assertEquals(0,RuntimeSupportCorrection.offset(support,.5,Map.of("Foot",-.02),-.02,true,1),1e-9);

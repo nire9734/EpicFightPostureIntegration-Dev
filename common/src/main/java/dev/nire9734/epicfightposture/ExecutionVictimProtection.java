@@ -40,6 +40,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class ExecutionVictimProtection {
     private static final Logger LOGGER = LoggerFactory.getLogger("EFPI Execution Protection");
+    private static final boolean VISUAL_DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics")||ExecutionDiagnostics.enabled();
     private static volatile boolean armed;
     private static BiConsumer<LivingEntity, Boolean> sync = (victim, active) -> {};
 
@@ -85,6 +86,7 @@ public final class ExecutionVictimProtection {
         final java.util.Set<String> blockedGoalStarts = new java.util.HashSet<>();
         long lastSync = Long.MIN_VALUE;
         boolean visualBindingReported;
+        final java.util.Set<String> visualFailures = VISUAL_DIAGNOSTICS?new java.util.HashSet<>():null;
 
         Lease(ExecutionTask task, LivingEntity victim, LivingEntity executor,
                 String victimClip, String executorClip, int declaredTicks) {
@@ -330,32 +332,51 @@ public final class ExecutionVictimProtection {
      */
     public static ExecutionVisualBinding visualBinding(LivingEntity victim){
         if(!armed||!server(victim)||!victim.isAlive()||victim.isRemoved())return null;
+        Lease lease=null;
         try{
-            Lease lease=VICTIMS.get(victim);
+            lease=VICTIMS.get(victim);
             if(lease==null||lease.guardBreak()||lease.victim.get()!=victim||lease.level.get()!=victim.level())return null;
             var executor=lease.executor.get();var task=lease.task.get();
             if(executor==null||!executor.isAlive()||executor.isRemoved()||executor.level()!=victim.level()
                     ||EXECUTORS.get(executor)!=lease||task==null||task.isFinished()
                     ||ExecutionTaskState.nativeTaskFor(victim)!=task
                     ||!((Object)task instanceof ExecutionTaskState.TaskView view)||!view.efpi$startConfirmed()
-                    ||view.efpi$target()!=victim||view.efpi$executor()!=executor)return null;
+                    ||view.efpi$target()!=victim||view.efpi$executor()!=executor)
+                return visualFailure(lease,victim,"TASK_NOT_CONFIRMED");
             var type=view.efpi$executionType();
             if(type==null||!lease.victimClip.equals(type.executedAnimation().registryName().toString())
-                    ||!lease.executorClip.equals(type.executionAnimation().registryName().toString())
-                    ||!exactRealClip(victim,type.executedAnimation())
-                    ||!exactRealClip(executor,type.executionAnimation()))return null;
-            var proof=RuntimeAnimationRegistry.nativeVisualBinding(type);
+                    ||!lease.executorClip.equals(type.executionAnimation().registryName().toString()))
+                return visualFailure(lease,victim,"TYPE_CLIP_MISMATCH");
+            if(!exactRealClip(victim,type.executedAnimation()))
+                return visualFailure(lease,victim,"VICTIM_REAL_CLIP_MISMATCH");
+            if(!exactRealClip(executor,type.executionAnimation()))
+                return visualFailure(lease,victim,"EXECUTOR_REAL_CLIP_MISMATCH");
+            final Lease currentLease=lease;
+            var proof=RuntimeAnimationRegistry.nativeVisualBinding(type,VISUAL_DIAGNOSTICS
+                    ?reason->visualFailure(currentLease,victim,reason):null);
             if(proof!=null){
                 var executorDigest=RuntimeAnimationRegistry.executorVisualDigest(type);
                 if(executorDigest!=null)proof=proof.withExecutor(executor.getId(),executor.getUUID(),executorDigest);
+                else visualFailure(lease,victim,"EXECUTOR_DIGEST_UNAVAILABLE");
             }
-            if(proof!=null&&!lease.visualBindingReported&&ExecutionDiagnostics.enabled()){
+            if(proof!=null&&!lease.visualBindingReported&&VISUAL_DIAGNOSTICS){
                 lease.visualBindingReported=true;
-                LOGGER.info("[EFPI-PAIR-RETARGET] server proof targetId={} executor={} victim={} digest={}",
-                        victim.getId(),proof.executorClip(),proof.victimClip(),proof.victimDigest());
+                LOGGER.info("[EFPI-PAIR-RETARGET] server proof targetId={} executor={} victim={} digest={} actorProof={}",
+                        victim.getId(),proof.executorClip(),proof.victimClip(),proof.victimDigest(),proof.executor()!=null);
             }
             return proof;
-        }catch(RuntimeException|LinkageError unavailable){return null;}
+        }catch(RuntimeException|LinkageError unavailable){return visualFailure(lease,victim,"PROOF_EXCEPTION:"+unavailable.getClass().getName());}
+    }
+
+    private static ExecutionVisualBinding visualFailure(Lease lease,LivingEntity victim,String reason){
+        if(VISUAL_DIAGNOSTICS&&lease!=null&&!lease.guardBreak()){
+            try {
+                if(lease.visualFailures.size()<16&&lease.visualFailures.add(reason))
+                    LOGGER.info("[EFPI-PAIR-RETARGET] server proof unavailable targetId={} executor={} victim={} reason={}",
+                            victim.getId(),lease.executorClip,lease.victimClip,reason);
+            }catch(RuntimeException|LinkageError ignored){/* diagnostics do not revoke an accepted proof */}
+        }
+        return null;
     }
 
     private static boolean exactRealClip(LivingEntity entity,AssetAccessor<? extends StaticAnimation> clip){

@@ -227,20 +227,37 @@ public final class RuntimeAnimationRegistry {
      * weapon/Mob classification. A dynamic type is not made reusable here.
      */
     public static synchronized ExecutionVisualBinding nativeVisualBinding(ExecutionTypeManager.Type type){
-        if(!active||type==null)return null;
+        return nativeVisualBinding(type,null);
+    }
+
+    /** Optional diagnostic observer: does not participate in proof admission. */
+    public static synchronized ExecutionVisualBinding nativeVisualBinding(ExecutionTypeManager.Type type,
+            java.util.function.Consumer<String> diagnostic){
+        if(!active||type==null)return rejectVisual(diagnostic,"REGISTRY_INACTIVE_OR_NULL_TYPE");
         try{
             var attack=type.executionAnimation();var victim=type.executedAnimation();
             if(attack==null||victim==null||attack.isEmpty()||victim.isEmpty()
                     ||attack.registryName()==null||victim.registryName()==null
                     ||AnimationManager.byKey(attack.registryName().toString())!=attack
-                    ||AnimationManager.byKey(victim.registryName().toString())!=victim)return null;
+                    ||AnimationManager.byKey(victim.registryName().toString())!=victim)
+                return rejectVisual(diagnostic,"UNREGISTERED_CLIP");
             var a=attack.get();var v=victim.get();
-            if(a==null||v==null||a.isInvalid()||v.isInvalid()
-                    ||a.getClass()!=ExecutionAttackAnimation.class||v.getClass()!=ExecutionHitAnimation.class)return null;
+            if(a==null||v==null||a.isInvalid()||v.isInvalid())
+                return rejectVisual(diagnostic,"INVALID_CLIP");
+            if(a.getClass()!=ExecutionAttackAnimation.class||v.getClass()!=ExecutionHitAnimation.class)
+                return rejectVisual(diagnostic,diagnostic==null?"CLIP_CLASS_MISMATCH":
+                        "CLIP_CLASS_MISMATCH:"+a.getClass().getName()+"/"+v.getClass().getName());
             String digest=visualDigest(v);
-            return digest==null?null:new ExecutionVisualBinding(
+            return digest==null?rejectVisual(diagnostic,"VICTIM_DIGEST_UNAVAILABLE"):new ExecutionVisualBinding(
                     attack.registryName().toString(),victim.registryName().toString(),digest);
-        }catch(RuntimeException|LinkageError unavailable){return null;}
+        }catch(RuntimeException|LinkageError unavailable){
+            return rejectVisual(diagnostic,"REGISTRY_PROOF_EXCEPTION:"+unavailable.getClass().getName());
+        }
+    }
+
+    private static ExecutionVisualBinding rejectVisual(java.util.function.Consumer<String> diagnostic,String reason){
+        if(diagnostic!=null)try{diagnostic.accept(reason);}catch(RuntimeException|LinkageError ignored){/* diagnostics cannot affect admission */}
+        return null;
     }
 
     /** Actor proof uses the same bounded plain clip digest cache as the victim.

@@ -22,13 +22,14 @@ final class ClientRuntimeContact {
     private static final Map<SkinnedMesh,Geometry> meshes=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Armature> rejected=new IdentityHashMap<>();
     private static final Set<Geometry> drew=Collections.newSetFromMap(new IdentityHashMap<>());
+    private static final Set<String> diagnosticGates=new HashSet<>();
     private static long tick=Long.MIN_VALUE;
     private static int work,builds;
     private record Source(List<RuntimeSupportCorrection.Candidate> candidates){}
     private record Geometry(Armature rig,Surface surface,String[] regions,double floor,
                             SkeletonFeatures.Basis rootBasis){}
     private record Heights(Map<String,Double> regions,double minimum){}
-    static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();drew.clear();tick=Long.MIN_VALUE;work=builds=0;}
+    static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();drew.clear();diagnosticGates.clear();tick=Long.MIN_VALUE;work=builds=0;}
     static boolean enabled(){return !DISABLED;}
     /** Require ordinary supported ground. Slopes, ledges, fluids and airborne states
      * are deliberately left native until the world-space path stage is validated. */
@@ -66,7 +67,7 @@ final class ClientRuntimeContact {
         }
         // EF's runtime mesh loader converts Blender Z-up to Minecraft Y-up.
         // Reject nonstandard bind origins rather than guessing a floor from a moving joint.
-        if(Math.abs(floor)>.15||top-floor<.25||top-floor>12)throw new IllegalArgumentException("unverified bind floor");
+        if(Math.abs(floor)>.15||top-floor<.25||top-floor>12)throw new IllegalArgumentException("unverified bind floor: floor="+floor+" top="+top);
         var features=SkeletonFeatures.of(profile);
         var root=features.node(rig.rootJoint.getName());
         if(!features.geometryValid()||root==null||root.parent()!=null||!RetargetPlan.properUniform(root.localBasis()))
@@ -87,8 +88,18 @@ final class ClientRuntimeContact {
     static synchronized Pose apply(LivingEntityPatch<?> patch,Armature sourceRig,SkeletonProfile sourceProfile,
                                    PoseRetargeter.Clip channels,AnimationClip clip,Armature targetRig,
                                    SkeletonProfile targetProfile,SkinnedMesh mesh,float time,boolean paired,Pose pose){
-        if(DISABLED||pose==null||mesh==null||!Float.isFinite(time)||!ground(patch)
-                ||channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty())return pose;
+        if(DISABLED||pose==null||mesh==null||!Float.isFinite(time))return pose;
+        if(!ground(patch)){
+            if(DIAGNOSTICS&&paired&&diagnosticGates.size()<128){
+                var e=patch.getOriginal();
+                String key=e.getUUID()+"|GROUND_GATE|"+targetProfile.fingerprint();
+                if(diagnosticGates.add(key))LogUtils.getLogger().info(
+                        "[EFPI-RUNTIME-CONTACT] result=NATIVE reason=GROUND_GATE entity={} entityId={} time={} onGround={} y={} velocityY={} passenger={} noGravity={} water={} lava={}",
+                        e.getType(),e.getId(),time,e.onGround(),e.getY(),e.getDeltaMovement().y,e.isPassenger(),e.isNoGravity(),e.isInWater(),e.isInLava());
+            }
+            return pose;
+        }
+        if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty())return pose;
         double clipWeight=GuardBreakVisualPlan.weight(time,clip.getClipTime());
         if(clipWeight==0)return pose;
         long now=patch.getOriginal().level().getGameTime();

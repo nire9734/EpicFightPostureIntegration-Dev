@@ -34,6 +34,7 @@ public final class ClientGuardBreakRetarget {
     private static final Set<GuardBreakVisualPlan> drew=Collections.newSetFromMap(new WeakHashMap<>());
     private enum Role { GUARD_BREAK, EXECUTION, ASSASSINATION, NATIVE_PAIR }
     private static final Set<String> rejectedProofs=new LinkedHashSet<>();
+    private static final Set<String> pairOutcomes=new LinkedHashSet<>();
     // SourceState deliberately has identity equality; cache keys never hash clip contents.
     private static final class SourceState {
         final AnimationClip raw;
@@ -65,7 +66,7 @@ public final class ClientGuardBreakRetarget {
     private ClientGuardBreakRetarget(){}
 
     public static synchronized void clear(){
-        generation++; ClientRuntimeContact.clear(); ClientPairVisualCorrection.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();
+        generation++; ClientRuntimeContact.clear(); ClientPairVisualCorrection.clear(); rigs.clear(); models.clear(); drew.clear(); sources.clear();rejectedProofs.clear();pairOutcomes.clear();
         workTick=Long.MIN_VALUE;work=0;SCOPE.remove();
     }
     private static Optional<SkeletonProfile> profile(Armature rig){
@@ -196,12 +197,19 @@ public final class ClientGuardBreakRetarget {
                                                 ||current==ExecutionSkillAnimations.EXECUTED_FULL2)role=Role.EXECUTION;
                                         else if(current==ExecutionSkillAnimations.ASSASSINATION)role=Role.ASSASSINATION;
                                         else role=Role.NATIVE_PAIR;
+                                    }else if(DIAGNOSTICS&&(visual!=null||current.get() instanceof ExecutionHitAnimation)){
+                                        notePairOutcome(patch,current.registryName().toString(),
+                                                visual==null?"NO_VISUAL_BINDING":
+                                                !visual.victimClip().equals(current.registryName().toString())?"VICTIM_CLIP_MISMATCH":
+                                                "VICTIM_CLASS_MISMATCH");
                                     }
                                 }
                                 if(role!=null&&patch.overrideRender()){
                                     var scope=prepare(patch,rig,player.getRealAnimation().get(),entity.level().getGameTime(),role,visual);
                                     if(scope!=null)SCOPE.set(scope);
-                                }
+                                    else if(role!=Role.GUARD_BREAK)notePairOutcome(patch,current.registryName().toString(),"NO_RENDER_SCOPE");
+                                }else if(role!=null&&role!=Role.GUARD_BREAK)
+                                    notePairOutcome(patch,current.registryName().toString(),"OVERRIDE_RENDER_DISABLED");
                             }
                         }
                     }
@@ -224,6 +232,13 @@ public final class ClientGuardBreakRetarget {
             }
             return pose;
         }finally{if(prior==null)SCOPE.remove();else SCOPE.set(prior);}
+    }
+    private static synchronized void notePairOutcome(LivingEntityPatch<?> patch,String clip,String reason){
+        if(!DIAGNOSTICS||pairOutcomes.size()>=128)return;
+        var entity=patch.getOriginal();
+        String key=entity.getUUID()+"|"+clip+"|"+reason;
+        if(pairOutcomes.add(key))LogUtils.getLogger().info("[EFPI-PAIR-RETARGET] client gate entity={} entityId={} clip={} reason={}",
+                entity.getType(),entity.getId(),clip,reason);
     }
     private static synchronized void noteDraw(Scope scope,float time){
         if(drew.add(scope.plan()))LogUtils.getLogger().info("{} draw confirmed time={} tracks={} entity={} entityId={} role={} clip={}",
