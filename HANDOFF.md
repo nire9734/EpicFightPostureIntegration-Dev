@@ -26,6 +26,8 @@
 
 - 同日追加の動画・ユーザー報告：Endersentが特に顕著、平坦でも発生、転倒時に全身が浮く。guardは問題なし、標準Zombie等は発生しない（ユーザー報告）。動画10.5–12.5秒付近で横転姿勢の胴体・四肢が地面より大幅に上にある描画を確認。ただし撮影場所には段差があり、平坦再現と旧ログの同一task相関は未証明。三人称playerモデルの初期向き不一致がマウス無操作でも発生（動画では再現なし）。次は自動人型の処刑時モデル基準・Root移動・支持部位・visual bindingを調査し、標準人型と比較。guardの不要な変更は避ける。動画そのものはrepoに保存しない。
 
+- 動画撮影時ログ追加照合：同日20:00:17〜23のEndersent通常処刑1 task（Dawn Day light_greatsword_execute/executed、20:00:25 pause）。動画と同一セッションで時系列整合するが録画開始の絶対時刻は未確定。開始/終了含む133記録で両者Y=72一定、victim onGround=false全記録、SUMMARY 131中131。地形NATIVE_SCOPE、guard draw確認、contact source候補5のみ（今回bind拒否のログなし）、execution pair retarget/contact/pair drawログなし。処刑補正が描画に到達した証拠なし。動画の浮きと同セッションの実座標不変から、描画・アニメーション基準と支持判定を優先調査。ログ本体は保存しない。
+
 ## 4. 次の作業
 1. **RUNTIME.6実機検証待ち**（固定SHAの旧CI成果物を使用可能。平地・崖・壁、暗殺、拒否時guard継続、操作解除、RUNTIME.5で既存自動Mobの対象外化がないかを確認）。ユーザーは統合診断をON、必要時terrain/motion診断をON。`latest.log` とMob/武器/場所/動作・結果を提出。地形有無の比較は同条件で `-Defpi.disableRuntimeTerrain=true` を使用。検証規約 `docs/ai/VERIFICATION.md` の実機節のみ参照。現観測の問題を先に限定調査。RUNTIME.6のscope除外理由の細分化、native taskの位置/方向と描画方向、モデルbind floorと接地適格性、実際のexecution visual binding/描画経路を区別して確認し、根拠に沿い最小修正。外部/customを無条件に有効化しない。地形効果は未観測なので完了扱いしない。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
