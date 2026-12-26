@@ -37,6 +37,8 @@ final class ClientRuntimeContact {
     private static final class Frame {
         final LivingEntityPatch<?> patch; final Matrix4f base; final float partial;
         Matrix4f relative;
+        String rejection="FRAME_NOT_CAPTURED";
+        boolean eligible;
         Frame(LivingEntityPatch<?> patch,Matrix4f base,float partial){this.patch=patch;this.base=new Matrix4f(base);this.partial=partial;}
     }
     private record WorldFrame(Matrix4f model,Vec3 origin,double plane,double scale){}
@@ -53,32 +55,40 @@ final class ClientRuntimeContact {
     static void renderFrame(LivingEntityPatch<?> patch,Matrix4f base,float partial,Supplier<Vec3> offset,Runnable draw){
         Frame prior=FRAME.get();FRAME.remove();
         try{
-            if(!DISABLED&&Float.isFinite(partial)&&partial>=0&&partial<=1){
-                try{
+            if(!DISABLED){
+                var f=new Frame(patch,base,partial);FRAME.set(f);
+                if(!Float.isFinite(partial)||partial<0||partial>1)f.rejection="INVALID_PARTIAL";
+                else try{
                     var external=offset.get();
-                    if(external!=null&&external.lengthSqr()<1e-8)FRAME.set(new Frame(patch,base,partial));
-                }catch(RuntimeException|LinkageError unavailable){/* no world frame */}
+                    if(external!=null&&external.lengthSqr()<1e-8)f.eligible=true;
+                    else f.rejection="EXTERNAL_RENDER_OFFSET";
+                }catch(RuntimeException|LinkageError unavailable){f.rejection="RENDER_OFFSET_UNAVAILABLE";}
             }
             draw.run();
         }finally{if(prior==null)FRAME.remove();else FRAME.set(prior);}
     }
     static void captureFrame(LivingEntityPatch<?> patch,Matrix4f actual,float partial){
         Frame f=FRAME.get();
-        if(f==null||f.patch!=patch||Float.compare(f.partial,partial)!=0)return;
+        if(f==null||!f.eligible)return;
+        f.relative=null;
+        if(f.patch!=patch||Float.compare(f.partial,partial)!=0){f.rejection="FRAME_IDENTITY_MISMATCH";return;}
         try{
-            f.relative=null;
-            var m=new Matrix4f(f.base).invert().mul(actual);
-            // Only affine upright frames; exclude mirrored/tilted vertical
-            // axes, unknown renderer transforms, and unreasonable scale.
-            if(!Float.isFinite(m.determinant())||Math.abs(m.determinant())<1e-6
-                    ||!Float.isFinite(m.m11())||m.m11()<.125f||m.m11()>8
-                    ||Math.abs(m.m01())>1e-4||Math.abs(m.m21())>1e-4
-                    ||Math.abs(m.m10())>1e-4||Math.abs(m.m12())>1e-4
-                    ||Math.abs(m.m03())>1e-4||Math.abs(m.m13())>1e-4||Math.abs(m.m23())>1e-4
-                    ||Math.abs(m.m33()-1)>1e-4
-                    ||!Float.isFinite(m.m30())||!Float.isFinite(m.m31())||!Float.isFinite(m.m32()))return;
-            f.relative=m;
-        }catch(RuntimeException|LinkageError unavailable){f.relative=null;}
+            f.relative=uprightRelative(f.base,actual);
+            f.rejection=f.relative==null?"FRAME_MATRIX_UNSUPPORTED":"VERIFIED";
+        }catch(RuntimeException|LinkageError unavailable){f.rejection="FRAME_MATRIX_UNAVAILABLE";}
+    }
+    /** Pure frame math, also tested for translated/rotated camera base and
+     * source renderer scale. A tilted or degenerate body is not authorized. */
+    static Matrix4f uprightRelative(Matrix4f base,Matrix4f actual){
+        var m=new Matrix4f(base).invert().mul(actual);
+        if(!Float.isFinite(m.determinant())||Math.abs(m.determinant())<1e-6
+                ||!Float.isFinite(m.m11())||m.m11()<.125f||m.m11()>8
+                ||Math.abs(m.m01())>1e-4||Math.abs(m.m21())>1e-4
+                ||Math.abs(m.m10())>1e-4||Math.abs(m.m12())>1e-4
+                ||Math.abs(m.m03())>1e-4||Math.abs(m.m13())>1e-4||Math.abs(m.m23())>1e-4
+                ||Math.abs(m.m33()-1)>1e-4
+                ||!Float.isFinite(m.m30())||!Float.isFinite(m.m31())||!Float.isFinite(m.m32()))return null;
+        return m;
     }
     private static WorldFrame ground(LivingEntityPatch<?> patch,float partial){
         Frame f=FRAME.get();
@@ -172,7 +182,8 @@ final class ClientRuntimeContact {
         var frame=ground(patch,partial);
         if(frame==null){
             var f=FRAME.get();
-            gate(patch,targetProfile,time,f==null||f.relative==null?"RENDER_FRAME_UNVERIFIED":"GROUND_MOTION_UNVERIFIED",null);
+            gate(patch,targetProfile,time,f==null?"NO_RENDER_SCOPE":f.patch!=patch||Float.compare(f.partial,partial)!=0
+                    ?"FRAME_IDENTITY_MISMATCH":f.relative==null?f.rejection:"GROUND_MOTION_UNVERIFIED",null);
             return pose;
         }
         if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty())return pose;
@@ -184,21 +195,26 @@ final class ClientRuntimeContact {
         if(source==null){
             if(builds>=1)return pose;
             builds++;
+            String sourceReason="SOURCE_ANALYSIS_UNAVAILABLE";
             try{
                 var g=geometry(Meshes.BIPED.get(),sourceRig,sourceProfile,true);
                 var options=new Options(new Plane(new SkeletonVec3(0,1,0),g.floor()),20,.035,.12,.20,.10,List.of());
                 var result=SupportContactAnalyzer.analyze(sourceProfile,channels,g.surface(),options);
                 var candidates=RuntimeSupportCorrection.candidates(result);
+                sourceReason=result.status()+":"+result.reason();
                 source=candidates.isEmpty()?Optional.empty():Optional.of(new Source(candidates));
-            }catch(RuntimeException|LinkageError failure){source=Optional.empty();}
+            }catch(RuntimeException|LinkageError failure){source=Optional.empty();sourceReason=failure.getClass().getSimpleName()+":"+failure.getMessage();}
             if(sources.size()>=MAX_SOURCES)sources.clear();
             sources.put(clip,source);
-            if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] source={} candidates={}",
-                    sourceProfile.fingerprint(),source.map(s->s.candidates().size()).orElse(0));
+            if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] source={} candidates={} sourceReason={}",
+                    sourceProfile.fingerprint(),source.map(s->s.candidates().size()).orElse(0),sourceReason);
         }
-        if(source.isEmpty())return pose;
-        var active=source.get().candidates().stream().filter(c->c.weight(time)>0).toList();
-        if(active.isEmpty())return pose;
+        var active=source.map(s->s.candidates().stream().filter(c->c.weight(time)>0).toList()).orElse(List.of());
+        String inactive=source.isEmpty()?"SOURCE_SUPPORT_NONE":active.isEmpty()?"SUPPORT_WINDOW_INACTIVE":null;
+        // In diagnostics only, measure a rejected pose once per half-second so
+        // airborne-at-source vs wrong support-region cases can be separated.
+        if(inactive!=null&&(!DIAGNOSTICS||diagnosticGates.size()>=128
+                ||diagnosticGates.contains(gateKey(patch,targetProfile,time,inactive))))return pose;
         var g=meshes.get(mesh);
         if(g==null||g.rig()!=targetRig){
             if(rejected.get(mesh)==targetRig)return pose;
@@ -219,9 +235,10 @@ final class ClientRuntimeContact {
         int cost=g.regions().length*2;
         if(work+cost>MAX_FRAME_WORK)return pose;
         work+=cost;
-        var root=pose.getJointTransformData().get(targetRig.rootJoint.getName());
-        if(!EpicFightClipAdapter.plain(root))return pose;
         var before=heights(mesh,g,pose,frame);
+        if(inactive!=null){gate(patch,targetProfile,time,inactive,before);return pose;}
+        var root=pose.getJointTransformData().get(targetRig.rootJoint.getName());
+        if(!EpicFightClipAdapter.plain(root)){gate(patch,targetProfile,time,"ROOT_TRANSFORM_UNSUPPORTED",before);return pose;}
         double offset=RuntimeSupportCorrection.worldOffset(active,time,before.regions(),before.minimum(),
                 g.height()*frame.scale(),pairedFit,clipWeight);
         if(!flat(world,frame,before,offset)){
@@ -240,11 +257,13 @@ final class ClientRuntimeContact {
         var after=heights(mesh,g,out,frame);
         if(Math.abs(after.minimum()-before.minimum()-offset)>.002
                 ||Math.abs(after.minX()-before.minX())>.002||Math.abs(after.maxX()-before.maxX())>.002
-                ||Math.abs(after.minZ()-before.minZ())>.002||Math.abs(after.maxZ()-before.maxZ())>.002)return pose;
-        if(offset<0&&after.minimum()<-.002)return pose;
+                ||Math.abs(after.minZ()-before.minZ())>.002||Math.abs(after.maxZ()-before.maxZ())>.002){
+            gate(patch,targetProfile,time,"WORLD_SHIFT_MISMATCH",before);return pose;
+        }
+        if(offset<0&&after.minimum()<-.002){gate(patch,targetProfile,time,"WORLD_SHIFT_PENETRATION",before);return pose;}
         for(var entry:before.regions().entrySet()){
             var h=after.regions().get(entry.getKey());
-            if(h==null||Math.abs(h-entry.getValue()-offset)>.002)return pose;
+            if(h==null||Math.abs(h-entry.getValue()-offset)>.002){gate(patch,targetProfile,time,"WORLD_REGION_SHIFT_MISMATCH",before);return pose;}
         }
         if(DIAGNOSTICS&&diagnosticGates.size()<128&&diagnosticGates.add(patch.getOriginal().getUUID()+"|WORLD_DRAW|"+paired+"|"+targetProfile.fingerprint()+"|"+(int)(time*2)))LogUtils.getLogger().info(
                 "[EFPI-RUNTIME-CONTACT] draw confirmed WORLD_SUPPORT entity={} entityId={} paired={} time={} offset={} support={} beforeMin={} afterMin={} plane={} renderScale={}",
@@ -252,10 +271,13 @@ final class ClientRuntimeContact {
                 before.minimum(),after.minimum(),frame.plane(),frame.scale());
         return out;
     }
+    private static String gateKey(LivingEntityPatch<?> patch,SkeletonProfile profile,float time,String reason){
+        return patch.getOriginal().getUUID()+"|"+reason+"|"+profile.fingerprint()+"|"+(int)(time*2);
+    }
     private static void gate(LivingEntityPatch<?> patch,SkeletonProfile profile,float time,String reason,Heights heights){
         if(!DIAGNOSTICS||diagnosticGates.size()>=128)return;
         var e=patch.getOriginal();
-        String key=e.getUUID()+"|"+reason+"|"+profile.fingerprint()+"|"+(int)(time*2);
+        String key=gateKey(patch,profile,time,reason);
         if(diagnosticGates.add(key))LogUtils.getLogger().info(
                 "[EFPI-RUNTIME-CONTACT] result=NATIVE reason={} entity={} entityId={} time={} onGround={} y={} minimum={} regions={}",
                 reason,e.getType(),e.getId(),time,e.onGround(),e.getY(),heights==null?"unknown":heights.minimum(),

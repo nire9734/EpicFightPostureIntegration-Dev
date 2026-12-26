@@ -1,6 +1,8 @@
 package dev.nire9734.epicfightposture.compat.humanoid.client;
 
 import dev.nire9734.epicfightposture.client.SpecialRenderGuard;
+import dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget;
+import org.joml.Matrix4f;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nire9734.epicfightposture.EpicFightPostureIntegration;
 import dev.nire9734.epicfightposture.compat.humanoid.LightweightHumanoidPatch;
@@ -111,10 +113,13 @@ public final class SpecialStateGeckoRenderer extends PatchedEntityRenderer<
         Armature armature = entitypatch.getArmature();
         int overlay = OverlayTexture.pack(0, OverlayTexture.v(entity.hurtTime > 5));
 
+        Matrix4f contactBase = new Matrix4f(poseStack.last().pose());
         poseStack.pushPose();
         try {
             this.mulPoseStack(poseStack, armature, entity, entitypatch, partialTicks);
-            this.setArmaturePose(entitypatch, armature, partialTicks);
+            ClientGuardBreakRetarget.sampleContactPose(entitypatch,contactBase,poseStack.last().pose(),partialTicks,
+                    () -> renderer.getRenderOffset(entity,partialTicks),
+                    () -> this.setArmaturePose(entitypatch,armature,partialTicks));
 
             SkinnedMesh runtimeMesh = this.mesh.get();
 

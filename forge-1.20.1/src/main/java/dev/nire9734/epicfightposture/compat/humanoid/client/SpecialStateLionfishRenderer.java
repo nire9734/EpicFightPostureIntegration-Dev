@@ -1,6 +1,8 @@
 package dev.nire9734.epicfightposture.compat.humanoid.client;
 
 import dev.nire9734.epicfightposture.client.SpecialRenderGuard;
+import dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget;
+import org.joml.Matrix4f;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import dev.nire9734.epicfightposture.mixin.client.LivingEntityRendererScaleInvoker;
@@ -81,6 +83,7 @@ public final class SpecialStateLionfishRenderer extends PatchedEntityRenderer<
         Armature armature = entitypatch.getArmature();
         int overlay = OverlayTexture.pack(0, OverlayTexture.v(entity.hurtTime > 5));
 
+        Matrix4f contactBase = new Matrix4f(poseStack.last().pose());
         poseStack.pushPose();
         try {
             this.mulPoseStack(poseStack, armature, entity, entitypatch, partialTicks);
@@ -90,7 +93,6 @@ public final class SpecialStateLionfishRenderer extends PatchedEntityRenderer<
                 invoker.efpi$invokeScale(entity, poseStack, partialTicks);
             }
 
-            this.setArmaturePose(entitypatch, armature, partialTicks);
             SkinnedMesh runtimeMesh = this.mesh.get();
             float alpha = entity.isInvisibleTo(minecraft.player) ? 0.15F : 1.0F;
             RenderType bodyRenderType = RenderType.entityCutoutNoCull(texture);
@@ -109,6 +111,11 @@ public final class SpecialStateLionfishRenderer extends PatchedEntityRenderer<
                 poseStack.pushPose();
                 try {
                     poseStack.scale(sourceScale, sourceScale, sourceScale);
+                    // The body adds this source-model ratio after the EF transform.
+                    // Sample once here, so contact uses the actual body matrix.
+                    ClientGuardBreakRetarget.sampleContactPose(entitypatch,contactBase,poseStack.last().pose(),partialTicks,
+                            () -> renderer.getRenderOffset(entity,partialTicks),
+                            () -> this.setArmaturePose(entitypatch,armature,partialTicks));
                     runtimeMesh.draw(poseStack, buffer, bodyRenderType, packedLight,
                             1F, 1F, 1F, alpha, overlay, armature, armature.getPoseMatrices());
                     if (minecraft.shouldEntityAppearGlowing(entity)) {

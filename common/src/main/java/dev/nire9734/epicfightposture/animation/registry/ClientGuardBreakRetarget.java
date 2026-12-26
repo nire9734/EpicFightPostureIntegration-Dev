@@ -170,6 +170,15 @@ public final class ClientGuardBreakRetarget {
     public static void captureContactFrame(LivingEntityPatch<?> patch,org.joml.Matrix4f actual,float partial){
         ClientRuntimeContact.captureFrame(patch,actual,partial);
     }
+    /** Direct rigged-renderer path: supply the unmodified base and the exact
+     * final body matrix together, immediately before the single EF pose sample. */
+    public static void sampleContactPose(LivingEntityPatch<?> patch,org.joml.Matrix4f base,org.joml.Matrix4f actual,
+                                         float partial,Supplier<net.minecraft.world.phys.Vec3> offset,Runnable sample){
+        withContactFrame(patch,base,partial,offset,()->{
+            captureContactFrame(patch,actual,partial);
+            sample.run();
+        });
+    }
     public static Pose render(boolean owned,LivingEntityPatch<?> patch,Armature rig,Animator animator,Supplier<Pose> nativeSample){
         return render(owned,patch,rig,animator,()->null,nativeSample);
     }

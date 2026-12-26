@@ -1,6 +1,8 @@
 package dev.nire9734.epicfightposture.neoforge.client;
 
 import dev.nire9734.epicfightposture.client.SpecialRenderGuard;
+import dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget;
+import org.joml.Matrix4f;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nire9734.epicfightposture.neoforge.compat.NeoForgeLightweightHumanoidPatch;
 import dev.nire9734.epicfightposture.neoforge.mixin.NeoForgeLivingRendererScaleInvoker;
@@ -60,6 +62,7 @@ public final class NeoForgeRiggedSpecialRenderer extends PatchedEntityRenderer<
 
         Armature armature = patch.getArmature();
         int overlay = OverlayTexture.pack(0, OverlayTexture.v(entity.hurtTime > 5));
+        Matrix4f contactBase = new Matrix4f(stack.last().pose());
         stack.pushPose();
         try {
             this.mulPoseStack(stack, armature, entity, patch, partialTicks);
@@ -67,7 +70,6 @@ public final class NeoForgeRiggedSpecialRenderer extends PatchedEntityRenderer<
                 ((NeoForgeLivingRendererScaleInvoker) (Object) living)
                         .efpi$invokeScale(entity, stack, partialTicks);
             }
-            this.setArmaturePose(patch, armature, partialTicks);
             SkinnedMesh mesh = runtimeMesh.get();
             float alpha = entity.isInvisibleTo(minecraft.player) ? .15F : 1.0F;
             if ("modelpart".equals(sourceBackend)) {
@@ -82,6 +84,9 @@ public final class NeoForgeRiggedSpecialRenderer extends PatchedEntityRenderer<
                     stack.pushPose();
                     try {
                         stack.scale(sourceScale, sourceScale, sourceScale);
+                        ClientGuardBreakRetarget.sampleContactPose(patch,contactBase,stack.last().pose(),partialTicks,
+                                () -> source.getRenderOffset(entity,partialTicks),
+                                () -> this.setArmaturePose(patch,armature,partialTicks));
                         mesh.draw(stack, buffers, RenderType.entityCutoutNoCull(texture),
                                 packedLight, 1, 1, 1, alpha, overlay, armature, armature.getPoseMatrices());
                         if (active && attachments != null && !attachments.isEmpty()) {
@@ -102,6 +107,9 @@ public final class NeoForgeRiggedSpecialRenderer extends PatchedEntityRenderer<
                 }
                 return;
             }
+            ClientGuardBreakRetarget.sampleContactPose(patch,contactBase,stack.last().pose(),partialTicks,
+                    () -> source.getRenderOffset(entity,partialTicks),
+                    () -> this.setArmaturePose(patch,armature,partialTicks));
             mesh.draw(stack, buffers, RenderType.entityCutoutNoCull(texture),
                     packedLight, 1, 1, 1, alpha, overlay, armature, armature.getPoseMatrices());
             if (attachments != null && !attachments.isEmpty()) {
