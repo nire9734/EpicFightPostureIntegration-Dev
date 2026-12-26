@@ -65,6 +65,36 @@ class RuntimeSupportCorrectionTest {
         assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.075,Map.of("Foot",.05),.05,Double.NaN,false,1),1e-9);
         assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.075,Map.of("Foot",.05),.05,6,false,0),1e-9);
     }
+    private static RuntimeSupportCorrection.ClearanceCurve curve(double... values){
+        var samples=new TreeMap<Double,Double>();
+        for(int i=0;i<values.length;i++)samples.put((double)i/(values.length-1),values[i]);
+        return new RuntimeSupportCorrection.ClearanceCurve(samples);
+    }
+    @Test void globalEnvelopeReducesLargeFloatWithoutInventingStationaryContact(){
+        var floor=curve(0,0,0);
+        assertEquals(-2.25,RuntimeSupportCorrection.envelopeOffset(floor,.5,2,6,2.25,false,1),1e-9);
+        assertEquals(-2.5,RuntimeSupportCorrection.envelopeOffset(floor,.5,2,6,3,false,1),1e-9);
+        assertEquals(-1.125,RuntimeSupportCorrection.envelopeOffset(floor,.5,2,6,2.25,false,.5),1e-9);
+        var clearance=curve(.03,.03,.03);
+        assertEquals(-2.16,RuntimeSupportCorrection.envelopeOffset(clearance,.5,2,6,2.25,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.envelopeOffset(floor,.5,2,6,-.25,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.envelopeOffset(floor,.5,2,6,2.25,true,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.envelopeOffset(floor,.5,2,2,2.25,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.envelopeOffset(curve(.3,.3,.3),.5,2,6,2.25,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.envelopeOffset(curve(-.3,-.3,-.3),.5,2,6,2.25,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.envelopeOffset(curve(.9,.9,0,.9,.9),.5,2,6,2.25,false,1),1e-9);
+    }
+    @Test void sourceClearanceCurveUsesAllRegionsAndBothSampleEndpoints(){
+        var a=new SkeletonVec3(0,.1f,0);var b=new SkeletonVec3(0,.3f,0);
+        var c=new SkeletonVec3(0,.2f,0);var d=new SkeletonVec3(0,.05f,0);
+        var segments=List.of(new Segment(0,1,"A",Evidence.MESH_SURFACE,Phase.UNKNOWN,Contact.UNCONFIRMED,0,0,-1,null,null,null,a,b,false),
+                new Segment(0,1,"B",Evidence.MESH_SURFACE,Phase.UNKNOWN,Contact.UNCONFIRMED,0,0,-1,null,null,null,c,d,false));
+        var actual=RuntimeSupportCorrection.clearanceCurve(evidence(segments));
+        assertEquals(.1,actual.at(0),1e-6);assertEquals(.05,actual.at(1),1e-6);
+        assertEquals(.075,actual.at(.5),1e-6);
+        assertTrue(Double.isNaN(actual.at(-.1)));
+        assertTrue(RuntimeSupportCorrection.clearanceCurve(evidence(List.of(segment(0,1,"a",Phase.CARRIED,false)))).samples().isEmpty());
+    }
     @Test void footprintCoversNegativeCoordinatesAndAdjustedHeightWithoutUnboundedQueries(){
         var f=RuntimeSupportCorrection.footprint(-2.1,-.1,-.2,1.1,-60,-54,.2).orElseThrow();
         assertEquals(-3,f.x0());assertEquals(-1,f.x1());

@@ -42,7 +42,7 @@ final class ClientRuntimeContact {
         Frame(LivingEntityPatch<?> patch,Matrix4f base,float partial){this.patch=patch;this.base=new Matrix4f(base);this.partial=partial;}
     }
     private record WorldFrame(Matrix4f model,Vec3 origin,double plane,double scale){}
-    private record Source(List<RuntimeSupportCorrection.Candidate> candidates){}
+    private record Source(List<RuntimeSupportCorrection.Candidate> candidates,RuntimeSupportCorrection.ClearanceCurve clearance,double height){}
     private record Geometry(Armature rig,Surface surface,String[] regions,double floor,
                             SkeletonFeatures.Basis rootBasis,double height){}
     private record Heights(Map<String,Double> regions,double minimum,double maxY,double minX,double maxX,double minZ,double maxZ){}
@@ -202,7 +202,8 @@ final class ClientRuntimeContact {
                 var result=SupportContactAnalyzer.analyzeRuntimeSource(sourceProfile,channels,g.surface(),options);
                 var candidates=RuntimeSupportCorrection.candidates(result);
                 sourceReason=result.status()+":"+result.reason();
-                source=candidates.isEmpty()?Optional.empty():Optional.of(new Source(candidates));
+                var clearance=RuntimeSupportCorrection.clearanceCurve(result);
+                source=!result.analyzed()?Optional.empty():Optional.of(new Source(candidates,clearance,g.height()));
             }catch(RuntimeException|LinkageError failure){source=Optional.empty();sourceReason=failure.getClass().getSimpleName()+":"+failure.getMessage();}
             if(sources.size()>=MAX_SOURCES)sources.clear();
             sources.put(clip,source);
@@ -212,9 +213,11 @@ final class ClientRuntimeContact {
         }
         var active=source.map(s->s.candidates().stream().filter(c->c.weight(time)>0).toList()).orElse(List.of());
         String inactive=source.isEmpty()?"SOURCE_SUPPORT_NONE":active.isEmpty()?"SUPPORT_WINDOW_INACTIVE":null;
+        double sourceMin=source.map(s->s.clearance().at(time)).orElse(Double.NaN);
+        boolean envelopePossible=!pairedFit&&source.map(s->s.clearance().nearFloorWeight(time)>0).orElse(false);
         // In diagnostics only, measure a rejected pose once per half-second so
         // airborne-at-source vs wrong support-region cases can be separated.
-        if(inactive!=null&&(!DIAGNOSTICS||diagnosticGates.size()>=128
+        if(!envelopePossible&&inactive!=null&&(!DIAGNOSTICS||diagnosticGates.size()>=128
                 ||diagnosticGates.contains(gateKey(patch,targetProfile,time,inactive))))return pose;
         var g=meshes.get(mesh);
         if(g==null||g.rig()!=targetRig){
@@ -237,16 +240,19 @@ final class ClientRuntimeContact {
         if(work+cost>MAX_FRAME_WORK)return pose;
         work+=cost;
         var before=heights(mesh,g,pose,frame);
-        if(inactive!=null){gate(patch,targetProfile,time,inactive,before);return pose;}
+        double envelope=source.isEmpty()?0:RuntimeSupportCorrection.envelopeOffset(source.get().clearance(),time,source.get().height(),
+                g.height()*frame.scale(),before.minimum(),pairedFit,clipWeight);
+        if(inactive!=null&&Math.abs(envelope)<1e-5){gate(patch,targetProfile,time,inactive,before,sourceMin);return pose;}
         var root=pose.getJointTransformData().get(targetRig.rootJoint.getName());
         if(!EpicFightClipAdapter.plain(root)){gate(patch,targetProfile,time,"ROOT_TRANSFORM_UNSUPPORTED",before);return pose;}
-        double offset=RuntimeSupportCorrection.worldOffset(active,time,before.regions(),before.minimum(),
+        boolean envelopeUsed=Math.abs(envelope)>=1e-5;
+        double offset=envelopeUsed?envelope:RuntimeSupportCorrection.worldOffset(active,time,before.regions(),before.minimum(),
                 g.height()*frame.scale(),pairedFit,clipWeight);
         if(!flat(world,frame,before,offset)){
             gate(patch,targetProfile,time,"FLAT_FOOTPRINT_UNVERIFIED",before);return pose;
         }
         if(Math.abs(offset)<1e-5){
-            gate(patch,targetProfile,time,"WORLD_SUPPORT_NO_FIT",before);return pose;
+            gate(patch,targetProfile,time,"WORLD_SUPPORT_NO_FIT",before,sourceMin);return pose;
         }
         var local=g.rootBasis().inverseTransform(new SkeletonFeatures.Vec(0,offset/frame.scale(),0));
         var p=root.translation();var q=root.rotation();var s=root.scale();
@@ -267,8 +273,8 @@ final class ClientRuntimeContact {
             if(h==null||Math.abs(h-entry.getValue()-offset)>.002){gate(patch,targetProfile,time,"WORLD_REGION_SHIFT_MISMATCH",before);return pose;}
         }
         if(DIAGNOSTICS&&diagnosticGates.size()<128&&diagnosticGates.add(patch.getOriginal().getUUID()+"|WORLD_DRAW|"+paired+"|"+targetProfile.fingerprint()+"|"+(int)(time*2)))LogUtils.getLogger().info(
-                "[EFPI-RUNTIME-CONTACT] draw confirmed WORLD_SUPPORT entity={} entityId={} paired={} time={} offset={} support={} beforeMin={} afterMin={} plane={} renderScale={}",
-                patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,active.stream().map(RuntimeSupportCorrection.Candidate::region).toList(),
+                "[EFPI-RUNTIME-CONTACT] draw confirmed WORLD_SUPPORT entity={} entityId={} paired={} time={} offset={} mode={} sourceMin={} support={} beforeMin={} afterMin={} plane={} renderScale={}",
+                patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,envelopeUsed?"SOURCE_CLEARANCE":"STATIONARY_SUPPORT",sourceMin,active.stream().map(RuntimeSupportCorrection.Candidate::region).toList(),
                 before.minimum(),after.minimum(),frame.plane(),frame.scale());
         return out;
     }
@@ -276,12 +282,15 @@ final class ClientRuntimeContact {
         return patch.getOriginal().getUUID()+"|"+reason+"|"+profile.fingerprint()+"|"+(int)(time*2);
     }
     private static void gate(LivingEntityPatch<?> patch,SkeletonProfile profile,float time,String reason,Heights heights){
+        gate(patch,profile,time,reason,heights,Double.NaN);
+    }
+    private static void gate(LivingEntityPatch<?> patch,SkeletonProfile profile,float time,String reason,Heights heights,double sourceMin){
         if(!DIAGNOSTICS||diagnosticGates.size()>=128)return;
         var e=patch.getOriginal();
         String key=gateKey(patch,profile,time,reason);
         if(diagnosticGates.add(key))LogUtils.getLogger().info(
-                "[EFPI-RUNTIME-CONTACT] result=NATIVE reason={} entity={} entityId={} time={} onGround={} y={} minimum={} regions={}",
-                reason,e.getType(),e.getId(),time,e.onGround(),e.getY(),heights==null?"unknown":heights.minimum(),
+                "[EFPI-RUNTIME-CONTACT] result=NATIVE reason={} entity={} entityId={} time={} onGround={} y={} minimum={} sourceMin={} regions={}",
+                reason,e.getType(),e.getId(),time,e.onGround(),e.getY(),heights==null?"unknown":heights.minimum(),sourceMin,
                 heights==null?Map.of():heights.regions());
     }
     private ClientRuntimeContact(){}

@@ -104,6 +104,69 @@ final class RuntimeSupportCorrection {
         if(Math.abs(delta)>limit)return 0;
         return delta*weight*clipWeight;
     }
+    /** Sampled global source surface clearance, not a stationary contact claim.
+     * Keep both endpoint minima across every mesh region, no per-frame search. */
+    record ClearanceCurve(NavigableMap<Double,Double> samples) {
+        ClearanceCurve { samples=Collections.unmodifiableNavigableMap(new TreeMap<>(samples)); }
+        double at(double time){
+            if(!Double.isFinite(time)||samples.isEmpty())return Double.NaN;
+            var a=samples.floorEntry(time);var b=samples.ceilingEntry(time);
+            if(a==null||b==null)return Double.NaN;
+            if(a.getKey().equals(b.getKey()))return a.getValue();
+            double t=(time-a.getKey())/(b.getKey()-a.getKey());
+            return a.getValue()+(b.getValue()-a.getValue())*t;
+        }
+        double nearFloorWeight(double time){
+            if(samples.isEmpty()||time<samples.firstKey()||time>samples.lastKey())return 0;
+            // Reject momentary floor crossings and fade at the boundary of the
+            // near-ground band. No requirement that a material point be stationary.
+            return Math.min(nearFloor(at(time)),Math.min(nearFloor(at(Math.max(samples.firstKey(),time-.075))),
+                    nearFloor(at(Math.min(samples.lastKey(),time+.075)))));
+        }
+        private static double nearFloor(double height){
+            if(!Double.isFinite(height))return 0;
+            double x=Math.max(0,Math.min(1,(.18-Math.abs(height))/.14));
+            return x*x*(3-2*x);
+        }
+    }
+    static ClearanceCurve clearanceCurve(Result evidence){
+        var samples=new TreeMap<Double,Double>();
+        if(evidence==null||!evidence.analyzed()||evidence.options()==null)return new ClearanceCurve(samples);
+        var plane=evidence.options().plane();
+        for(var s:evidence.segments()){
+            if(s.evidence()!=Evidence.MESH_SURFACE||s.phase()==Phase.AIRBORNE||s.phase()==Phase.CARRIED
+                    ||s.lowestStart()==null||s.lowestEnd()==null
+                    ||!Double.isFinite(s.start())||!Double.isFinite(s.end())||s.end()<=s.start())
+                return new ClearanceCurve(new TreeMap<>());
+            double a=plane.height(ContactPoseSampler.vec(s.lowestStart())),b=plane.height(ContactPoseSampler.vec(s.lowestEnd()));
+            if(!Double.isFinite(a)||!Double.isFinite(b))return new ClearanceCurve(new TreeMap<>());
+            samples.merge(s.start(),a,Math::min);samples.merge(s.end(),b,Math::min);
+        }
+        if(samples.size()<2||samples.size()>MAX_SAMPLES||samples.firstKey()!=0
+                ||Math.abs(samples.lastKey()-evidence.duration())>1e-5)return new ClearanceCurve(new TreeMap<>());
+        return new ClearanceCurve(samples);
+    }
+    /** Large-body floating correction, independent of stationary-region fit.
+     * Preserve the source's positive clearance in proportion to body size;
+     * do NOT lower when source is lifted/deeply intersecting, target is already
+     * touching/buried, or an independent paired contact fit was applied.
+     * This only reduces excess global clearance, not a multi-joint IK solution. */
+    static double envelopeOffset(ClearanceCurve curve,double time,double sourceHeight,double targetHeight,
+                                 double globalMin,boolean pairedFit,double clipWeight){
+        if(curve==null||pairedFit||!Double.isFinite(sourceHeight)||sourceHeight<.25
+                ||!Double.isFinite(targetHeight)||targetHeight>24
+                ||!Double.isFinite(globalMin)||globalMin<=DEAD_ZONE
+                ||!Double.isFinite(clipWeight)||clipWeight<=0||clipWeight>1)return 0;
+        double ratio=targetHeight/sourceHeight;
+        if(ratio<1.25||ratio>4)return 0;
+        double weight=curve.nearFloorWeight(time),source=curve.at(time);
+        if(weight<=0||!Double.isFinite(source))return 0;
+        double expected=Math.max(0,source)*ratio;
+        double excess=globalMin-expected;
+        if(excess<=DEAD_ZONE)return 0;
+        double bound=Math.min(2.5,targetHeight*.45);
+        return -Math.min(excess,bound)*weight*clipWeight;
+    }
     record Footprint(int x0,int x1,int z0,int z1,int floor,int high){}
     static Optional<Footprint> footprint(double minX,double maxX,double minZ,double maxZ,
                                          double plane,double maxY,double offset){
