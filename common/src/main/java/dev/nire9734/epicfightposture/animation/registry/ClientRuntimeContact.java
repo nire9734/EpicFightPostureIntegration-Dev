@@ -29,10 +29,19 @@ final class ClientRuntimeContact {
     private static final Map<AnimationClip,Optional<Source>> sources=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Geometry> meshes=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Armature> rejected=new IdentityHashMap<>();
-    private static final Set<String> diagnosticGates=new HashSet<>();
+    private static final Set<String> diagnosticGates=new HashSet<>(), temporalDiagnostics=new HashSet<>();
     private static long tick=Long.MIN_VALUE;
     private static int work,builds,ikWork;
     private static Level world;
+    private static final Map<LivingEntityPatch<?>,History> histories=new IdentityHashMap<>();
+    private static final class History {
+        final AnimationClip clip; final Geometry geometry; final SkinnedMesh mesh; final boolean paired;
+        float time; long tick=Long.MIN_VALUE; long seen;
+        Map<String,RuntimeContactContinuity.Delta> desired=Map.of(), applied=Map.of();
+        History(AnimationClip clip,Geometry geometry,SkinnedMesh mesh,boolean paired,float time,long seen){
+            this.clip=clip;this.geometry=geometry;this.mesh=mesh;this.paired=paired;this.time=time;this.seen=seen;
+        }
+    }
     private record Cell(BlockPos pos,boolean floor){}
     private static final Map<Cell,Boolean> cells=new HashMap<>();
     private static final ThreadLocal<Frame> FRAME=new ThreadLocal<>();
@@ -50,7 +59,7 @@ final class ClientRuntimeContact {
                             SkeletonFeatures.Basis rootBasis,double height,SkeletonFeatures features,List<String> ikJoints){}
     private record Heights(Map<String,Double> regions,double minimum,double maxY,double minX,double maxX,double minZ,double maxZ,
                            Map<String,Integer> lowest,double[] vertices){}
-    static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();diagnosticGates.clear();cells.clear();world=null;FRAME.remove();tick=Long.MIN_VALUE;work=builds=ikWork=0;}
+    static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();histories.clear();diagnosticGates.clear();temporalDiagnostics.clear();cells.clear();world=null;FRAME.remove();tick=Long.MIN_VALUE;work=builds=ikWork=0;}
     static boolean enabled(){return !DISABLED;}
     /** Scope the actual EFPI-owned renderer including vanilla custom scale. The
      * difference of the incoming and final pose stack cancels the camera/base
@@ -191,19 +200,24 @@ final class ClientRuntimeContact {
     static synchronized Pose apply(LivingEntityPatch<?> patch,Armature sourceRig,SkeletonProfile sourceProfile,
                                    PoseRetargeter.Clip channels,AnimationClip clip,Armature targetRig,
                                    SkeletonProfile targetProfile,SkinnedMesh mesh,float time,float partial,boolean paired,boolean pairedFit,Pose pose){
-        if(DISABLED||pose==null||mesh==null||!Float.isFinite(time))return pose;
+        if(DISABLED||pose==null||mesh==null||!Float.isFinite(time)){histories.remove(patch);return pose;}
         var frame=ground(patch,partial);
         if(frame==null){
             var f=FRAME.get();
             gate(patch,targetProfile,time,f==null?"NO_RENDER_SCOPE":f.patch!=patch||Float.compare(f.partial,partial)!=0
                     ?"FRAME_IDENTITY_MISMATCH":f.relative==null?f.rejection:"GROUND_MOTION_UNVERIFIED",null);
-            return pose;
+            histories.remove(patch);return pose;
         }
-        if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty())return pose;
+        if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty()){histories.remove(patch);return pose;}
         double clipWeight=GuardBreakVisualPlan.weight(time,clip.getClipTime());
-        if(clipWeight==0)return pose;
+        if(clipWeight==0){histories.remove(patch);return pose;}
         long now=patch.getOriginal().level().getGameTime();
-        if(now!=tick||world!=patch.getOriginal().level()){tick=now;world=patch.getOriginal().level();work=builds=ikWork=0;cells.clear();}
+        if(world!=patch.getOriginal().level()||now<tick)histories.clear();
+        if(now!=tick||world!=patch.getOriginal().level()){tick=now;world=patch.getOriginal().level();work=builds=ikWork=0;cells.clear();
+            histories.values().removeIf(h->now-h.seen>3);}
+        boolean temporal=!IK_DISABLED&&!pairedFit&&!sourceProfile.fingerprint().equals(targetProfile.fingerprint());
+        if(!temporal)histories.remove(patch);
+        var prior=histories.get(patch);
         var source=sources.get(clip);
         if(source==null){
             if(builds>=1)return pose;
@@ -232,17 +246,17 @@ final class ClientRuntimeContact {
                 &&!sourceProfile.fingerprint().equals(targetProfile.fingerprint());
         // In diagnostics only, measure a rejected pose once per half-second so
         // airborne-at-source vs wrong support-region cases can be separated.
-        if(!ikPossible&&!envelopePossible&&inactive!=null&&(!DIAGNOSTICS||diagnosticGates.size()>=128
+        if(prior==null&&!ikPossible&&!envelopePossible&&inactive!=null&&(!DIAGNOSTICS||diagnosticGates.size()>=128
                 ||diagnosticGates.contains(gateKey(patch,targetProfile,time,inactive))))return pose;
         var g=meshes.get(mesh);
         if(g==null||g.rig()!=targetRig){
-            if(rejected.get(mesh)==targetRig)return pose;
-            if(builds>=1)return pose;
+            if(rejected.get(mesh)==targetRig){histories.remove(patch);return pose;}
+            if(builds>=1){histories.remove(patch);return pose;}
             builds++;
             try{g=geometry(mesh,targetRig,targetProfile,false);}
             catch(RuntimeException|LinkageError failure){
                 if(rejected.size()>=MAX_TARGETS)rejected.clear();
-                rejected.put(mesh,targetRig);
+                rejected.put(mesh,targetRig);histories.remove(patch);
                 if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] target={} result=NATIVE reason={}",
                         targetProfile.fingerprint(),failure.getMessage());
                 return pose;
@@ -252,9 +266,53 @@ final class ClientRuntimeContact {
             meshes.put(mesh,g);
         }
         int cost=g.regions().length*2;
-        if(work+cost>MAX_FRAME_WORK)return pose;
+        if(work+cost>MAX_FRAME_WORK){histories.remove(patch);gate(patch,targetProfile,time,"TEMPORAL_BASE_BUDGET",null);return pose;}
         work+=cost;
         var before=heights(mesh,g,pose,frame);
+        if(!temporal)return candidate(patch,targetProfile,source,g,mesh,pose,frame,before,time,clipWeight,paired,pairedFit,active,inactive,sourceMin,ikPossible);
+        History h=prior;
+        if(h==null||h.clip!=clip||h.geometry!=g||h.mesh!=mesh||h.paired!=paired
+                ||!RuntimeContactContinuity.continuous(h.time,time)){
+            if(histories.size()>=MAX_TARGETS&&!histories.containsKey(patch))return pose;
+            h=new History(clip,g,mesh,paired,time,now);histories.put(patch,h);
+        }
+        double dt=Math.max(0,time-h.time);h.time=time;h.seen=now;
+        // Recompute at most once per world tick; validate every final rendered pose.
+        if(h.tick!=now){
+            h.tick=now;
+            var raw=candidate(patch,targetProfile,source,g,mesh,pose,frame,before,time,clipWeight,paired,pairedFit,active,inactive,sourceMin,ikPossible);
+            h.desired=correction(g,pose,raw);
+        }
+        var desired=RuntimeContactContinuity.advance(h.applied,h.desired,dt);
+        if(desired.isEmpty()){h.applied=Map.of();return pose;}
+        if(!flat(world,frame,before,0)){histories.remove(patch);gate(patch,targetProfile,time,"TEMPORAL_FOOTPRINT_UNVERIFIED",before);return pose;}
+        // Never reuse a prior pose without testing it against the current mesh.
+        for(int trial=0;trial<5;trial++){
+            double weight=trial==0?1:trial==1?-1:Math.pow(.5,trial-1);
+            var delta=trial==1?h.applied:RuntimeContactContinuity.mix(Map.of(),desired,weight);
+            if(delta.isEmpty())continue;
+            var corrected=applyCorrection(pose,delta);
+            if(corrected==null)break;
+            if(work+g.regions().length>MAX_FRAME_WORK)break;
+            work+=g.regions().length;
+            var after=heights(mesh,g,corrected,frame);
+            if(!safeSurface(frame,g,before,after))continue;
+            h.applied=delta;
+            if(DIAGNOSTICS&&temporalDiagnostics.size()<128&&temporalDiagnostics.add(gateKey(patch,targetProfile,time,"TEMPORAL_DRAW")))
+                LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw confirmed TEMPORAL entityId={} time={} desiredJoints={} appliedJoints={} safetyWeight={} rootLocalY={} beforeMin={} afterMin={}",
+                    patch.getOriginal().getId(),time,h.desired.size(),delta.size(),weight,delta.getOrDefault(g.features().root(),RuntimeContactContinuity.Delta.ZERO).y(),before.minimum(),after.minimum());
+            return corrected;
+        }
+        h.applied=Map.of();
+        if(DIAGNOSTICS&&temporalDiagnostics.size()<128&&temporalDiagnostics.add(gateKey(patch,targetProfile,time,"TEMPORAL_NO_SAFE_BLEND")))
+            LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw native TEMPORAL_NO_SAFE_BLEND entityId={} time={} minimum={}",patch.getOriginal().getId(),time,before.minimum());
+        return pose;
+    }
+    private static Pose candidate(LivingEntityPatch<?> patch,SkeletonProfile targetProfile,Optional<Source> source,
+                                  Geometry g,SkinnedMesh mesh,Pose pose,WorldFrame frame,Heights before,float time,
+                                  double clipWeight,boolean paired,boolean pairedFit,List<RuntimeSupportCorrection.Candidate> active,
+                                  String inactive,double sourceMin,boolean ikPossible){
+        var targetRig=g.rig();
         if(ikPossible&&source.isPresent()){
             var solved=fullBodyIk(patch,targetProfile,source.get(),g,mesh,pose,frame,before,time,clipWeight,paired);
             if(solved!=null)return solved;
@@ -292,10 +350,47 @@ final class ClientRuntimeContact {
             if(h==null||Math.abs(h-entry.getValue()-offset)>.002){gate(patch,targetProfile,time,"WORLD_REGION_SHIFT_MISMATCH",before);return pose;}
         }
         if(DIAGNOSTICS&&diagnosticGates.size()<128&&diagnosticGates.add(patch.getOriginal().getUUID()+"|WORLD_DRAW|"+paired+"|"+targetProfile.fingerprint()+"|"+(int)(time*2)))LogUtils.getLogger().info(
-                "[EFPI-RUNTIME-CONTACT] draw confirmed WORLD_SUPPORT entity={} entityId={} paired={} time={} offset={} mode={} sourceMin={} support={} beforeMin={} afterMin={} plane={} renderScale={}",
+                "[EFPI-RUNTIME-CONTACT] candidate accepted WORLD_SUPPORT entity={} entityId={} paired={} time={} offset={} mode={} sourceMin={} support={} beforeMin={} afterMin={} plane={} renderScale={}",
                 patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,envelopeUsed?"SOURCE_CLEARANCE":"STATIONARY_SUPPORT",sourceMin,active.stream().map(RuntimeSupportCorrection.Candidate::region).toList(),
                 before.minimum(),after.minimum(),frame.plane(),frame.scale());
         return out;
+    }
+    private static JointTransform identity(){
+        return JointTransform.fromPrimitives(0,0,0,0,0,0,1,1,1,1);
+    }
+    private static Map<String,RuntimeContactContinuity.Delta> correction(Geometry g,Pose nativePose,Pose corrected){
+        if(nativePose==corrected)return Map.of();
+        var result=new TreeMap<String,RuntimeContactContinuity.Delta>();
+        for(String name:g.ikJoints()){
+            var a=nativePose.getJointTransformData().get(name);var b=corrected.getJointTransformData().get(name);
+            if(a==b||b==null)continue;
+            if(a==null)a=identity();
+            if(!EpicFightClipAdapter.plain(a)||!EpicFightClipAdapter.plain(b))return Map.of();
+            var ap=a.translation();var bp=b.translation();var aq=a.rotation();var bq=b.rotation();
+            var q=new SkeletonQuat(aq.x(),aq.y(),aq.z(),aq.w()).inverse().multiply(new SkeletonQuat(bq.x(),bq.y(),bq.z(),bq.w()));
+            result.put(name,new RuntimeContactContinuity.Delta(bp.x-ap.x,bp.y-ap.y,bp.z-ap.z,q));
+        }
+        return Map.copyOf(result);
+    }
+    private static Pose applyCorrection(Pose nativePose,Map<String,RuntimeContactContinuity.Delta> offsets){
+        var out=new Pose();out.getJointTransformData().putAll(nativePose.getJointTransformData());
+        for(var e:offsets.entrySet()){
+            var old=nativePose.getJointTransformData().get(e.getKey());
+            if(old==null)old=identity();
+            if(!EpicFightClipAdapter.plain(old)||!positiveScale(old))return null;
+            var d=e.getValue();var p=old.translation();var s=old.scale();var q=old.rotation();
+            var r=new SkeletonQuat(q.x(),q.y(),q.z(),q.w()).multiply(d.rotation());
+            out.getJointTransformData().put(e.getKey(),JointTransform.fromPrimitives(p.x+d.x(),p.y+d.y(),p.z+d.z(),r.x(),r.y(),r.z(),r.w(),s.x,s.y,s.z));
+        }
+        return out;
+    }
+    private static boolean safeSurface(WorldFrame frame,Geometry g,Heights before,Heights after){
+        double limit=Math.min(.75,g.height()*frame.scale()*.15);
+        if(Math.abs(after.minX()-before.minX())>limit||Math.abs(after.maxX()-before.maxX())>limit
+                ||Math.abs(after.minZ()-before.minZ())>limit||Math.abs(after.maxZ()-before.maxZ())>limit)return false;
+        for(int i=0;i<before.vertices().length;i++)
+            if(after.vertices()[i]<Math.min(-.025,before.vertices()[i])-.003)return false;
+        return flat(world,frame,after,0);
     }
     private static Map<String,RuntimeSupportCorrection.ClearanceCurve> regionalCurves(Result result){
         if(!result.analyzed())return Map.of();
@@ -403,7 +498,7 @@ final class ClientRuntimeContact {
             ikGate(patch,profile,time,"IK_REGION_VALIDATION_FAILED",before);return null;
         }
         if(DIAGNOSTICS&&diagnosticGates.size()<128&&diagnosticGates.add(gateKey(patch,profile,time,"IK_DRAW")))
-            LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw confirmed FULL_BODY_IK entity={} entityId={} paired={} time={} rootOffset={} joints={} supports={} beforeMin={} afterMin={} residualBefore={} residualAfter={} evaluations={}",
+            LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] candidate accepted FULL_BODY_IK entity={} entityId={} paired={} time={} rootOffset={} joints={} supports={} beforeMin={} afterMin={} residualBefore={} residualAfter={} evaluations={}",
                     patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,solution.parameters()[0]*rootLimit,
                     joints.size(),intents.keySet(),before.minimum(),after.minimum(),baseline,error,solution.evaluations());
         return out;
@@ -455,7 +550,7 @@ final class ClientRuntimeContact {
         var e=patch.getOriginal();
         String key=gateKey(patch,profile,time,reason);
         if(diagnosticGates.add(key))LogUtils.getLogger().info(
-                "[EFPI-RUNTIME-CONTACT] result=NATIVE reason={} entity={} entityId={} time={} onGround={} y={} minimum={} sourceMin={} regions={}",
+                "[EFPI-RUNTIME-CONTACT] result=CANDIDATE_NATIVE reason={} entity={} entityId={} time={} onGround={} y={} minimum={} sourceMin={} regions={}",
                 reason,e.getType(),e.getId(),time,e.onGround(),e.getY(),heights==null?"unknown":heights.minimum(),sourceMin,
                 heights==null?Map.of():heights.regions());
     }
