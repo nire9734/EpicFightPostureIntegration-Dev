@@ -11,6 +11,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ClientExecutionProtection {
     static final long TTL_NANOS = 2_000_000_000L;
     private static final int MAX_ENTRIES = 1024;
+    private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics");
+    private static final java.util.concurrent.atomic.AtomicInteger PROBE_LOGS=new java.util.concurrent.atomic.AtomicInteger();
     private static final ConcurrentHashMap<Integer, Entry> ACTIVE = new ConcurrentHashMap<>();
     private record Entry(UUID uuid, long received, int reported, ExecutionEffectTrace trace, ExecutionVisualBinding visualBinding) {}
 
@@ -28,7 +30,12 @@ public final class ClientExecutionProtection {
 
     static void receive(int id,UUID uuid,boolean active,ExecutionVisualBinding binding,long now){
         if (id < 0 || uuid == null) return;
-        if (!active) { remove(id, uuid); return; }
+        if (!active) {
+            var previous=ACTIVE.get(id);
+            if(DIAGNOSTICS&&previous!=null&&previous.uuid().equals(uuid)&&previous.visualBinding()!=null)
+                reportProof(id,uuid,"RELEASED",null);
+            remove(id, uuid); return;
+        }
         if (ACTIVE.size() >= MAX_ENTRIES) {
             ACTIVE.entrySet().removeIf(entry -> elapsed(entry.getValue(), now));
             if (ACTIVE.size() >= MAX_ENTRIES && !ACTIVE.containsKey(id)) return;
@@ -37,6 +44,20 @@ public final class ClientExecutionProtection {
         boolean retained = old != null && old.uuid().equals(uuid) && !elapsed(old, now);
         int reported = retained ? old.reported() : 0;
         ACTIVE.put(id, new Entry(uuid, now, reported, retained ? old.trace() : new ExecutionEffectTrace("client-unlinked"),binding));
+        if(DIAGNOSTICS){
+            var previous=retained?old.visualBinding():null;
+            if(!java.util.Objects.equals(previous,binding))
+                reportProof(id,uuid,binding==null?"CLEARED":"RECEIVED",binding);
+        }
+    }
+
+    private static void reportProof(int id,UUID uuid,String stage,ExecutionVisualBinding binding){
+        if(PROBE_LOGS.get()>=256||PROBE_LOGS.getAndIncrement()>=256)return;
+        try{
+            org.slf4j.LoggerFactory.getLogger("EFPI Client Protection").info(
+                    "[EFPI-PAIR-PROBE] stage=CLIENT_{} targetId={} uuid={} victim={} actorProof={}",
+                    stage,id,uuid,binding==null?"none":binding.victimClip(),binding!=null&&binding.executor()!=null);
+        }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
     }
 
     public static boolean active(int id, UUID uuid) {

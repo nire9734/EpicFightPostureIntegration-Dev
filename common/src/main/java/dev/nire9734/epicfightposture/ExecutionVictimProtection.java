@@ -49,7 +49,19 @@ public final class ExecutionVictimProtection {
     }
 
     private static void publish(LivingEntity victim, boolean active) {
-        if (server(victim)) HookGuard.run("execution protection sync", () -> sync.accept(victim, active));
+        if (server(victim)) HookGuard.run("execution protection sync", () -> {
+            if(VISUAL_DIAGNOSTICS&&active){
+                try{
+                    var lease=VICTIMS.get(victim);
+                    if(lease!=null&&lease.visualStartupProbe&&lease.visualSyncSamples<12){
+                        lease.visualSyncSamples++;
+                        LOGGER.info("[EFPI-PAIR-PROBE] stage=SYNC_REQUEST task={} targetId={} gameTime={}",
+                                lease.effectTrace.task(),victim.getId(),victim.level().getGameTime());
+                    }
+                }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
+            }
+            sync.accept(victim, active);
+        });
     }
     private static final Map<LivingEntity, Lease> VICTIMS = new WeakHashMap<>();
     private static final Map<LivingEntity, Lease> EXECUTORS = new WeakHashMap<>();
@@ -86,6 +98,10 @@ public final class ExecutionVictimProtection {
         final java.util.Set<String> blockedGoalStarts = new java.util.HashSet<>();
         long lastSync = Long.MIN_VALUE;
         boolean visualBindingReported;
+        boolean visualStartupProbe;
+        int visualProbeSamples;
+        int visualPublishSamples;
+        int visualSyncSamples;
         final java.util.Set<String> visualFailures = VISUAL_DIAGNOSTICS?new java.util.HashSet<>():null;
 
         Lease(ExecutionTask task, LivingEntity victim, LivingEntity executor,
@@ -347,10 +363,15 @@ public final class ExecutionVictimProtection {
             if(type==null||!lease.victimClip.equals(type.executedAnimation().registryName().toString())
                     ||!lease.executorClip.equals(type.executionAnimation().registryName().toString()))
                 return visualFailure(lease,victim,"TYPE_CLIP_MISMATCH");
-            if(!exactRealClip(victim,type.executedAnimation()))
+            if(!exactRealClip(victim,type.executedAnimation())){
+                visualProbe(lease,victim,executor,type.executedAnimation(),type.executionAnimation(),"PUBLISH_VICTIM_MISMATCH");
                 return visualFailure(lease,victim,"VICTIM_REAL_CLIP_MISMATCH");
-            if(!exactRealClip(executor,type.executionAnimation()))
+            }
+            if(!exactRealClip(executor,type.executionAnimation())){
+                visualProbe(lease,victim,executor,type.executedAnimation(),type.executionAnimation(),"PUBLISH_EXECUTOR_MISMATCH");
                 return visualFailure(lease,victim,"EXECUTOR_REAL_CLIP_MISMATCH");
+            }
+            if(lease.visualStartupProbe)visualProbe(lease,victim,executor,type.executedAnimation(),type.executionAnimation(),"PUBLISH_BOTH_MATCH");
             final Lease currentLease=lease;
             var proof=RuntimeAnimationRegistry.nativeVisualBinding(type,VISUAL_DIAGNOSTICS
                     ?reason->visualFailure(currentLease,victim,reason):null);
@@ -371,12 +392,52 @@ public final class ExecutionVictimProtection {
     private static ExecutionVisualBinding visualFailure(Lease lease,LivingEntity victim,String reason){
         if(VISUAL_DIAGNOSTICS&&lease!=null&&!lease.guardBreak()){
             try {
+                if(lease.visualStartupProbe&&!reason.endsWith("REAL_CLIP_MISMATCH")&&lease.visualPublishSamples<12){
+                    lease.visualPublishSamples++;
+                    LOGGER.info("[EFPI-PAIR-PROBE] stage=PROOF_REJECTED task={} targetId={} gameTime={} reason={}",
+                            lease.effectTrace.task(),victim.getId(),victim.level().getGameTime(),reason);
+                }
                 if(lease.visualFailures.size()<16&&lease.visualFailures.add(reason))
                     LOGGER.info("[EFPI-PAIR-RETARGET] server proof unavailable targetId={} executor={} victim={} reason={}",
                             victim.getId(),lease.executorClip,lease.victimClip,reason);
             }catch(RuntimeException|LinkageError ignored){/* diagnostics do not revoke an accepted proof */}
         }
         return null;
+    }
+
+    // Temporary, bounded diagnostic: observe the actual proof call and the
+    // intervening tick samples without refreshing the lease or granting proof.
+    private static void visualProbe(Lease lease, LivingEntity victim, LivingEntity executor,
+            AssetAccessor<? extends StaticAnimation> victimClip, AssetAccessor<? extends StaticAnimation> actorClip,
+            String stage) {
+        if(!VISUAL_DIAGNOSTICS)return;
+        try{
+            boolean tick=stage.equals("TICK");
+            if(tick){
+                if(!lease.visualStartupProbe||lease.visualProbeSamples>=16)return;
+                lease.visualProbeSamples++;
+            }else{
+                if(lease.visualPublishSamples>=12)return;
+                lease.visualPublishSamples++;
+                if(!stage.equals("PUBLISH_BOTH_MATCH"))lease.visualStartupProbe=true;
+            }
+            LOGGER.info("[EFPI-PAIR-PROBE] stage={} task={} targetId={} actorId={} gameTime={} victim={} actor={}",
+                    stage,lease.effectTrace.task(),victim.getId(),executor.getId(),victim.level().getGameTime(),
+                    visualClipState(victim,victimClip),visualClipState(executor,actorClip));
+        }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
+    }
+
+    private static String visualClipState(LivingEntity entity,AssetAccessor<? extends StaticAnimation> expected){
+        try{
+            var patch=EpicFightCapabilities.getEntityPatch(entity,LivingEntityPatch.class);
+            if(patch==null)return "no_patch";
+            var player=patch.getAnimator().getPlayerFor(null);
+            if(player==null)return "no_player";
+            var real=player.getRealAnimation();
+            return "expected="+expected.registryName()+",actual="+(real==null||real.isEmpty()?"empty":real.registryName())
+                    +",sameAccessor="+(real==expected)+",empty="+player.isEmpty()+",end="+player.isEnd()
+                    +",elapsed="+player.getElapsedTime();
+        }catch(RuntimeException|LinkageError failure){return "probe_failed:"+failure.getClass().getSimpleName();}
     }
 
     private static boolean exactRealClip(LivingEntity entity,AssetAccessor<? extends StaticAnimation> clip){
@@ -413,6 +474,17 @@ public final class ExecutionVictimProtection {
         if (!active(entity)) return;
         Lease lease = VICTIMS.get(entity);
         long now = entity.level().getGameTime();
+        if(VISUAL_DIAGNOSTICS&&lease!=null&&lease.visualStartupProbe&&lease.visualProbeSamples<16){
+            try{
+                var task=lease.task.get();var executor=lease.executor.get();
+                if(executor!=null&&task!=null&&!task.isFinished()
+                        &&(Object)task instanceof ExecutionTaskState.TaskView view
+                        &&view.efpi$executionType()!=null){
+                    var type=view.efpi$executionType();
+                    visualProbe(lease,entity,executor,type.executedAnimation(),type.executionAnimation(),"TICK");
+                }
+            }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
+        }
         if (lease != null && now - lease.lastSync >= 10) {
             lease.lastSync = now;
             publish(entity, true);

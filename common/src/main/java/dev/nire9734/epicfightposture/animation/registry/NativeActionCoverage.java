@@ -49,6 +49,10 @@ final class NativeActionCoverage {
     /** Rank only already reviewed guard resources; keep the legacy guard on ties
      * or when a new source requires more than the current visual contract. */
     static String selectGuard(SkeletonProfile target,String legacyGuard,List<Candidate> candidates){
+        return selectGuard(target,legacyGuard,candidates,null);
+    }
+    static String selectGuard(SkeletonProfile target,String legacyGuard,List<Candidate> candidates,
+                              java.util.function.BiConsumer<String,String> diagnostic){
         if(target==null)return legacyGuard;
         var features=SkeletonFeatures.of(target);
         Candidate best=null;
@@ -59,16 +63,23 @@ final class NativeActionCoverage {
             SkeletonMatcher.Match match;
             if(compatible(candidate.victim(),target))match=SkeletonMatcher.compare(SkeletonFeatures.of(source),features);
             else {
-                var converted=guardConversion(candidate.victim(),target);
+                var clip=candidate.victim();
+                var converted=guardConversion(clip,target,diagnostic==null?null:reason->diagnostic.accept(clip.id(),reason));
                 if(converted==null)continue;
                 match=converted.match();
             }
             boolean legacy=candidate.victim().id().equals(legacyGuard);
             boolean exact=source.fingerprint().equals(target.fingerprint());
             if(!legacy&&!exact&&(match.geometryReviewRequired()||match.scaleEstimate()<.5
-                    ||match.scaleEstimate()>2||match.maxRelativeSegmentStretch()>2))continue;
+                    ||match.scaleEstimate()>2||match.maxRelativeSegmentStretch()>2)){
+                if(diagnostic!=null)diagnostic.accept(candidate.victim().id(),"RANK_GEOMETRY review="+match.geometryReviewRequired()
+                        +" scale="+match.scaleEstimate()+" stretch="+match.maxRelativeSegmentStretch());
+                continue;
+            }
             double score=exact?2:match.geometryReviewRequired()?0:
                     match.score()/(1+Math.abs(Math.log(match.scaleEstimate())));
+            if(diagnostic!=null)diagnostic.accept(candidate.victim().id(),"RANK score="+score+" exact="+exact
+                    +" scale="+match.scaleEstimate()+" stretch="+match.maxRelativeSegmentStretch());
             if(!Double.isFinite(score))continue;
             if(best==null||score>bestScore+1e-9||Math.abs(score-bestScore)<=1e-9
                     &&(legacy&&!best.victim().id().equals(legacyGuard)
@@ -80,8 +91,14 @@ final class NativeActionCoverage {
     }
 
     static GuardRetargetPlan.Prepared guardConversion(Clip clip,SkeletonProfile target){
-        if(clip==null||clip.channels()==null||!clip.tracks().equals(clip.channels().tracks().keySet()))return null;
-        return GuardRetargetPlan.prepare(clip.rig(),target,clip.channels());
+        return guardConversion(clip,target,null);
+    }
+    private static GuardRetargetPlan.Prepared guardConversion(Clip clip,SkeletonProfile target,java.util.function.Consumer<String> diagnostic){
+        if(clip==null||clip.channels()==null||!clip.tracks().equals(clip.channels().tracks().keySet())){
+            if(diagnostic!=null)diagnostic.accept("CHANNELS_UNAVAILABLE");
+            return null;
+        }
+        return GuardRetargetPlan.prepare(clip.rig(),target,clip.channels(),diagnostic);
     }
     static boolean guardCompatible(Clip clip,SkeletonProfile target){
         return compatible(clip,target)||guardConversion(clip,target)!=null;

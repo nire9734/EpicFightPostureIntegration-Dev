@@ -61,6 +61,16 @@ class NativeActionCoverageTest {
         var decision=NativeActionCoverage.evaluate(biped,biped,"guard",List.of(close,rear,execution,guard));
         assertEquals("normal",decision.selected().get(EXECUTION));
     }
+    @Test void diagnosticRankingKeepsSelectionAndReportsRejectedCandidate(){
+        var other=new NativeActionCoverage.Candidate(GUARD_BREAK,"other",null,
+                clip("other",rig(1,false,"Leg")));
+        var candidates=List.of(guard,other);
+        var events=new java.util.HashMap<String,String>();
+        assertEquals(NativeActionCoverage.selectGuard(biped,"guard",candidates),
+                NativeActionCoverage.selectGuard(biped,"guard",candidates,events::put));
+        assertTrue(events.get("guard").startsWith("RANK score="));
+        assertEquals("CHANNELS_UNAVAILABLE",events.get("other"));
+    }
     @Test void reviewedGuardFollowsExactBindThenClosestSafeProportions(){
         var alternate=new NativeActionCoverage.Candidate(GUARD_BREAK,"other",null,clip("other",rig(1.8f,false,"Arm")));
         assertEquals("guard",NativeActionCoverage.selectGuard(biped,"guard",List.of(alternate,guard)));

@@ -9,29 +9,38 @@ import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
 final class GuardRetargetPlan {
     record Prepared(PoseRetargeter.Result converted, SkeletonMatcher.Match match) {}
     static Prepared prepare(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip){
-        return prepare(source,target,clip,false);
+        return prepare(source,target,clip,false,null);
     }
     static Prepared preparePaired(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip){
-        return prepare(source,target,clip,true);
+        return prepare(source,target,clip,true,null);
     }
-    private static Prepared prepare(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip,boolean paired){
+    static Prepared prepare(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip,
+                            java.util.function.Consumer<String> diagnostic){
+        return prepare(source,target,clip,false,diagnostic);
+    }
+    private static Prepared fail(java.util.function.Consumer<String> diagnostic,String reason){
+        if(diagnostic!=null)diagnostic.accept(reason);
+        return null;
+    }
+    private static Prepared prepare(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip,boolean paired,
+                                    java.util.function.Consumer<String> diagnostic){
         if(source==null||target==null||clip==null||!source.fingerprint().equals(clip.skeleton())
                 ||clip.seconds()>20||clip.tracks().values().stream().mapToLong(List::size).sum()>GuardBreakVisualPlan.keyBudget(paired))
-            return null;
+            return fail(diagnostic,"INPUT_OR_KEY_BUDGET");
         var from=new HashMap<String,SkeletonProfile.Bone>();
         var to=new HashMap<String,SkeletonProfile.Bone>();
         source.bones().forEach(b->from.put(b.name(),b));
         target.bones().forEach(b->to.put(b.name(),b));
-        if(!from.keySet().containsAll(clip.tracks().keySet())||!clip.tracks().containsKey("Root"))return null;
+        if(!from.keySet().containsAll(clip.tracks().keySet())||!clip.tracks().containsKey("Root"))return fail(diagnostic,"TRACK_NAMES_OR_ROOT");
         // Require the shared named hierarchy. Only a terminal Head_Top helper
         // is known not to be a limb or a link between two mapped joints.
         for(var b:source.bones()){
             var other=to.get(b.name());
             if(other==null){
-                if(paired||!headHelper(b,source))return null;
-            }else if(!Objects.equals(b.parent(),other.parent()))return null;
+                if(paired||!headHelper(b,source))return fail(diagnostic,"MISSING_SOURCE_JOINT:"+b.name());
+            }else if(!Objects.equals(b.parent(),other.parent()))return fail(diagnostic,"PARENT_MISMATCH:"+b.name());
         }
-        for(var b:target.bones())if(!from.containsKey(b.name())&&!headHelper(b,target))return null;
+        for(var b:target.bones())if(!from.containsKey(b.name())&&!headHelper(b,target))return fail(diagnostic,"UNMAPPED_TARGET_JOINT:"+b.name());
         // The actor and CE coordinates are not retargeted. A different root basis
         // would make the native root track an unsafe reference for the pair.
         if(paired){
@@ -47,13 +56,13 @@ final class GuardRetargetPlan {
         tracks.keySet().retainAll(to.keySet());
         var match=SkeletonMatcher.compare(SkeletonFeatures.of(projected),SkeletonFeatures.of(target));
         if(!match.fullSourceMapping()||match.geometryReviewRequired()||match.scaleEstimate()<.5
-                ||match.scaleEstimate()>2||match.maxRelativeSegmentStretch()>2)return null;
+                ||match.scaleEstimate()>2||match.maxRelativeSegmentStretch()>2)return fail(diagnostic,diagnostic==null?null:"GEOMETRY mapping="+match.fullSourceMapping()+" review="+match.geometryReviewRequired()+" scale="+match.scaleEstimate()+" stretch="+match.maxRelativeSegmentStretch());
         var plan=RetargetPlan.prepare(projected,target);
         if(!plan.ready()||plan.plan().bindings().values().stream().anyMatch(RetargetPlan.JointBinding::semanticReviewRequired))
-            return null;
+            return fail(diagnostic,"BIND_PLAN_REJECTED");
         var converted=PoseRetargeter.convert(plan.plan(),new PoseRetargeter.Clip(projected.fingerprint(),clip.seconds(),tracks));
         if(!converted.previewReady()||converted.reviews().contains(PoseRetargeter.Review.APPROXIMATE_SCALE)
-                ||converted.reviews().contains(PoseRetargeter.Review.SEMANTIC_CORRESPONDENCE))return null;
+                ||converted.reviews().contains(PoseRetargeter.Review.SEMANTIC_CORRESPONDENCE))return fail(diagnostic,"CONVERSION_REJECTED");
         if(paired){
             // Keep the exact native Root in the actual raw pose (including
             // interpolation). Bound the aggregate LOCAL translation correction

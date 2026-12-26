@@ -23,7 +23,7 @@ import java.util.*;
 /** Read-only server inventory. Clip loading is bounded to reviewed admission assets and explicit discovery; native playback remains with EF/CE. */
 public final class RuntimeAnimationRegistry {
     private static final boolean RUNTIME_DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics");
-    private static int nativeDecisionLogs,pairDecisionLogs;
+    private static int nativeDecisionLogs,pairDecisionLogs,guardProbeLogs;
     private static long generation;
     private static AnimationAssetRegistry registry = new AnimationAssetRegistry(0);
     private static final Map<Armature, SkeletonProfile> skeletonCache = new WeakHashMap<>();
@@ -61,7 +61,7 @@ public final class RuntimeAnimationRegistry {
         active = false;
         registry = new AnimationAssetRegistry(++generation);
         skeletonCache.clear();
-        nativeCandidates.clear(); nativePairClips.clear(); nativeStockPairs.clear(); nativeStockSeen.clear(); nativeCoverage.clear(); reviewedGuards.clear();selectedGuards.clear();clientGuardChecks.clear(); nativeDecisionLogs=0;pairDecisionLogs=0; nativeActorRig=null; nativeInventoryReady=false;
+        nativeCandidates.clear(); nativePairClips.clear(); nativeStockPairs.clear(); nativeStockSeen.clear(); nativeCoverage.clear(); reviewedGuards.clear();selectedGuards.clear();clientGuardChecks.clear(); nativeDecisionLogs=0;pairDecisionLogs=0;guardProbeLogs=0; nativeActorRig=null; nativeInventoryReady=false;
         observed.clear();
         candidateIndex = null;
         indexRevision = -1;
@@ -264,9 +264,14 @@ public final class RuntimeAnimationRegistry {
             String id=selectedGuards.get(target.fingerprint());
             if(id==null){
                 String legacy=fallback.registryName().toString();
-                id=NativeActionCoverage.selectGuard(target,legacy,nativeCandidates);
+                boolean probe=RUNTIME_DIAGNOSTICS&&guardProbeLogs<64;
+                if(probe)guardProbeLogs++;
+                id=NativeActionCoverage.selectGuard(target,legacy,nativeCandidates,probe?(clip,reason)->
+                        guardProbe(patch,target,clip,reason):null);
+                String ranked=id;
                 // No new admission without the other two independent native witnesses.
                 if(!id.equals(legacy)&&!NativeActionCoverage.evaluate(target,nativeActorRig,id,nativeCandidates).supported())id=legacy;
+                if(probe)guardProbe(patch,target,ranked,"ASSIGNED:"+id);
                 if(selectedGuards.size()>=512)selectedGuards.remove(selectedGuards.keySet().iterator().next());
                 selectedGuards.put(target.fingerprint(),id);
             }
@@ -281,6 +286,14 @@ public final class RuntimeAnimationRegistry {
             var selected=reviewedGuards.get(id);
             return selected!=null&&AnimationManager.byKey(id)==selected?selected:fallback;
         }catch(RuntimeException|LinkageError unavailable){return fallback;}
+    }
+
+    private static void guardProbe(LivingEntityPatch<?> patch,SkeletonProfile target,String clip,String reason){
+        try{
+            org.slf4j.LoggerFactory.getLogger("EFPI Guard Assignment").info(
+                    "[EFPI-GUARD-PROBE] target={} rig={} clip={} result={}",
+                    patch.getOriginal().getType(),target.fingerprint(),clip,reason);
+        }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
     }
 
     /** Report only an actual native playback after a successful stun request. */
