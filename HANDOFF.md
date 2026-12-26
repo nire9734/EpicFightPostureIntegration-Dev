@@ -4,7 +4,7 @@
 - 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行完了。移行時の3.5.0は旧repo同一SHA・元のGit履歴を保持。移行後の開発はDevのみ。以後はDevのコードHEADを照合して作業する。
 - 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
 - 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
-- **現在コードHEAD: `f58e7a3165c1f20e26ad518fdcc8984333b35d07`**（RUNTIME.6a追加診断）。Dev CI 51941598134 in_progress。直前診断HEAD `cb3897c21ab7dce146114a9ac4ee63300f434b18` の [CI 51939612900](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51939612900) はForge/NeoForge/Windows全成功。新HEADのCI証明ではない。
+- **現在コードHEAD: `ffa49511500f95b11407be41739e1e23d01fe2d9`**（RUNTIME.6a処刑キー予算分離）。Dev [CI 51942614305](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51942614305) queued。直前診断HEAD `f58e7a3165c1f20e26ad518fdcc8984333b35d07` のCI 51941598134 はsuccess（新HEADの証明ではない）。
 - 実機観測・旧CIの固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（Devの初回CIについては次項）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
 - Dev初回CI [51935314404](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51935314404)（同コードSHA、push）：Forge/NeoForgeのbuild/test・JAR内容検証、NeoForgeの互換report形式比較は成功。両JAR uploadのみ `Artifact storage quota has been hit` で失敗。Windows bootstrapも成功。CI全成功とは扱わない。予算/保存枠の対処後に必要なら再実行。不要なソース変更や旧成果物削除はしない。
 - 旧RUNTIME.6基準の比較用には旧run 51933707619の同一ソースSHA・アップロード成功済み成果物を利用可（6a新診断は含まない）（Forge artifact 17907065004、NeoForge 17906421841）。旧runのJAR SHA256: Forge `dd95c3aa2adad615f116d69ea0f5429482a3586d4794e58f34880782f9ccad26`、NeoForge `678fc07cbc86011d05b6ebb1f2e0be9920cfab516a535b0dec878788e2647778`。Dev生成JARはForgeのみSHA差あり（`288685f2db160985b0952a68bd20ae215008eff64bac5be410e7ef6a05604c9d`）、同一バイナリとは扱わない。NeoForge SHA一致。Devの成果物は未取得・未アップロード。
@@ -18,7 +18,7 @@
 - RUNTIME.5: EFPI所有自動人型の体幹管理/HUDを3種類のnative資産適合で実際に制御。stock CEペアのwitnessのみで、汎用選択/任意の既存パッチの新判定ではない。512件LRU、サーバー権威。
 - **RUNTIME.6:** CE標準ペア・平坦な接地対象、元のnative配置→地形/配置経路チェック→最大13角度代替を選択。元クリップの根座標は予測のみ。未知の位置や外部/custom/空中等はnative維持。危険な配置は拒否、予測単独では拒否しない。動的全経路・途中中断は未統合。統合診断を追加。初CI失敗はHookGuard.reportのアクセス制約のみ。修正済み・再CI全成功。
 
-- **RUNTIME.6a**: `docs/3.5.0/RUNTIME.6a-field-investigation.md` に確定した制約と残る不足を記録。既存paired補正はRoot/回転を保持、並進合計.05、接地.035かつ下降禁止、onGround必須。旧ログではserver proof成功が別flagのため正確な拒否点は未確定。4 production Javaに診断のみ追加（proof task/clip/class/digest、client gate、bind floor/top、ground gate、統合flagでserver proof）。補正・同期codec・ダメージ・方向・地形の条件は変更せず。既存testに1.2ブロック浮き拒否の明示回帰assert追加、CI待ち。
+- **RUNTIME.6a**: `docs/3.5.0/RUNTIME.6a-field-investigation.md` に制約・診断・平面実機結果を記録。既存paired補正はRoot/回転保持、並進合計.05、接地.035かつ下降禁止、onGround必須。診断によりEndersent処刑のserver digest拒否（KEY_BUDGET:8672）を確定。今回、4 production Javaの処刑共同予算を8192→32768に分離（guard従来通り8192、一般変換200000以内）、server両actor proof/client両actor digest/paired planを統一。合成境界回帰test追加。識別・全キーdigest・安全補正限界・位置・角度・同期・ダメージは変更せず。新CI/実機待ち。
 
 ## 3. 実機根拠（以前のビルド、最終候補の認定ではない）
 - Forge: WoM武器の問題が解決、Dawn Day 9種すべて対応をユーザー確認。右クリック連打問題改善。古代の騎士等の関節メッシュ分割、Haunted Knight等のサイズ変化、guard Yaw震え修正を確認。
@@ -33,8 +33,10 @@
 
 - 6a最新実機ログ：20:28:30/45のEndersent通常処刑2件、同じDawn Day pair。双方開始時server `VICTIM_DIGEST_UNAVAILABLE`、client `NO_VISUAL_BINDING`、地形 `NATIVE_SCOPE`。FINISH後 `TASK_NOT_CONFIRMED` は終了後観測で開始拒否とは別。guard時bind floor=-0.178600654、top=6.0、|floor|>.15で拒否と確定。1回目player Y71/victim Y70、2回目共に70、各task中一定。player非接地128/131・131/131、victim各131/131。ユーザー報告：背中が地面に接しない、playerも浮く。実際の支持高さ未測定、原因を同一と断定しない。追加診断はdigestキャッシュに拒否詳細（予算/inspect failure/rig欠落等）・実際の通常render最終poseのRoot並進/回転・model matrix並進・entityY/yawを半秒bucket、最大128件で記録（proof非依存、renderer通過時のみ、world supportではない）。挙動は変更なし。
 
+- 6a平面実機ログ latest(20261226-113853): 20:38:17/29のEndersent Dawn Day light_greatsword 2 task、両actor Y=-60固定、server VICTIM_DIGEST_UNAVAILABLE:KEY_BUDGET:8672（上限超過時点の累計、全キー数ではない）、client NO_VISUAL_BINDING、NATIVE_SCOPE。victim非接地131/131×2、executor116/131・125/131。Root観測はvictim局所Y最小約-.6583、executor約-.2929、model matrix並進0（world mesh支持高ではない）。Zombie比較なし。旧player浮きは段差上のY固定により下方1ブロック空間が生じたとユーザー説明。平面の描画品質・方向・物理支持は別に検証。ログ本体保存なし。
+
 ## 4. 次の作業
-1. **RUNTIME.6a追加診断CI/実機待ち**：新JARを確認し、同武器・平坦な固い地面でEndersent通常処刑（可能なら同条件Zombie比較）。runtimeDiagnostics+motion、latest.logのVICTIM_DIGEST_UNAVAILABLE詳細とEFPI-RUNTIME-ROOT executor/victimを確認。背中・playerの浮きは物理支持と描画姿勢を分ける。ダイジェスト検証を無条件に緩和せず、既存paired下降禁止・.035 limit・ground gateの安全再設計を6c、方向6b、外部ペア6dへ。地形効果は別途検証。
+1. **RUNTIME.6a予算分離CI/実機待ち**：新JARで同武器・平面Endersent通常処刑を1回（可能なら同条件Zombie）。runtimeDiagnostics+motionでserver proof/actorProof、client gate/draw、GROUND_GATE、Root確認。32768超過や次の拒否条件は未確定。浮きの修復は未実装：既存paired下降禁止・.035 limit・ground gateは6cで安全再設計、方向6b、外部ペア地形6d。RUNTIME.6効果は別途検証。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
 3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
 
