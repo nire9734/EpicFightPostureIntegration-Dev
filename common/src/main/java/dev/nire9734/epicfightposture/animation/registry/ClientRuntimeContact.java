@@ -26,6 +26,8 @@ final class ClientRuntimeContact {
     private static final int MAX_TARGETS=128,MAX_SOURCES=32,MAX_VERTICES=4096,MAX_FRAME_WORK=65536;
     private static final int MAX_WORLD_CELLS=1024,MAX_IK_WORK=160000;
     private static final boolean IK_DISABLED=Boolean.getBoolean("efpi.disableRuntimeFullBodyIk");
+    // Dev comparison build: select the prior contact policy with -Defpi.runtimeContactMode=ik.
+    private static final boolean MINIMUM_MODE="minimum".equalsIgnoreCase(System.getProperty("efpi.runtimeContactMode","minimum"));
     private static final Map<AnimationClip,Optional<Source>> sources=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Geometry> meshes=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Armature> rejected=new IdentityHashMap<>();
@@ -209,12 +211,23 @@ final class ClientRuntimeContact {
             histories.remove(patch);return pose;
         }
         if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty()){histories.remove(patch);return pose;}
+        boolean minimumMode=MINIMUM_MODE&&!pairedFit&&!sourceProfile.fingerprint().equals(targetProfile.fingerprint());
         double clipWeight=GuardBreakVisualPlan.weight(time,clip.getClipTime());
-        if(clipWeight==0){histories.remove(patch);return pose;}
+        if(minimumMode?time<0||time>clip.getClipTime():clipWeight==0){histories.remove(patch);return pose;}
         long now=patch.getOriginal().level().getGameTime();
         if(world!=patch.getOriginal().level()||now<tick)histories.clear();
         if(now!=tick||world!=patch.getOriginal().level()){tick=now;world=patch.getOriginal().level();work=builds=ikWork=0;cells.clear();
             histories.values().removeIf(h->now-h.seen>3);}
+        if(minimumMode){
+            histories.remove(patch);
+            var g=targetGeometry(patch,targetRig,targetProfile,mesh);
+            if(g==null)return pose;
+            int cost=g.regions().length*2;
+            if(work+cost>MAX_FRAME_WORK){gate(patch,targetProfile,time,"MINIMUM_BUDGET",null);return pose;}
+            work+=cost;
+            var before=heights(mesh,g,pose,frame);
+            return minimumPose(patch,targetProfile,g,mesh,pose,frame,before,time,paired);
+        }
         boolean temporal=!IK_DISABLED&&!pairedFit&&!sourceProfile.fingerprint().equals(targetProfile.fingerprint());
         if(!temporal)histories.remove(patch);
         var prior=histories.get(patch);
@@ -248,23 +261,8 @@ final class ClientRuntimeContact {
         // airborne-at-source vs wrong support-region cases can be separated.
         if(prior==null&&!ikPossible&&!envelopePossible&&inactive!=null&&(!DIAGNOSTICS||diagnosticGates.size()>=128
                 ||diagnosticGates.contains(gateKey(patch,targetProfile,time,inactive))))return pose;
-        var g=meshes.get(mesh);
-        if(g==null||g.rig()!=targetRig){
-            if(rejected.get(mesh)==targetRig){histories.remove(patch);return pose;}
-            if(builds>=1){histories.remove(patch);return pose;}
-            builds++;
-            try{g=geometry(mesh,targetRig,targetProfile,false);}
-            catch(RuntimeException|LinkageError failure){
-                if(rejected.size()>=MAX_TARGETS)rejected.clear();
-                rejected.put(mesh,targetRig);histories.remove(patch);
-                if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] target={} result=NATIVE reason={}",
-                        targetProfile.fingerprint(),failure.getMessage());
-                return pose;
-            }
-            rejected.remove(mesh);
-            if(meshes.size()>=MAX_TARGETS){meshes.clear();}
-            meshes.put(mesh,g);
-        }
+        var g=targetGeometry(patch,targetRig,targetProfile,mesh);
+        if(g==null)return pose;
         int cost=g.regions().length*2;
         if(work+cost>MAX_FRAME_WORK){histories.remove(patch);gate(patch,targetProfile,time,"TEMPORAL_BASE_BUDGET",null);return pose;}
         work+=cost;
@@ -307,6 +305,57 @@ final class ClientRuntimeContact {
         if(DIAGNOSTICS&&temporalDiagnostics.size()<128&&temporalDiagnostics.add(gateKey(patch,targetProfile,time,"TEMPORAL_NO_SAFE_BLEND")))
             LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw native TEMPORAL_NO_SAFE_BLEND entityId={} time={} minimum={}",patch.getOriginal().getId(),time,before.minimum());
         return pose;
+    }
+    private static Geometry targetGeometry(LivingEntityPatch<?> patch,Armature targetRig,SkeletonProfile targetProfile,SkinnedMesh mesh){
+        var g=meshes.get(mesh);
+        if(g==null||g.rig()!=targetRig){
+            if(rejected.get(mesh)==targetRig){histories.remove(patch);return null;}
+            if(builds>=1){histories.remove(patch);return null;}
+            builds++;
+            try{g=geometry(mesh,targetRig,targetProfile,false);}
+            catch(RuntimeException|LinkageError failure){
+                if(rejected.size()>=MAX_TARGETS)rejected.clear();
+                rejected.put(mesh,targetRig);histories.remove(patch);
+                if(DIAGNOSTICS)LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] target={} result=NATIVE reason={}",
+                        targetProfile.fingerprint(),failure.getMessage());
+                return null;
+            }
+            rejected.remove(mesh);
+            if(meshes.size()>=MAX_TARGETS){meshes.clear();}
+            meshes.put(mesh,g);
+        }
+        return g;
+    }
+    /** Intentional experimental policy: exactly translate the entire rendered
+     * body along world Y. No source support inference, IK or temporal blend. */
+    private static Pose minimumPose(LivingEntityPatch<?> patch,SkeletonProfile profile,Geometry g,SkinnedMesh mesh,
+                                    Pose pose,WorldFrame frame,Heights before,float time,boolean paired){
+        var shift=RuntimeMinimumContact.offset(before.minimum());
+        if(shift.isEmpty()){gate(patch,profile,time,"MINIMUM_OFFSET_UNSUPPORTED",before);return pose;}
+        double offset=shift.getAsDouble();
+        if(!flat(world,frame,before,offset)){gate(patch,profile,time,"MINIMUM_FOOTPRINT_UNVERIFIED",before);return pose;}
+        var root=pose.getJointTransformData().get(g.rig().rootJoint.getName());
+        if(!EpicFightClipAdapter.plain(root)||!positiveScale(root)){
+            gate(patch,profile,time,"MINIMUM_ROOT_UNSUPPORTED",before);return pose;
+        }
+        var local=g.rootBasis().inverseTransform(new SkeletonFeatures.Vec(0,offset/frame.scale(),0));
+        var p=root.translation();var q=root.rotation();var s=root.scale();
+        var out=new Pose();out.getJointTransformData().putAll(pose.getJointTransformData());
+        out.getJointTransformData().put(g.rig().rootJoint.getName(),JointTransform.fromPrimitives(
+                (float)(p.x+local.x()),(float)(p.y+local.y()),(float)(p.z+local.z()),
+                q.x(),q.y(),q.z(),q.w(),s.x,s.y,s.z));
+        var after=heights(mesh,g,out,frame);
+        if(!RuntimeMinimumContact.validShift(before.vertices(),after.vertices(),offset)
+                ||Math.abs(after.minX()-before.minX())>.002||Math.abs(after.maxX()-before.maxX())>.002
+                ||Math.abs(after.minZ()-before.minZ())>.002||Math.abs(after.maxZ()-before.maxZ())>.002
+                ||!flat(world,frame,after,0)){
+            gate(patch,profile,time,"MINIMUM_SHIFT_UNVERIFIED",before);return pose;
+        }
+        if(DIAGNOSTICS&&temporalDiagnostics.size()<128&&temporalDiagnostics.add(gateKey(patch,profile,time,"MINIMUM_DRAW")))
+            LogUtils.getLogger().info("[EFPI-RUNTIME-CONTACT] draw confirmed MESH_MINIMUM entity={} entityId={} paired={} time={} offset={} beforeMin={} afterMin={} lowestRegion={} plane={}",
+                    patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,before.minimum(),after.minimum(),
+                    after.regions().entrySet().stream().min(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("unknown"),frame.plane());
+        return out;
     }
     private static Pose candidate(LivingEntityPatch<?> patch,SkeletonProfile targetProfile,Optional<Source> source,
                                   Geometry g,SkinnedMesh mesh,Pose pose,WorldFrame frame,Heights before,float time,
