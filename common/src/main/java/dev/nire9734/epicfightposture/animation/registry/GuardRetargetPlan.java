@@ -1,15 +1,22 @@
 package dev.nire9734.epicfightposture.animation.registry;
 
 import java.util.*;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
 
-/** Runtime conversion for reviewed native guard assets. No gameplay or registered
+/** Runtime conversion for reviewed native guard and paired victim assets. No gameplay or registered
  * animation mutation. Only a missing terminal head helper may be projected out;
  * never drop a limb, guess aliases or synthesize target animation tracks. */
 final class GuardRetargetPlan {
     record Prepared(PoseRetargeter.Result converted, SkeletonMatcher.Match match) {}
     static Prepared prepare(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip){
+        return prepare(source,target,clip,false);
+    }
+    static Prepared preparePaired(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip){
+        return prepare(source,target,clip,true);
+    }
+    private static Prepared prepare(SkeletonProfile source,SkeletonProfile target,PoseRetargeter.Clip clip,boolean paired){
         if(source==null||target==null||clip==null||!source.fingerprint().equals(clip.skeleton())
-                ||clip.seconds()>20||clip.tracks().values().stream().mapToLong(List::size).sum()>GuardBreakVisualPlan.MAX_KEYS)
+                ||clip.seconds()>20||clip.tracks().values().stream().mapToLong(List::size).sum()>GuardBreakVisualPlan.keyBudget(paired))
             return null;
         var from=new HashMap<String,SkeletonProfile.Bone>();
         var to=new HashMap<String,SkeletonProfile.Bone>();
@@ -21,10 +28,17 @@ final class GuardRetargetPlan {
         for(var b:source.bones()){
             var other=to.get(b.name());
             if(other==null){
-                if(!headHelper(b,source))return null;
+                if(paired||!headHelper(b,source))return null;
             }else if(!Objects.equals(b.parent(),other.parent()))return null;
         }
         for(var b:target.bones())if(!from.containsKey(b.name())&&!headHelper(b,target))return null;
+        // The actor and CE coordinates are not retargeted. A different root basis
+        // would make the native root track an unsafe reference for the pair.
+        if(paired){
+            var a=from.get("Root");var b=to.get("Root");
+            if(a==null||b==null||a.parent()!=null||b.parent()!=null)return null;
+            for(int i=0;i<12;i++)if(Math.abs(a.bindLocal().get(i)-b.bindLocal().get(i))>1e-4)return null;
+        }
         var retained=new ArrayList<SkeletonProfile.Bone>();
         for(var b:source.bones())if(to.containsKey(b.name()))
             retained.add(new SkeletonProfile.Bone(retained.size(),b.name(),b.parent(),b.bindLocal()));
@@ -40,7 +54,54 @@ final class GuardRetargetPlan {
         var converted=PoseRetargeter.convert(plan.plan(),new PoseRetargeter.Clip(projected.fingerprint(),clip.seconds(),tracks));
         if(!converted.previewReady()||converted.reviews().contains(PoseRetargeter.Review.APPROXIMATE_SCALE)
                 ||converted.reviews().contains(PoseRetargeter.Review.SEMANTIC_CORRESPONDENCE))return null;
+        if(paired){
+            // Keep the exact native Root in the actual raw pose (including
+            // interpolation). Bound the aggregate LOCAL translation correction
+            // as on the existing paired translation path. Rotations and scale
+            // still use the verified bind-space conversion.
+            var limited=limitPairedTranslations(clip,converted);
+            if(limited==null)return null;
+            converted=limited;
+        }
         return new Prepared(converted,match);
+    }
+    private static PoseRetargeter.Result limitPairedTranslations(PoseRetargeter.Clip input,PoseRetargeter.Result converted){
+        double total=0;
+        for(var entry:converted.clip().tracks().entrySet()){
+            if(entry.getKey().equals("Root"))continue;
+            var original=input.tracks().get(entry.getKey());
+            var keys=entry.getValue();
+            if(original==null||original.size()!=keys.size())return null;
+            double maximum=0;
+            for(int i=0;i<keys.size();i++){
+                var a=original.get(i);var b=keys.get(i);
+                if(Float.compare(a.time(),b.time())!=0)return null;
+                var p=a.translation();var q=b.translation();
+                maximum=Math.max(maximum,Math.hypot(Math.hypot((double)q.x()-p.x(),(double)q.y()-p.y()),(double)q.z()-p.z()));
+            }
+            total+=maximum;
+        }
+        if(!Double.isFinite(total))return null;
+        double factor=total>GuardBreakVisualPlan.PAIRED_TOTAL_DELTA?GuardBreakVisualPlan.PAIRED_TOTAL_DELTA/total:1;
+        var output=new TreeMap<String,List<PoseRetargeter.Key>>();
+        for(var entry:converted.clip().tracks().entrySet()){
+            if(entry.getKey().equals("Root"))continue;
+            var original=input.tracks().get(entry.getKey());
+            var keys=new ArrayList<PoseRetargeter.Key>();
+            for(int i=0;i<entry.getValue().size();i++){
+                var a=original.get(i);var b=entry.getValue().get(i);
+                var p=a.translation();var q=b.translation();
+                var t=new SkeletonVec3((float)(p.x()+((double)q.x()-p.x())*factor),
+                        (float)(p.y()+((double)q.y()-p.y())*factor),
+                        (float)(p.z()+((double)q.z()-p.z())*factor));
+                keys.add(new PoseRetargeter.Key(b.time(),t,b.rotation(),b.scale()));
+            }
+            output.put(entry.getKey(),keys);
+        }
+        if(output.isEmpty())return null;
+        return new PoseRetargeter.Result(converted.status(),new PoseRetargeter.Clip(
+                converted.clip().skeleton(),converted.clip().seconds(),output),converted.reviews(),
+                "paired victim bind conversion; native root retained");
     }
     private static boolean headHelper(SkeletonProfile.Bone b,SkeletonProfile rig){
         return b.name().equals("Head_Top")&&"Head".equals(b.parent())

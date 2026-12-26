@@ -51,6 +51,17 @@ class EpicFightClipAdapterTest {
         assertEquals(0f,nativePose.getJointTransformData().get("arm").translation().x,1e-5);
         assertEquals(1f,clip.getJointTransforms().get("arm").getKeyframes()[0].transform().translation().x,1e-5);
     }
+    @Test void pairedConvertedSampleNeverReplacesNativeRoot(){
+        var nativePose=new Pose();
+        var root=JointTransform.fromPrimitives(.5f,.2f,.1f,0,0,0,1,1,1,1);
+        nativePose.getJointTransformData().put("Root",root);
+        nativePose.getJointTransformData().put("arm",identity());
+        var clip=one(JointTransform.fromPrimitives(1,0,0,0,0,0,1,1,1,1));
+        var sampled=ClientGuardBreakRetarget.applyConverted(clip,0,1,nativePose);
+        assertSame(root,sampled.getJointTransformData().get("Root"));
+        assertEquals(1f,sampled.getJointTransformData().get("arm").translation().x,1e-5);
+        assertEquals(0f,nativePose.getJointTransformData().get("arm").translation().x,1e-5);
+    }
     @Test void installedBipedGuardBreakCanProduceAnEndermanPreview() throws Exception {
         var source=EpicFightSkeletonMatchTest.read("biped");var target=EpicFightSkeletonMatchTest.read("enderman");
         var build=RetargetPlan.prepare(source,target);

@@ -65,4 +65,42 @@ class GuardRetargetPlanTest {
         assertEquals(Set.of(EXECUTION),decision.missing().keySet());
         assertFalse(decision.supported());
     }
+    @Test void pairedConversionKeepsRootNativeAndBoundsTranslation(){
+        var source=rig(1,true,null);var target=rig(1,false,"Head_Top");
+        var input=clip(source);
+        var prepared=GuardRetargetPlan.preparePaired(source,target,input);
+        assertNotNull(prepared);
+        var output=prepared.converted().clip();
+        assertEquals(Set.of("Head","Arm"),output.tracks().keySet());
+        assertTrue(input.tracks().containsKey("Root"));
+        var p=input.tracks().get("Head").get(0).translation();
+        var q=output.tracks().get("Head").get(0).translation();
+        assertEquals(.05,Math.hypot(q.x()-p.x(),q.y()-p.y()),1e-6);
+        assertEquals(1,output.seconds());
+        // Pair path does not project out source tracks, even Head_Top.
+        assertNull(GuardRetargetPlan.preparePaired(rig(1,true,"Head_Top"),rig(1,false,null),
+                clip(rig(1,true,"Head_Top"))));
+        var bones=new ArrayList<>(target.bones());
+        bones.removeIf(b->b.name().equals("Root"));
+        bones.add(bone(0,"Root",null,0,true));
+        assertNull(GuardRetargetPlan.preparePaired(source,SkeletonProfile.of(bones),input));
+    }
+    @Test void onlyReviewedPairCanExtendAdmissionAndActorRemainsNative(){
+        var victimRig=rig(1,true,null);var target=rig(1,false,null);
+        var channels=clip(victimRig);
+        var approved=new NativeActionCoverage.Clip("victim",victimRig,channels.tracks().keySet(),channels,true);
+        assertTrue(NativeActionCoverage.pairCompatible(approved,target));
+        assertFalse(NativeActionCoverage.pairCompatible(nativeClip("victim",victimRig,true),target));
+        var guard=new NativeActionCoverage.Candidate(GUARD_BREAK,"guard",null,nativeClip("guard",target,false));
+        var actor=nativeClip("actor",target,false);
+        var normal=new NativeActionCoverage.Candidate(EXECUTION,"normal",actor,approved);
+        var rear=new NativeActionCoverage.Candidate(ASSASSINATION,"rear",actor,approved);
+        assertTrue(NativeActionCoverage.evaluate(target,target,"guard",List.of(guard,normal,rear)).supported());
+        assertFalse(NativeActionCoverage.evaluate(target,victimRig,"guard",List.of(guard,normal,rear)).supported());
+        assertFalse(NativeActionCoverage.legacyPairCompatible(EXECUTION,target,target,List.of(guard,normal,rear)));
+        assertTrue(NativeActionCoverage.allowsExtendedPair(EXECUTION,normal,target,target));
+        assertFalse(NativeActionCoverage.allowsExtendedPair(EXECUTION,rear,target,target));
+        assertFalse(NativeActionCoverage.allowsExtendedPair(EXECUTION,null,target,target));
+        assertFalse(NativeActionCoverage.allowsExtendedPair(EXECUTION,normal,target,victimRig));
+    }
 }

@@ -14,7 +14,7 @@ final class GuardBreakVisualPlan {
     static final int MAX_PAIRED_KEYS=32768;
     static int keyBudget(boolean paired){return paired?MAX_PAIRED_KEYS:MAX_KEYS;}
     private static final double MAX_DELTA=.15, AXIS_EPS=.0001, MIN_MOVEMENT=1e-5;
-    private static final double PAIRED_TOTAL_DELTA=.05;
+    static final double PAIRED_TOTAL_DELTA=.05;
     private final Map<String,Double> ratios;
     private final double totalDeltaLimit;
     private GuardBreakVisualPlan(Map<String,Double> ratios,double totalDeltaLimit){

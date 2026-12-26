@@ -27,6 +27,7 @@ import dev.nire9734.epicfightposture.animation.registry.RuntimeAnimationRegistry
 import dev.nire9734.epicfightposture.compat.AssassinationTargetTolerance;
 import net.minecraft.world.phys.HitResult;
 import dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility;
+import dev.nire9734.epicfightposture.neoforge.compat.NeoForgeLightweightHumanoidPatch;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -321,17 +322,22 @@ public abstract class NeoForgeExecutionRangeMixin {
         if (replacement != selected) cir.setReturnValue(replacement);
     }
 
-    // Observe actual native resolver results only on player-initiated attempts.
-    // These hooks never select/replace a Type nor invoke a resolver an additional time.
+    // Observe the actual native resolver result and gate newly admitted bind mismatches.
+    // Never replace a Type or invoke a resolver an additional time.
     @WrapOperation(method = "tryExecute", at = @At(value = "INVOKE",
             target = "Lnet/shelmarow/combat_evolution/execution/ExecutionHandler;getExecutionType(Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;)Lnet/shelmarow/combat_evolution/execution/ExecutionTypeManager$Type;"), require = 0)
     private static ExecutionTypeManager.Type efpi$observeNormalPair(LivingEntityPatch<?> executor, LivingEntityPatch<?> target,
-            Operation<ExecutionTypeManager.Type> original) {
+            Operation<ExecutionTypeManager.Type> original,
+            @Share("efpiPairRejected") LocalBooleanRef pairRejected) {
         var type = original.call(executor, target);
         try {
             RuntimeAnimationRegistry.observeResolvedPair(AnimationAssetRegistry.Action.EXECUTION, executor, target, type);
         } catch (RuntimeException | LinkageError ignored) {
             // Optional observation must never change CE's selected result.
+        }
+        if (target instanceof NeoForgeLightweightHumanoidPatch<?> && NeoForgeAutoCompatibility.ownsAttachedPatch(target)) {
+            pairRejected.set(!RuntimeAnimationRegistry.allowsResolvedAutoPair(
+                    AnimationAssetRegistry.Action.EXECUTION, executor, target, type));
         }
         return type;
     }
@@ -339,12 +345,17 @@ public abstract class NeoForgeExecutionRangeMixin {
     @WrapOperation(method = "tryAssassinate", at = @At(value = "INVOKE",
             target = "Lnet/shelmarow/combat_evolution/execution/ExecutionTypeManager;getAssassinationType(Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;)Lnet/shelmarow/combat_evolution/execution/ExecutionTypeManager$Type;"), require = 0)
     private static ExecutionTypeManager.Type efpi$observeRearPair(LivingEntityPatch<?> executor, LivingEntityPatch<?> target,
-            Operation<ExecutionTypeManager.Type> original) {
+            Operation<ExecutionTypeManager.Type> original,
+            @Share("efpiPairRejected") LocalBooleanRef pairRejected) {
         var type = original.call(executor, target);
         try {
             RuntimeAnimationRegistry.observeResolvedPair(AnimationAssetRegistry.Action.ASSASSINATION, executor, target, type);
         } catch (RuntimeException | LinkageError ignored) {
             // Optional observation must never change CE's selected result.
+        }
+        if (target instanceof NeoForgeLightweightHumanoidPatch<?> && NeoForgeAutoCompatibility.ownsAttachedPatch(target)) {
+            pairRejected.set(!RuntimeAnimationRegistry.allowsResolvedAutoPair(
+                    AnimationAssetRegistry.Action.ASSASSINATION, executor, target, type));
         }
         return type;
     }
@@ -376,7 +387,12 @@ public abstract class NeoForgeExecutionRangeMixin {
     private static ExecutionHandler.ExecutionTransform efpi$placement(Level level, LivingEntity executor,
             LivingEntity target, Vec3 offset, Operation<ExecutionHandler.ExecutionTransform> original,
             @Local ExecutionTypeManager.Type type,
-            @Share("efpiGolemVictimRejected") LocalBooleanRef victimRejected) {
+            @Share("efpiGolemVictimRejected") LocalBooleanRef victimRejected,
+            @Share("efpiPairRejected") LocalBooleanRef pairRejected) {
+        if(pairRejected.get()){
+            victimRejected.set(true);
+            return null;
+        }
         if (!GolemExecutionSupport.allowsPlacement(target, type)) {
             victimRejected.set(true);
             GolemExecutionDiagnostics.placement(executor, target, "VICTIM_REJECTED", type);

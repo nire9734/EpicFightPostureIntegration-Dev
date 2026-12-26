@@ -9,8 +9,9 @@ import dev.nire9734.epicfightposture.animation.registry.AnimationAssetRegistry.A
  * A compatible registered native pair is not a full physical playback proof.
  */
 final class NativeActionCoverage {
-    record Clip(String id, SkeletonProfile rig, Set<String> tracks, PoseRetargeter.Clip channels) {
-        Clip(String id,SkeletonProfile rig,Set<String> tracks){this(id,rig,tracks,null);}
+    record Clip(String id, SkeletonProfile rig, Set<String> tracks, PoseRetargeter.Clip channels,boolean reviewedPair) {
+        Clip(String id,SkeletonProfile rig,Set<String> tracks){this(id,rig,tracks,null,false);}
+        Clip(String id,SkeletonProfile rig,Set<String> tracks,PoseRetargeter.Clip channels){this(id,rig,tracks,channels,false);}
         Clip { tracks = Set.copyOf(tracks); }
     }
     record Candidate(Action action, String id, Clip actor, Clip victim) {
@@ -35,7 +36,7 @@ final class NativeActionCoverage {
         for(var action:Action.values()){
             var available=candidates.stream().filter(c->c.action()==action)
                     .filter(c->action!=Action.GUARD_BREAK || c.victim().id().equals(guard)).toList();
-            var best=available.stream().filter(c->(action==Action.GUARD_BREAK?guardCompatible(c.victim(),target):compatible(c.victim(),target))
+            var best=available.stream().filter(c->(action==Action.GUARD_BREAK?guardCompatible(c.victim(),target):pairCompatible(c.victim(),target))
                             && (c.actor()==null || compatible(c.actor(),actorRig)))
                     .min(Comparator.<Candidate>comparingInt(c->c.victim().rig().fingerprint()
                             .equals(target.fingerprint())?0:1).thenComparing(Candidate::id));
@@ -84,6 +85,20 @@ final class NativeActionCoverage {
     }
     static boolean guardCompatible(Clip clip,SkeletonProfile target){
         return compatible(clip,target)||guardConversion(clip,target)!=null;
+    }
+    static boolean legacyPairCompatible(Action action,SkeletonProfile target,SkeletonProfile actorRig,List<Candidate> candidates){
+        return candidates.stream().anyMatch(c->c.action()==action&&c.actor()!=null
+                &&compatible(c.victim(),target)&&compatible(c.actor(),actorRig));
+    }
+    static boolean allowsExtendedPair(Action action,Candidate candidate,SkeletonProfile target,SkeletonProfile actorRig){
+        return candidate!=null&&candidate.action()==action&&candidate.actor()!=null&&candidate.victim().reviewedPair()
+                &&compatible(candidate.actor(),actorRig)&&pairCompatible(candidate.victim(),target);
+    }
+    static boolean pairCompatible(Clip clip,SkeletonProfile target){
+        if(compatible(clip,target))return true;
+        return clip!=null&&clip.reviewedPair()&&clip.channels()!=null
+                &&clip.tracks().equals(clip.channels().tracks().keySet())
+                &&GuardRetargetPlan.preparePaired(clip.rig(),target,clip.channels())!=null;
     }
     static boolean compatible(Clip clip,SkeletonProfile target){
         if(clip==null||target==null||clip.rig()==null||clip.tracks().isEmpty())return false;

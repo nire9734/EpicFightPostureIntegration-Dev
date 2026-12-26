@@ -145,10 +145,16 @@ public final class ClientGuardBreakRetarget {
                     ?GuardBreakVisualPlan.assess(known.profile,targetShape.get(),known.channels)
                     :GuardBreakVisualPlan.assessPaired(known.profile,targetShape.get(),known.channels);
             AnimationClip converted=null;
-            if(role==Role.GUARD_BREAK&&RuntimeAnimationRegistry.reviewedGuardAnimation(animation)
-                    &&!NativeActionCoverage.compatible(new NativeActionCoverage.Clip(
+            if(!NativeActionCoverage.compatible(new NativeActionCoverage.Clip(
                     animation.getRegistryName().toString(),known.profile,known.channels.tracks().keySet()),targetShape.get())){
-                var prepared=GuardRetargetPlan.prepare(known.profile,targetShape.get(),known.channels);
+                GuardRetargetPlan.Prepared prepared=null;
+                if(role==Role.GUARD_BREAK&&RuntimeAnimationRegistry.reviewedGuardAnimation(animation))
+                    prepared=GuardRetargetPlan.prepare(known.profile,targetShape.get(),known.channels);
+                // The role and digest checks above use the confirmed task, not
+                // an inferred weapon category or an independently chosen clip.
+                else if((role==Role.EXECUTION||role==Role.ASSASSINATION)
+                        &&RuntimeAnimationRegistry.reviewedPairAnimation(animation))
+                    prepared=GuardRetargetPlan.preparePaired(known.profile,targetShape.get(),known.channels);
                 if(prepared!=null)converted=EpicFightClipAdapter.materializePreview(prepared.converted());
             }
             model=new Model(assessment,converted);
@@ -156,7 +162,7 @@ public final class ClientGuardBreakRetarget {
             if(models.size()>MAX_MODELS)models.remove(models.keySet().iterator().next());
             if(DIAGNOSTICS)LogUtils.getLogger().info("{} source={} target={} result={} entity={} entityId={} role={} clip={} reason={} ratios={} nativeTracks={}",
                     tag(role),known.profile.fingerprint(),key.target(),converted!=null?"BIND_RETARGET":assessment.plan().isPresent()?"AUTO_VISUAL":"NATIVE",
-                    patch.getOriginal().getType(),patch.getOriginal().getId(),role,animation.getRegistryName(),assessment.reason(),
+                    patch.getOriginal().getType(),patch.getOriginal().getId(),role,animation.getRegistryName(),converted!=null?"VERIFIED_BIND_CONVERSION":assessment.reason(),
                     assessment.plan().map(GuardBreakVisualPlan::ratios).orElse(Map.of()),assessment.nativeTracks());
         }
         // Contact correction is independent of whether a moving local channel needed scaling.
