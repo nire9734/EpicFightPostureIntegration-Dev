@@ -4,7 +4,9 @@
 - 本リポジトリ: `nire9734/EpicFightPostureIntegration-Dev`（非公開）。文書はmain、コードは3.5.0。コードブランチの移行完了。Devの3.5.0は固定基準SHAと一致、元のGit履歴を保持。758 tree entries（うち647 blob）の path/mode/SHA が全一致。以後はDevのコードHEADを照合して作業する。
 - 公開用: `nire9734/EpicFightPostureIntegration`（書込禁止、公開時のみ個別承認）。
 - 3.4.1継承基準: `1dc486f53a14292dfb1801abdad904df3c7ceab1`（未リリース、公開方式未定）。
-- **固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`**。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（DevでのCIは未実行）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
+- **固定コード基準: `c14a304f51fb27754b5c981a9e0ace9b9cebe504`**。旧repoの3.5.0 HEADを確認済み。CI [51933707619](https://github.com/nire9734/EpicFightPostureIntegration/actions/runs/51933707619) Forge/NeoForge/Windows 全成功。同一SHAをDevへ移行した（Devの初回CIについては次項）。これはその固定SHAの証拠でありDev側の将来HEADには流用不可。
+- Dev初回CI [51935314404](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51935314404)（同コードSHA、push）：Forge/NeoForgeのbuild/test・JAR内容検証、NeoForgeの互換report形式比較は成功。両JAR uploadのみ `Artifact storage quota has been hit` で失敗。Windows bootstrapは確認時点で実行中（Forge成功）。CI全成功とは扱わない。予算/保存枠の対処後に必要なら再実行。不要なソース変更や旧成果物削除はしない。
+- 実機用には旧run 51933707619の同一ソースSHA・アップロード成功済み成果物を利用可（Forge artifact 17907065004、NeoForge 17906421841）。旧runのJAR SHA256: Forge `dd95c3aa2adad615f116d69ea0f5429482a3586d4794e58f34880782f9ccad26`、NeoForge `678fc07cbc86011d05b6ebb1f2e0be9920cfab516a535b0dec878788e2647778`。Dev生成JARはForgeのみSHA差あり（`288685f2db160985b0952a68bd20ae215008eff64bac5be410e7ef6a05604c9d`）、同一バイナリとは扱わない。NeoForge SHA一致。Devの成果物は未取得・未アップロード。
 - Forge 1.20.1 / Java17: EF20.15.5 + CE2.3.8.1。NeoForge 1.21.1 / Java21: EF21.18.0 + CE2.3.8。MEA等は任意。
 
 ## 2. 直近の実装
@@ -21,7 +23,7 @@
 - `-Defpi.runtimeDiagnostics=true` と `-Defpi.executionMotionDiagnostics=true`（必要時）のログを要求。相関は時刻・actor ID・clip ID、draw confirmed と START/FINISH の違いに注意。
 
 ## 4. 次の作業
-1. **RUNTIME.6実機検証**（直近CI成功、最新JARで平地・崖、壁、暗殺、guard継続、操作解除。RUNTIME.5で既存自動Mobが不意に対象外にならないことも確認）。不具合なら最小修正。
+1. **RUNTIME.6実機検証待ち**（固定SHAの旧CI成果物を使用可能。平地・崖・壁、暗殺、拒否時guard継続、操作解除、RUNTIME.5で既存自動Mobの対象外化がないかを確認）。ユーザーは統合診断をON、必要時terrain/motion診断をON。`latest.log` とMob/武器/場所/動作・結果を提出。地形有無の比較は同条件で `-Defpi.disableRuntimeTerrain=true` を使用。検証規約 `docs/ai/VERIFICATION.md` の実機節のみ参照。不具合なら最小修正。未観測なので完了扱いしない。
 2. **RUNTIME.7**（ユーザーの承認後）: 資産の汎用選択・実際の割当・3種類必須判定を連結。外部パッチ由来の別Mob利用を視野。設計/未確定根拠は `docs/ai/ROADMAP.md` と `SOURCE_MAP.md` の該当節。
 3. RUNTIME.8 同期/cache/性能、QUALITY.1 品質改善、FINAL.1 総合実機、FINAL.2 独立監査。動的経路補正の未完了も追跡。公開・main統合は未承認。
 
