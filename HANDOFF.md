@@ -4,7 +4,7 @@
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。文書main・コード3.5.0。mainのAGENTS.mdを読んでコードHEADを照合、変更対象と差分のみ取得。公開用 `nire9734/EpicFightPostureIntegration` への書込・統合・リリースは別途承認必須。
 - 3.4.1継承基準 `1dc486f53a14292dfb1801abdad904df3c7ceab1`。整理前MIN.3 `15a9f8be003c771b04b3f313ca55d44d0a8be91d`、[CI 51974915675](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/51974915675) 全3成功、実機未確認。
 - CLEANUP.2基準 `4656e0f62d7af62a3693d8f84ee987a25260f4e8`、[CI 52019798879](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52019798879) Forge/NeoForge/Windows 全3成功、実機未確認。初回import漏れ修正済み。
-- **現在コードHEAD: `49a70e00c2bfab190c599d1fc05ef135bb6d65e9`（RUNTIME.7b）**。[CI 52023171423](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52023171423) Forge/NeoForge success、Windows in_progress、実機未確認。7a `b6c7d4047cf3aaa153ea521dd2517fe5c9ef223f` の[CI 52021857610](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52021857610) 全3成功。Forge 1.20.1 / Java17 EF20.15.5 CE2.3.8.1、NeoForge 1.21.1 / Java21 EF21.18.0 CE2.3.8。
+- **現在コードHEAD: `30fe84567cb0828646e288f707d9d8bc8159a52b`（RUNTIME.7c 限定実装）**。[CI 52024575163](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52024575163) queued、実機未確認。7b `49a70e00c2bfab190c599d1fc05ef135bb6d65e9` [CI 52023171423](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52023171423) 全3成功、7a `b6c7d4047cf3aaa153ea521dd2517fe5c9ef223f` [CI 52021857610](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52021857610) 全3成功。Forge 1.20.1 / Java17 EF20.15.5 CE2.3.8.1、NeoForge 1.21.1 / Java21 EF21.18.0 CE2.3.8。
 - Git履歴に旧コード・全旧テスト・詳細な旧HANDOFFを保全（mainの直前版、blob `b6e75b9176c74b077f19aea97d06b017f0f4eaa0`）。過去のログ/画像/外部JAR自体はrepoに保存しない。説明文書は `docs/ai/CLEANUP.1-runtime-effect-audit.md`、`docs/ai/RUNTIME.6b-c-cause-audit.md`、コード枝 `docs/3.5.0/`（歴史記録、現行の起動引数と混同しない）。
 
 ## 2. 現行方針とCLEANUP.2
@@ -29,7 +29,13 @@
 - 既存RetargetPlan/PoseRetargeterでbind-relative TRSを変換。サーバーの候補rank/guard witnessとクライアントの実同期guard認識が共通のguardCompatibleを使用、3種stock witnessの要求とexact/legacy優先を維持。CE pairの適合契約は変えない。
 - 実描画scopeのモデルcacheに変換済みdetached AnimationClipを保持、当該guardのraw pose sampleで同一時刻の変換poseを補間（既存weight包絡で端点native）、元の登録clip・再生時計・ダメージ・CE pair・座標・root motion制御を変更しない。既存MIN.3の腕除外/平滑化は維持。新しい起動引数なし。診断は従来統合flag、[EFPI-GUARD-RETARGET] result=BIND_RETARGET・draw confirmedの実観測と[EFPI-RUNTIME-GUARD] playbackの実割当を区別。
 - 両版ActionAnimationのリンク生成はpose map keysのunion、LongHitAnimationはSTOP_MOVEMENT/REMOVE_DELTA_MOVEMENTを設定するがActionAnimationはnative root移動機構を持つ（STOP_MOVEMENTだけでtick移動が無効になるわけではない）。この工程ではnative root coordinate/移動とリンク自体を改変しない。異なるガードのnative移動・リンク境界/実描画は要実機確認。Head_Top以外を欠くVex→BIPED等は今回の新経路の対象外。EndersentでEndermanが実際に選択されるか、変換条件を満たすかは未確認。
-- 追加テスト4件：変換/補助関節・拒否/未reviewed・実候補rankとpair独立・runtime sample補間非破壊。既存テスト削除なし。Forge/NeoForgeの正式CI成功（NeoForgeのregistry/** source/test include照合）、Windows in_progress。実機のEndersent/Deepling/Zombieで7a/7bまとめて検証。
+- 追加テスト4件：変換/補助関節・拒否/未reviewed・実候補rankとpair独立・runtime sample補間非破壊。既存テスト削除なし。Forge/NeoForgeの正式CI成功（NeoForgeのregistry/** source/test include照合）、Windows success。実機のEndersent/Deepling/Zombieで7a/7bまとめて検証。
+
+## 3c. RUNTIME.7c — nativeペアの異軸retarget・実選択gate（限定実装）
+- ユーザーが7a/b実機検証と並行して7c開始を承認。9ファイル、+239/-28行。CEの実際に選択されたstock通常処刑/暗殺の被実行者clip（EXECUTED_FULL/FULL2/ASSASSINATION）に既存bind変換を接続。各CE版のTypeとstock登録の限定bytecode照合：通常6typeでは被実行者はFULL/FULL2、暗殺2typeはASSASSINATION、すべてBIPED。攻撃側、武器、offset・rotationOffset・totalTick・死亡資産と一体の契約。任意の登録pairを構造類似のみで交換できる根拠なし。EFPI所有golem3clipは別階層（BIPED20joint、golem15joint）、専用+0.4 longitudinal既存契約。一般auto-humanoidへ無理に流用しない。
+- GuardRetargetPlan.preparePairedは32,768key/20秒・同名親子・source全関節（欠落禁止、targetのみ末端Head_Top許可）・root bind軸同一・構造/寸法/非近似scale検証を要求。既存局所並進総上限0.05を全非Root keyの最大差の合計に適用、Root trackを変換コピーから外して実描画で元のRootをそのまま保持。実登録clip、CE native Type/actor/イベント/死亡/配置・物理root/yawは変更しない。既存タスク/UUID/digest確認後のraw samplingに接続。従来の同軸・他native pairの描画は維持。MIN.3採用接地のまま。
+- server nativeCoverageではreviewed stock被実行者だけ全track変換による適合を追加、actorは従来条件・3 action独立要求。実tryExecute/tryAssassinateのCE resolver結果を両loaderの既存WrapOperationで確認。旧stock witnessが成立するactionは既存経路を維持、新規異軸admissionだけ実Typeがreviewed stockかつ実actor/target適合を要求。不適合は既存placement wrapperでstart event前に拒否（Typeをnullにしない、強制処刑・既存専用patch変更なし）。stock assets/candidates cacheはregistry reload時にclear。診断 [EFPI-RUNTIME-PAIR] resolved accepted= は新経路の実選択gate、[EFPI-PAIR-RETARGET] result=BIND_RETARGET/draw confirmed は実描画。追加テスト3件、既存テスト維持。
+- **限界・残作業**：今回の成果はnative pairの適合拡大・変換・実選択gate。別Mob用の通常処刑/暗殺アニメーションを新規選択してTypeを差し替える一般化は未完了（標準CEには異rigの代替ペアなし、未知providerの利用条件・イベント・death mapを推測しない）。7cは限定実装であり全体の自動探索/割当の完了ではない。7a/b実機の結果を受けて7c検証と残候補の再利用契約を判断。大規模な新規補正や未接続候補selectorは追加しない。
 
 ## 4. 実機検証の現状
 - 旧6bでEndersent 7taskの開始時patchYaw保持（packet拒否1回観測）、ユーザー「向き正常」「スライド未再発」だがスライドは元からほぼ1回で原因未確定。平坦でもEndersent guardの脚浮き/腕埋没、処刑転倒時の全身浮き。Deepling Bruteは比較的自然、標準Zombieは問題なし（ユーザー報告）。自動適応骨格差が有力。段差に伴うplayerのY固定/下方空間の症状は別。
@@ -37,6 +43,6 @@
 - 次回実機：Endersent平面guard・Dawn Day大剣処刑・暗殺、Deepling・Zombie対照。開始/終了、接地、腕埋没、急な上下、プレイヤー方向/スライド、既存装備・専用Mob回帰。必要なら `-Defpi.runtimeDiagnostics=true` とlatest.log。NeoForge/専用サーバー/remote/21.18.0パリィ未認定。
 
 ## 5. 次の工程（承認済み）
-1. RUNTIME.7b CI 52023171423のWindows結果を確認。CLEANUP.2・7a/7bの実機回帰をまとめて実施する（ユーザー希望）。Endersent/Deepling/Zombie等で実guard clip・BIND_RETARGET draw・体幹/HUD・処刑/暗殺・接地・方向・リンク境界・意図しない移動を確認。
-2. **RUNTIME.7c以降 自動探索・選択・実割当**：ユーザー明示承認済み。7a/bは限定guardのみ。CEペアの再利用契約を確認して実装。既存候補index/registry/retarget/eligibility/syncと実際のguard/通常処刑/暗殺経路を照合し、異なるMob向け候補を安全に発見/決定/割当する。3種類すべて適用できる場合のみ自動体幹/HUD。実候補の再生とCE pair/event/damage/同期契約を守る。単に候補スコアを計算するだけでは完了としない。既存機能へ実接続できない研究コードは最終段階で除去。過剰な新規機能や不採用補正の復活なし。設計参照 `docs/ai/ROADMAP.md` `docs/ai/SOURCE_MAP.md` の該当箇所のみ。安全な割当が確認できない候補は無理に再生しない。
+1. RUNTIME.7b CI全3成功。ユーザーはCLEANUP.2/7a/bの実機検証中、7cを並行開始済み。CI 52024575163結果確認後、実機ログに応じて7cの実際のペア適合/描画/拒否理由も検証。
+2. **RUNTIME.7c残作業・7d 自動探索・選択・実割当**：7a/bは限定guard、7cはnative pair適合/描画/実選択gateまで。別Mob用の登録pairを転用する安全な契約がある場合だけ実装。既存候補index/registry/retarget/eligibility/syncと実際のguard/通常処刑/暗殺経路を照合し、異なるMob向け候補を安全に発見/決定/割当する。3種類すべて適用できる場合のみ自動体幹/HUD。実候補の再生とCE pair/event/damage/同期契約を守る。単に候補スコアを計算するだけでは完了としない。既存機能へ実接続できない研究コードは最終段階で除去。過剰な新規機能や不採用補正の復活なし。設計参照 `docs/ai/ROADMAP.md` `docs/ai/SOURCE_MAP.md` の該当箇所のみ。安全な割当が確認できない候補は無理に再生しない。
 3. RUNTIME.8 同期/cache/性能、必要最小限のQUALITY・FINAL：両loader CI/実際の割当証拠/既存回帰/未接続コード監査。最終リリースは別途承認。HANDOFFを各工程で上書き更新。
