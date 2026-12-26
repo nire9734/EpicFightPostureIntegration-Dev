@@ -32,6 +32,8 @@
     "ExecutionVictimGoalMixin",
     "ExecutionYawProtectionMixin",
     "ExecutionSkillInputMixin",
+    "ExecutionMoveRequestMixin",
+    "ExecutionStartupYawPacketMixin",
     "ExecutionPlayerHeadingMixin"
   ],
   "injectors": {

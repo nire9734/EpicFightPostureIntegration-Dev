@@ -24,4 +24,21 @@ class ExecutionPlayerHeadingTest {
         assertFalse(ExecutionPlayerHeading.retain(false, false, true, true));
         assertFalse(ExecutionPlayerHeading.retain(true, true, false, false));
     }
+    @Test void startupOnlyDefaultProviderAndLockedTurning() {
+        assertTrue(ExecutionPlayerHeading.startupEligible(true, false, true, true, true));
+        assertFalse(ExecutionPlayerHeading.startupEligible(false, false, true, true, true));
+        assertFalse(ExecutionPlayerHeading.startupEligible(true, true, true, true, true));
+        assertFalse(ExecutionPlayerHeading.startupEligible(true, false, false, true, true));
+        assertFalse(ExecutionPlayerHeading.startupEligible(true, false, true, false, true));
+        assertFalse(ExecutionPlayerHeading.startupEligible(true, false, true, true, false));
+    }
+
+    @Test void packetChangeUsesCircularAnglesAndRejectsNonfiniteInput() {
+        assertFalse(ExecutionPlayerHeading.packetWouldChange(38.658463F, 38.658463F, false));
+        assertFalse(ExecutionPlayerHeading.packetWouldChange(180F, -180F, false));
+        assertTrue(ExecutionPlayerHeading.packetWouldChange(38.658463F, -14.637466F, false));
+        assertTrue(ExecutionPlayerHeading.packetWouldChange(0F, Float.NaN, false));
+        assertTrue(ExecutionPlayerHeading.packetWouldChange(0F, 0F, true));
+        assertFalse(ExecutionPlayerHeading.packetWouldChange(Float.NaN, 0F, true));
+    }
 }

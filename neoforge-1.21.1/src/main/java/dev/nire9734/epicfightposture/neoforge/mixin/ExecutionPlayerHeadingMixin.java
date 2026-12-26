@@ -10,10 +10,15 @@ import yesman.epicfight.world.capabilities.entitypatch.player.PlayerPatch;
 @Mixin(value = PlayerPatch.class, remap = false)
 public abstract class ExecutionPlayerHeadingMixin {
     // Only the native tick's automatic release, not explicit rotation events,
-    // packet handlers, beginAction or the camera. Optional for other EF versions.
+    // beginAction or the camera. Optional for other EF versions.
     @WrapOperation(method = "preTick", at = @At(value = "INVOKE",
             target = "Lyesman/epicfight/world/capabilities/entitypatch/player/PlayerPatch;disableModelYRot(Z)V"), require = 0)
     private void efpi$retainExecutionModelHeading(PlayerPatch<?> patch, boolean synchronize, Operation<Void> original) {
         if (!ExecutionPlayerHeading.retainOnNativeRelease(patch, synchronize)) original.call(patch, synchronize);
+    }
+    @WrapOperation(method = "preTick", at = @At(value = "INVOKE",
+            target = "Lyesman/epicfight/world/capabilities/entitypatch/player/PlayerPatch;setModelYRot(FZ)V"), require = 0)
+    private void efpi$preserveStartupHeading(PlayerPatch<?> patch, float yaw, boolean synchronize, Operation<Void> original) {
+        original.call(patch, ExecutionPlayerHeading.nativeFallbackYaw(patch, yaw, synchronize), synchronize);
     }
 }

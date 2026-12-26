@@ -112,6 +112,7 @@ public final class ExecutionTaskState {
         final WeakReference<LivingEntity> executor, victim;
         final WeakReference<ExecutionTask> task;
         final String expectedExecutor, expectedVictim;
+        final long started;
         boolean lastExecutor = true, lastVictim = true;
         PlaybackLease(ExecutionTask task, LivingEntity executor, LivingEntity victim, String expectedExecutor, String expectedVictim) {
             this.task = new WeakReference<>(task);
@@ -119,6 +120,7 @@ public final class ExecutionTaskState {
             this.victim = new WeakReference<>(victim);
             this.expectedExecutor = expectedExecutor;
             this.expectedVictim = expectedVictim;
+            this.started = executor.level().getGameTime();
         }
     }
 
@@ -153,6 +155,14 @@ public final class ExecutionTaskState {
                 && taskFor(victim.getUUID()) == task && !task.isFinished()
                 && (Object) task instanceof TaskView view && view.efpi$startConfirmed()
                 && view.efpi$executor() == executor && view.efpi$target() == victim;
+    }
+
+    /** Startup-only authority; never extends the confirmed playback lease. */
+    static boolean confirmedExecutorStartup(LivingEntity executor, String clip) {
+        if (!confirmedExecutorClip(executor, clip)) return false;
+        PlaybackLease lease = EXECUTOR_PLAYBACK.get(executor);
+        long age = executor.level().getGameTime() - lease.started;
+        return age >= 0 && age <= 2;
     }
 
     /** Null means no confirmed task identity available; callers may use the legacy probe. */
