@@ -1,6 +1,7 @@
 package dev.nire9734.epicfightposture.neoforge.client;
 
 import dev.nire9734.epicfightposture.client.SpecialRenderGuard;
+import dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nire9734.epicfightposture.neoforge.compat.NeoForgeLightweightHumanoidPatch;
 import dev.nire9734.epicfightposture.neoforge.mixin.NeoForgeLivingRendererScaleInvoker;
@@ -74,7 +75,9 @@ public final class NeoForgeSpecialHumanoidRenderer extends PatchedLivingEntityRe
                        MultiBufferSource buffer, PoseStack stack, int packedLight, float partialTicks) {
         activeSourceRenderer = source;
         try {
-            super.render(entity, entitypatch, source, buffer, stack, packedLight, partialTicks);
+            ClientGuardBreakRetarget.withContactFrame(entitypatch,stack.last().pose(),partialTicks,
+                    () -> source.getRenderOffset(entity,partialTicks),
+                    () -> super.render(entity, entitypatch, source, buffer, stack, packedLight, partialTicks));
         } finally {
             activeSourceRenderer = null;
         }
@@ -91,6 +94,7 @@ public final class NeoForgeSpecialHumanoidRenderer extends PatchedLivingEntityRe
             ((NeoForgeLivingRendererScaleInvoker) (Object) activeSourceRenderer)
                     .efpi$invokeScale(entity, stack, partialTicks);
         }
+        ClientGuardBreakRetarget.captureContactFrame(entitypatch,stack.last().pose(),partialTicks);
     }
 
     @Override

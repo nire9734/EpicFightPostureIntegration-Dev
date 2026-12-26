@@ -1,6 +1,7 @@
 package dev.nire9734.epicfightposture.compat.humanoid.client;
 
 import dev.nire9734.epicfightposture.client.SpecialRenderGuard;
+import dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nire9734.epicfightposture.compat.humanoid.LightweightHumanoidPatch;
 import dev.nire9734.epicfightposture.mixin.client.LivingEntityRendererScaleInvoker;
@@ -93,7 +94,9 @@ public final class SpecialStateHumanoidRenderer extends PatchedLivingEntityRende
             float partialTicks) {
         this.activeSourceRenderer = renderer;
         try {
-            super.render(entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks);
+            ClientGuardBreakRetarget.withContactFrame(entitypatch,poseStack.last().pose(),partialTicks,
+                    () -> renderer.getRenderOffset(entity,partialTicks),
+                    () -> super.render(entity, entitypatch, renderer, buffer, poseStack, packedLight, partialTicks));
         } finally {
             this.activeSourceRenderer = null;
         }
@@ -115,6 +118,7 @@ public final class SpecialStateHumanoidRenderer extends PatchedLivingEntityRende
             ((LivingEntityRendererScaleInvoker) (Object) this.activeSourceRenderer)
                     .efpi$invokeScale(entity, poseStack, partialTicks);
         }
+        ClientGuardBreakRetarget.captureContactFrame(entitypatch,poseStack.last().pose(),partialTicks);
     }
 
     @Override

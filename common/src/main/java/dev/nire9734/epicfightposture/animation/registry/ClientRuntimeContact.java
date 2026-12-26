@@ -2,8 +2,13 @@ package dev.nire9734.epicfightposture.animation.registry;
 
 import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
-import net.minecraft.core.Direction;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
+import java.util.function.Supplier;
 import yesman.epicfight.api.animation.*;
 import yesman.epicfight.api.client.model.Meshes;
 import yesman.epicfight.api.client.model.SkinnedMesh;
@@ -18,30 +23,98 @@ final class ClientRuntimeContact {
     private static final boolean DISABLED=Boolean.getBoolean("efpi.disableRuntimeContact");
     private static final boolean DIAGNOSTICS=Boolean.getBoolean("efpi.runtimeDiagnostics")||Boolean.getBoolean("efpi.runtimeContactDiagnostics");
     private static final int MAX_TARGETS=128,MAX_SOURCES=32,MAX_VERTICES=4096,MAX_FRAME_WORK=65536;
+    private static final int MAX_WORLD_CELLS=1024;
     private static final Map<AnimationClip,Optional<Source>> sources=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Geometry> meshes=new IdentityHashMap<>();
     private static final Map<SkinnedMesh,Armature> rejected=new IdentityHashMap<>();
-    private static final Set<Geometry> drew=Collections.newSetFromMap(new IdentityHashMap<>());
     private static final Set<String> diagnosticGates=new HashSet<>();
     private static long tick=Long.MIN_VALUE;
     private static int work,builds;
+    private static Level world;
+    private record Cell(BlockPos pos,boolean floor){}
+    private static final Map<Cell,Boolean> cells=new HashMap<>();
+    private static final ThreadLocal<Frame> FRAME=new ThreadLocal<>();
+    private static final class Frame {
+        final LivingEntityPatch<?> patch; final Matrix4f base; final float partial;
+        Matrix4f relative;
+        Frame(LivingEntityPatch<?> patch,Matrix4f base,float partial){this.patch=patch;this.base=new Matrix4f(base);this.partial=partial;}
+    }
+    private record WorldFrame(Matrix4f model,Vec3 origin,double plane,double scale){}
     private record Source(List<RuntimeSupportCorrection.Candidate> candidates){}
     private record Geometry(Armature rig,Surface surface,String[] regions,double floor,
-                            SkeletonFeatures.Basis rootBasis){}
-    private record Heights(Map<String,Double> regions,double minimum){}
-    static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();drew.clear();diagnosticGates.clear();tick=Long.MIN_VALUE;work=builds=0;}
+                            SkeletonFeatures.Basis rootBasis,double height){}
+    private record Heights(Map<String,Double> regions,double minimum,double maxY,double minX,double maxX,double minZ,double maxZ){}
+    static synchronized void clear(){sources.clear();meshes.clear();rejected.clear();diagnosticGates.clear();cells.clear();world=null;FRAME.remove();tick=Long.MIN_VALUE;work=builds=0;}
     static boolean enabled(){return !DISABLED;}
-    /** Require ordinary supported ground. Slopes, ledges, fluids and airborne states
-     * are deliberately left native until the world-space path stage is validated. */
-    private static boolean ground(LivingEntityPatch<?> patch){
-        var e=patch.getOriginal();
-        if(!e.onGround()||e.isPassenger()||e.isInWater()||e.isInLava()||e.isNoGravity()
-                ||Math.abs(e.getDeltaMovement().y)>.10)return false;
-        if(Math.abs(e.getY()-Math.rint(e.getY()))>.04)return false;
-        var below=e.blockPosition().below();
-        return e.level().getBlockState(below).isFaceSturdy(e.level(),below,Direction.UP);
+    /** Scope the actual EFPI-owned renderer including vanilla custom scale. The
+     * difference of the incoming and final pose stack cancels the camera/base
+     * transform. Nested rendering restores its parent. Nonzero external render
+     * offsets are deliberately unsupported. */
+    static void renderFrame(LivingEntityPatch<?> patch,Matrix4f base,float partial,Supplier<Vec3> offset,Runnable draw){
+        Frame prior=FRAME.get();FRAME.remove();
+        try{
+            if(!DISABLED&&Float.isFinite(partial)&&partial>=0&&partial<=1){
+                try{
+                    var external=offset.get();
+                    if(external!=null&&external.lengthSqr()<1e-8)FRAME.set(new Frame(patch,base,partial));
+                }catch(RuntimeException|LinkageError unavailable){/* no world frame */}
+            }
+            draw.run();
+        }finally{if(prior==null)FRAME.remove();else FRAME.set(prior);}
     }
-    private static Geometry geometry(SkinnedMesh mesh,Armature rig,SkeletonProfile profile){
+    static void captureFrame(LivingEntityPatch<?> patch,Matrix4f actual,float partial){
+        Frame f=FRAME.get();
+        if(f==null||f.patch!=patch||Float.compare(f.partial,partial)!=0)return;
+        try{
+            f.relative=null;
+            var m=new Matrix4f(f.base).invert().mul(actual);
+            // Only affine upright frames; exclude mirrored/tilted vertical
+            // axes, unknown renderer transforms, and unreasonable scale.
+            if(!Float.isFinite(m.determinant())||Math.abs(m.determinant())<1e-6
+                    ||!Float.isFinite(m.m11())||m.m11()<.125f||m.m11()>8
+                    ||Math.abs(m.m01())>1e-4||Math.abs(m.m21())>1e-4
+                    ||Math.abs(m.m10())>1e-4||Math.abs(m.m12())>1e-4
+                    ||Math.abs(m.m03())>1e-4||Math.abs(m.m13())>1e-4||Math.abs(m.m23())>1e-4
+                    ||Math.abs(m.m33()-1)>1e-4
+                    ||!Float.isFinite(m.m30())||!Float.isFinite(m.m31())||!Float.isFinite(m.m32()))return;
+            f.relative=m;
+        }catch(RuntimeException|LinkageError unavailable){f.relative=null;}
+    }
+    private static WorldFrame ground(LivingEntityPatch<?> patch,float partial){
+        Frame f=FRAME.get();
+        if(f==null||f.patch!=patch||f.relative==null||Float.compare(f.partial,partial)!=0)return null;
+        var e=patch.getOriginal();
+        if(e.isBaby()||e.isPassenger()||e.isInWater()||e.isInLava()||e.isNoGravity()
+                ||Math.abs(e.getDeltaMovement().y)>.10||Math.abs(e.getY()-e.yOld)>.05)return null;
+        var origin=new Vec3(e.xOld+(e.getX()-e.xOld)*partial,e.yOld+(e.getY()-e.yOld)*partial,e.zOld+(e.getZ()-e.zOld)*partial);
+        double plane=Math.rint(origin.y);
+        if(!Double.isFinite(origin.x)||!Double.isFinite(origin.y)||!Double.isFinite(origin.z)
+                ||Math.abs(origin.y-plane)>.04)return null;
+        return new WorldFrame(f.relative,origin,plane,f.relative.m11());
+    }
+    // Full-block support and empty space over the complete projected footprint,
+    // not merely the block under the entity. Never force-load a chunk.
+    private static boolean flat(Level level,WorldFrame frame,Heights h,double offset){
+        var footprint=RuntimeSupportCorrection.footprint(h.minX(),h.maxX(),h.minZ(),h.maxZ(),frame.plane(),h.maxY(),offset);
+        if(footprint.isEmpty())return false;
+        var f=footprint.get();
+        for(int x=f.x0();x<=f.x1();x++)for(int z=f.z0();z<=f.z1();z++){
+            if(!cell(level,new BlockPos(x,f.floor(),z),true))return false;
+            for(int y=f.floor()+1;y<=f.high();y++)if(!cell(level,new BlockPos(x,y,z),false))return false;
+        }
+        return true;
+    }
+    private static boolean cell(Level level,BlockPos pos,boolean floor){
+        var key=new Cell(pos,floor);
+        var cached=cells.get(key);
+        if(cached!=null)return cached;
+        if(cells.size()>=MAX_WORLD_CELLS||!level.hasChunkAt(pos))return false;
+        var state=level.getBlockState(pos);
+        boolean pass=state.getFluidState().isEmpty()&&(floor?state.isCollisionShapeFullBlock(level,pos)
+                :state.getCollisionShape(level,pos).isEmpty());
+        cells.put(key,pass);return pass;
+    }
+    private static Geometry geometry(SkinnedMesh mesh,Armature rig,SkeletonProfile profile,boolean source){
         var xyz=mesh.positions();var counts=mesh.affectingJointCounts();
         var joints=mesh.affectingJointIndices();var indices=mesh.affectingWeightIndices();var weights=mesh.weights();
         if(xyz.length%3!=0||counts.length!=xyz.length/3||counts.length==0||counts.length>MAX_VERTICES
@@ -66,50 +139,53 @@ final class ClientRuntimeContact {
             floor=Math.min(floor,p.y());top=Math.max(top,p.y());
         }
         // EF's runtime mesh loader converts Blender Z-up to Minecraft Y-up.
-        // Reject nonstandard bind origins rather than guessing a floor from a moving joint.
-        if(Math.abs(floor)>.15||top-floor<.25||top-floor>12)throw new IllegalArgumentException("unverified bind floor: floor="+floor+" top="+top);
+        // Source bind floor must be near the canonical origin. Target bind floor
+        // is not ground evidence; use the actual renderer/world frame instead.
+        if((source?Math.abs(floor)>.15:Math.abs(floor)>12)||top-floor<.25||top-floor>12)throw new IllegalArgumentException("unverified bind floor: floor="+floor+" top="+top);
         var features=SkeletonFeatures.of(profile);
         var root=features.node(rig.rootJoint.getName());
         if(!features.geometryValid()||root==null||root.parent()!=null||!RetargetPlan.properUniform(root.localBasis()))
             throw new IllegalArgumentException("unsupported root basis");
-        return new Geometry(rig,Surface.byDominantJoint(profile.fingerprint(),points),regions,floor,root.localBasis());
+        return new Geometry(rig,Surface.byDominantJoint(profile.fingerprint(),points),regions,floor,root.localBasis(),top-floor);
     }
-    private static Heights heights(SkinnedMesh mesh,Geometry g,Pose pose){
+    private static Heights heights(SkinnedMesh mesh,Geometry g,Pose pose,WorldFrame frame){
         var matrices=g.rig().getPoseAsTransformMatrix(pose,true);
-        var result=new HashMap<String,Double>();double min=Double.POSITIVE_INFINITY;
-        var v=new Vector4f();
+        var result=new HashMap<String,Double>();double min=Double.POSITIVE_INFINITY,maxY=Double.NEGATIVE_INFINITY;
+        double minX=Double.POSITIVE_INFINITY,maxX=Double.NEGATIVE_INFINITY,minZ=Double.POSITIVE_INFINITY,maxZ=Double.NEGATIVE_INFINITY;
+        var v=new Vector4f();var p=new Vector3f();
         for(int i=0;i<g.regions().length;i++){
             mesh.getVertexPosition(i,v,matrices);
-            if(!Float.isFinite(v.x)||!Float.isFinite(v.y)||!Float.isFinite(v.z))throw new IllegalArgumentException("invalid posed vertex");
-            double h=v.y-g.floor();min=Math.min(min,h);result.merge(g.regions()[i],h,Math::min);
+            p.set(v.x,v.y,v.z);frame.model().transformPosition(p);
+            if(!Float.isFinite(p.x)||!Float.isFinite(p.y)||!Float.isFinite(p.z)
+                    ||Math.abs(p.x)>32||Math.abs(p.y)>32||Math.abs(p.z)>32)throw new IllegalArgumentException("invalid posed vertex");
+            double x=frame.origin().x+p.x,y=frame.origin().y+p.y,z=frame.origin().z+p.z;
+            double h=y-frame.plane();min=Math.min(min,h);maxY=Math.max(maxY,y);
+            minX=Math.min(minX,x);maxX=Math.max(maxX,x);minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);
+            result.merge(g.regions()[i],h,Math::min);
         }
-        return new Heights(result,min);
+        return new Heights(result,min,maxY,minX,maxX,minZ,maxZ);
     }
     static synchronized Pose apply(LivingEntityPatch<?> patch,Armature sourceRig,SkeletonProfile sourceProfile,
                                    PoseRetargeter.Clip channels,AnimationClip clip,Armature targetRig,
-                                   SkeletonProfile targetProfile,SkinnedMesh mesh,float time,boolean paired,Pose pose){
+                                   SkeletonProfile targetProfile,SkinnedMesh mesh,float time,float partial,boolean paired,boolean pairedFit,Pose pose){
         if(DISABLED||pose==null||mesh==null||!Float.isFinite(time))return pose;
-        if(!ground(patch)){
-            if(DIAGNOSTICS&&paired&&diagnosticGates.size()<128){
-                var e=patch.getOriginal();
-                String key=e.getUUID()+"|GROUND_GATE|"+targetProfile.fingerprint();
-                if(diagnosticGates.add(key))LogUtils.getLogger().info(
-                        "[EFPI-RUNTIME-CONTACT] result=NATIVE reason=GROUND_GATE entity={} entityId={} time={} onGround={} y={} velocityY={} passenger={} noGravity={} water={} lava={}",
-                        e.getType(),e.getId(),time,e.onGround(),e.getY(),e.getDeltaMovement().y,e.isPassenger(),e.isNoGravity(),e.isInWater(),e.isInLava());
-            }
+        var frame=ground(patch,partial);
+        if(frame==null){
+            var f=FRAME.get();
+            gate(patch,targetProfile,time,f==null||f.relative==null?"RENDER_FRAME_UNVERIFIED":"GROUND_MOTION_UNVERIFIED",null);
             return pose;
         }
         if(channels.seconds()>20||Armatures.BIPED.isEmpty()||sourceRig!=Armatures.BIPED.get()||Meshes.BIPED.isEmpty())return pose;
         double clipWeight=GuardBreakVisualPlan.weight(time,clip.getClipTime());
         if(clipWeight==0)return pose;
         long now=patch.getOriginal().level().getGameTime();
-        if(now!=tick){tick=now;work=builds=0;}
+        if(now!=tick||world!=patch.getOriginal().level()){tick=now;world=patch.getOriginal().level();work=builds=0;cells.clear();}
         var source=sources.get(clip);
         if(source==null){
             if(builds>=1)return pose;
             builds++;
             try{
-                var g=geometry(Meshes.BIPED.get(),sourceRig,sourceProfile);
+                var g=geometry(Meshes.BIPED.get(),sourceRig,sourceProfile,true);
                 var options=new Options(new Plane(new SkeletonVec3(0,1,0),g.floor()),20,.035,.12,.20,.10,List.of());
                 var result=SupportContactAnalyzer.analyze(sourceProfile,channels,g.surface(),options);
                 var candidates=RuntimeSupportCorrection.candidates(result);
@@ -128,7 +204,7 @@ final class ClientRuntimeContact {
             if(rejected.get(mesh)==targetRig)return pose;
             if(builds>=1)return pose;
             builds++;
-            try{g=geometry(mesh,targetRig,targetProfile);}
+            try{g=geometry(mesh,targetRig,targetProfile,false);}
             catch(RuntimeException|LinkageError failure){
                 if(rejected.size()>=MAX_TARGETS)rejected.clear();
                 rejected.put(mesh,targetRig);
@@ -137,7 +213,7 @@ final class ClientRuntimeContact {
                 return pose;
             }
             rejected.remove(mesh);
-            if(meshes.size()>=MAX_TARGETS){meshes.clear();drew.clear();}
+            if(meshes.size()>=MAX_TARGETS){meshes.clear();}
             meshes.put(mesh,g);
         }
         int cost=g.regions().length*2;
@@ -145,26 +221,45 @@ final class ClientRuntimeContact {
         work+=cost;
         var root=pose.getJointTransformData().get(targetRig.rootJoint.getName());
         if(!EpicFightClipAdapter.plain(root))return pose;
-        var before=heights(mesh,g,pose);
-        double offset=RuntimeSupportCorrection.offset(active,time,before.regions(),before.minimum(),paired,clipWeight);
-        if(Math.abs(offset)<1e-5)return pose;
-        var local=g.rootBasis().inverseTransform(new SkeletonFeatures.Vec(0,offset,0));
+        var before=heights(mesh,g,pose,frame);
+        double offset=RuntimeSupportCorrection.worldOffset(active,time,before.regions(),before.minimum(),
+                g.height()*frame.scale(),pairedFit,clipWeight);
+        if(!flat(world,frame,before,offset)){
+            gate(patch,targetProfile,time,"FLAT_FOOTPRINT_UNVERIFIED",before);return pose;
+        }
+        if(Math.abs(offset)<1e-5){
+            gate(patch,targetProfile,time,"WORLD_SUPPORT_NO_FIT",before);return pose;
+        }
+        var local=g.rootBasis().inverseTransform(new SkeletonFeatures.Vec(0,offset/frame.scale(),0));
         var p=root.translation();var q=root.rotation();var s=root.scale();
         var out=new Pose();out.getJointTransformData().putAll(pose.getJointTransformData());
         out.getJointTransformData().put(targetRig.rootJoint.getName(),JointTransform.fromPrimitives(
                 (float)(p.x+local.x()),(float)(p.y+local.y()),(float)(p.z+local.z()),
                 q.x(),q.y(),q.z(),q.w(),s.x,s.y,s.z));
         // Native FK and native skinning must agree with the intended scalar shift.
-        var after=heights(mesh,g,out);
-        if(Math.abs(after.minimum()-before.minimum()-offset)>.002)return pose;
+        var after=heights(mesh,g,out,frame);
+        if(Math.abs(after.minimum()-before.minimum()-offset)>.002
+                ||Math.abs(after.minX()-before.minX())>.002||Math.abs(after.maxX()-before.maxX())>.002
+                ||Math.abs(after.minZ()-before.minZ())>.002||Math.abs(after.maxZ()-before.maxZ())>.002)return pose;
+        if(offset<0&&after.minimum()<-.002)return pose;
         for(var entry:before.regions().entrySet()){
             var h=after.regions().get(entry.getKey());
             if(h==null||Math.abs(h-entry.getValue()-offset)>.002)return pose;
         }
-        if(DIAGNOSTICS&&drew.add(g))LogUtils.getLogger().info(
-                "[EFPI-RUNTIME-CONTACT] draw confirmed entity={} entityId={} paired={} time={} offset={} support={}",
-                patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,active.stream().map(RuntimeSupportCorrection.Candidate::region).toList());
+        if(DIAGNOSTICS&&diagnosticGates.size()<128&&diagnosticGates.add(patch.getOriginal().getUUID()+"|WORLD_DRAW|"+paired+"|"+targetProfile.fingerprint()+"|"+(int)(time*2)))LogUtils.getLogger().info(
+                "[EFPI-RUNTIME-CONTACT] draw confirmed WORLD_SUPPORT entity={} entityId={} paired={} time={} offset={} support={} beforeMin={} afterMin={} plane={} renderScale={}",
+                patch.getOriginal().getType(),patch.getOriginal().getId(),paired,time,offset,active.stream().map(RuntimeSupportCorrection.Candidate::region).toList(),
+                before.minimum(),after.minimum(),frame.plane(),frame.scale());
         return out;
+    }
+    private static void gate(LivingEntityPatch<?> patch,SkeletonProfile profile,float time,String reason,Heights heights){
+        if(!DIAGNOSTICS||diagnosticGates.size()>=128)return;
+        var e=patch.getOriginal();
+        String key=e.getUUID()+"|"+reason+"|"+profile.fingerprint()+"|"+(int)(time*2);
+        if(diagnosticGates.add(key))LogUtils.getLogger().info(
+                "[EFPI-RUNTIME-CONTACT] result=NATIVE reason={} entity={} entityId={} time={} onGround={} y={} minimum={} regions={}",
+                reason,e.getType(),e.getId(),time,e.onGround(),e.getY(),heights==null?"unknown":heights.minimum(),
+                heights==null?Map.of():heights.regions());
     }
     private ClientRuntimeContact(){}
 }

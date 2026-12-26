@@ -146,7 +146,7 @@ final class ClientPairVisualCorrection {
             var root=pose.getJointTransformData().get(target.rootJoint.getName());
             if(!EpicFightClipAdapter.plain(root)||!source.rootJoint.getName().equals(target.rootJoint.getName()))return pose;
             // Source clip in the live victim frame, preserving EF's actual post-
-            // modifier root channel (including prior contact correction).
+            // modifier root channel. World support is evaluated after this fit.
             var reference=new Pose();
             reference.getJointTransformData().putAll(clip.getPoseInTime(time).getJointTransformData());
             reference.getJointTransformData().put(source.rootJoint.getName(),root);

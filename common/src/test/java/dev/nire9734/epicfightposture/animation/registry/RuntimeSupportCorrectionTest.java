@@ -43,4 +43,36 @@ class RuntimeSupportCorrectionTest {
         assertEquals(0,RuntimeSupportCorrection.offset(support,0,Map.of("Hand",-.02),-.02,true,1),1e-9);
         assertEquals(0,RuntimeSupportCorrection.offset(support,.5,Map.of("Hand",-.02),Double.NaN,true,1),1e-9);
     }
+    @Test void tallBodyCanLowerOnlyWhenSourceAndActualLowestRegionAgree(){
+        var support=List.of(new RuntimeSupportCorrection.Candidate("Back","a",0,1));
+        assertEquals(-1.8,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",1.8),1.8,6,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",1.8),-.2,6,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",1.8),1.8,6,true,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",2.8),2.8,6,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,0,Map.of("Back",1.8),1.8,6,false,1),1e-9);
+    }
+    @Test void worldCorrectionUsesMultipleRegionsAndDoesNotWorsenConflictingSupports(){
+        var support=List.of(new RuntimeSupportCorrection.Candidate("Back","a",0,1),
+                new RuntimeSupportCorrection.Candidate("Foot","b",0,1));
+        assertEquals(-.5,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",.55,"Foot",.5),.5,6,false,1),1e-9);
+        assertEquals(.2,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",-.2,"Foot",-.1),-.2,6,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",-.2,"Foot",.8),-.2,6,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.5,Map.of("Back",.5),.5,6,false,1),1e-9);
+    }
+    @Test void shortSupportAndTransitionRemainBounded(){
+        var support=List.of(new RuntimeSupportCorrection.Candidate("Foot","a",0,.15));
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.075,Map.of("Foot",.4),.4,6,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.075,Map.of("Foot",.05),.05,Double.NaN,false,1),1e-9);
+        assertEquals(0,RuntimeSupportCorrection.worldOffset(support,.075,Map.of("Foot",.05),.05,6,false,0),1e-9);
+    }
+    @Test void footprintCoversNegativeCoordinatesAndAdjustedHeightWithoutUnboundedQueries(){
+        var f=RuntimeSupportCorrection.footprint(-2.1,-.1,-.2,1.1,-60,-54,.2).orElseThrow();
+        assertEquals(-3,f.x0());assertEquals(-1,f.x1());
+        assertEquals(-1,f.z0());assertEquals(1,f.z1());
+        assertEquals(-61,f.floor());assertEquals(-54,f.high());
+        assertTrue(RuntimeSupportCorrection.footprint(0,30,0,30,0,3,0).isEmpty());
+        assertTrue(RuntimeSupportCorrection.footprint(0,1,0,1,0,30,0).isEmpty());
+        assertTrue(RuntimeSupportCorrection.footprint(0,1,0,1,0,Double.NaN,0).isEmpty());
+        assertTrue(RuntimeSupportCorrection.footprint(0,1,0,1,.5,2,0).isEmpty());
+    }
 }

@@ -162,6 +162,14 @@ public final class ClientGuardBreakRetarget {
         return assessment.plan().isPresent()||contactOnly?new Scope(patch,animation,raw,
                 assessment.plan().orElse(null),generation,role,known,targetShape.get(),new Sample(),visual):null;
     }
+    /** Actual renderer frame, scoped to our runtime mesh renderer. */
+    public static void withContactFrame(LivingEntityPatch<?> patch,org.joml.Matrix4f base,float partial,
+                                        Supplier<net.minecraft.world.phys.Vec3> offset,Runnable draw){
+        ClientRuntimeContact.renderFrame(patch,base,partial,offset,draw);
+    }
+    public static void captureContactFrame(LivingEntityPatch<?> patch,org.joml.Matrix4f actual,float partial){
+        ClientRuntimeContact.captureFrame(patch,actual,partial);
+    }
     public static Pose render(boolean owned,LivingEntityPatch<?> patch,Armature rig,Animator animator,Supplier<Pose> nativeSample){
         return render(owned,patch,rig,animator,()->null,nativeSample);
     }
@@ -224,11 +232,12 @@ public final class ClientGuardBreakRetarget {
             if(scope!=null&&scope.generation()==generation&&scope.sample().seen&&!scope.sample().ambiguous&&!comparison){
                 try{
                     if(scope.animation().getAnimationClip()==scope.clip()){
-                        if(ClientRuntimeContact.enabled())pose=ClientRuntimeContact.apply(patch,scope.source().rig,scope.source().profile,
-                                scope.source().channels,scope.clip(),rig,scope.target(),mesh.get(),
-                                scope.sample().time,scope.role()!=Role.GUARD_BREAK,pose);
+                        Pose beforeFit=pose;
                         if(scope.role()!=Role.GUARD_BREAK)pose=ClientPairVisualCorrection.apply(patch,scope.source().rig,
                                 scope.clip(),rig,scope.target(),scope.visual(),scope.sample().time,partial,pose);
+                        if(ClientRuntimeContact.enabled())pose=ClientRuntimeContact.apply(patch,scope.source().rig,scope.source().profile,
+                                scope.source().channels,scope.clip(),rig,scope.target(),mesh.get(),
+                                scope.sample().time,partial,scope.role()!=Role.GUARD_BREAK,pose!=beforeFit,pose);
                     }
                 }catch(RuntimeException|LinkageError failure){/* Last valid pose is safe fallback. */}
             }
