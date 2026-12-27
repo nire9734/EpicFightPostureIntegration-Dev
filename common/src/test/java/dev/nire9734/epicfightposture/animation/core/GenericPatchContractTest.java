@@ -3,9 +3,7 @@ package dev.nire9734.epicfightposture.animation.core;
 import dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter;
 import dev.nire9734.epicfightposture.compat.humanoid.client.ModelPartSnapshotAdapter;
 import net.minecraft.client.model.SilverfishModel;
-import net.minecraft.core.Holder;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.damagesource.DamageType;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -42,7 +40,8 @@ class GenericPatchContractTest {
         return new DetachedGenericPatchFixture(built.armature(), client, passthrough);
     }
     private static DamageSource source() {
-        return new DamageSource(Holder.direct(new DamageType("efpi_test", 0.0f)));
+        // Source-independent finite fixture: no Minecraft registry bootstrap or real damage event.
+        return null;
     }
     private static void sameResult(AttackResult expected, AttackResult actual) {
         assertEquals(expected.resultType, actual.resultType);
@@ -155,7 +154,10 @@ class GenericPatchContractTest {
         var apply=method(PATCH,"applyStun",x->true);
         assertTrue(Arrays.stream(apply.instructions.toArray()).anyMatch(n->n instanceof FieldInsnNode a
                 && a.getOpcode()==Opcodes.PUTFIELD && a.owner.equals("net/minecraft/world/entity/LivingEntity")));
-        assertTrue(hasCall(method(HURTABLE,"setStunReductionOnHit",x->true),"getStunArmor"));
+        var reduction=method(HURTABLE,"setStunReductionOnHit",x->true);
+        for (String name : List.of("stunReductionDecreases", "stunTimeReduction"))
+            assertTrue(Arrays.stream(reduction.instructions.toArray()).anyMatch(n -> n instanceof FieldInsnNode a
+                    && a.getOpcode()==Opcodes.PUTFIELD && a.name.equals(name)));
     }
     @Test void weightTickDeathAndClientInitAreNotInert() throws IOException {
         var join=method(PATCH,"onJoinWorld",x->Arrays.stream(x.instructions.toArray()).anyMatch(n->n instanceof FieldInsnNode a&&a.name.equals("WEIGHT")));
