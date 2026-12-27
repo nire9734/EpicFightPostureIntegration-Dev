@@ -1,0 +1,142 @@
+package dev.nire9734.epicfightposture.animation.registry;
+
+import dev.nire9734.epicfightposture.animation.GolemAnimations;
+import dev.nire9734.epicfightposture.animation.core.*;
+import net.shelmarow.combat_evolution.execution.ExecutionTypeManager;
+import net.minecraft.resources.ResourceLocation;
+import yesman.epicfight.api.animation.AnimationManager;
+import yesman.epicfight.api.animation.types.StaticAnimation;
+import yesman.epicfight.api.asset.AssetAccessor;
+import yesman.epicfight.gameasset.Animations;
+import java.util.*;
+import static dev.nire9734.epicfightposture.animation.core.ActionAssetIndex.*;
+import static dev.nire9734.epicfightposture.animation.core.RigAugmenter.Action;
+
+/** Read-only registration boundary. Call after registration/reload on the owning
+ * thread. No resolver invocation, native mutation, runtime registration or playback. */
+public final class RegisteredActionReader {
+    private RegisteredActionReader(){}
+    private static final int MAX_ASSETS=4096,MAX_PAIRS=1024;
+    /** Explicit, independently witnessed source-frame and time contract, pinned to
+     * the current raw digest. None is synthesized from a resource name. */
+    public record Binding(String rawRig,String rawClip,ModelSnapshot model,Map<String,String> nativeToCore,PoseClip.TimeContract time){
+        public Binding {Objects.requireNonNull(rawRig);Objects.requireNonNull(rawClip);Objects.requireNonNull(model);
+            nativeToCore=Map.copyOf(nativeToCore);Objects.requireNonNull(time);}
+    }
+    public static ActionAssetIndex capture(long generation){return capture(generation,Map.of());}
+    public static ActionAssetIndex capture(long generation,Map<Key,Binding> bindings){
+        var assets=new TreeMap<Key,Asset>();var choices=new ArrayList<Choice>();var issues=new ArrayList<String>();boolean complete=true;
+        var refs=new TreeMap<Key,AssetAccessor<? extends StaticAnimation>>();
+        try{
+            var registered=AnimationManager.getInstance().getAnimations(a->true);
+            if(registered.size()>MAX_ASSETS)throw new IllegalArgumentException("EF inventory budget");
+            for(var e:registered.entrySet()){
+                try{
+                    var a=e.getValue();Key k=registeredKey(a);
+                    if(!e.getKey().equals(a.registryName())||refs.putIfAbsent(k,a)!=null)throw new IllegalArgumentException("registry identity mismatch");
+                }catch(RuntimeException|LinkageError e1){issues.add("EF entry: "+e.getKey()+": "+e1.getClass().getSimpleName());complete=false;}
+            }
+            for(var e:refs.entrySet())assets.put(e.getKey(),inspect(e.getKey(),e.getValue(),bindings.get(e.getKey())));
+        }catch(RuntimeException|LinkageError ex){issues.add("EF inventory: "+ex.getClass().getSimpleName()+": "+ex.getMessage());complete=false;}
+        try{
+            for(var a:Arrays.<AssetAccessor<? extends StaticAnimation>>asList(Animations.BIPED_COMMON_NEUTRALIZED,Animations.ENDERMAN_NEUTRALIZED,
+                    Animations.VEX_NEUTRALIZED,Animations.SPIDER_NEUTRALIZED,Animations.DRAGON_NEUTRALIZED,Animations.WITHER_NEUTRALIZED))
+                guard(a,Role.EF_DECLARED,refs,choices,issues);
+            guard(GolemAnimations.GOLEM_NEUTRALIZED,Role.EFPI_DECLARED,refs,choices,issues);
+        }catch(RuntimeException|LinkageError ex){issues.add("guard declarations: "+ex.getClass().getSimpleName());complete=false;}
+        try{
+            var assassination=Set.copyOf(ExecutionTypeManager.getAssassinationTypeKeys());
+            var execution=Set.copyOf(ExecutionTypeManager.getExecutionTypeKeys());
+            if((long)assassination.size()+execution.size()>MAX_PAIRS)throw new IllegalArgumentException("CE pair inventory budget");
+            for(var id:assassination.stream().sorted(Comparator.comparing(Object::toString)).toList()){
+                try{choices.add(pair(id,Action.ASSASSINATION,ExecutionTypeManager.getAssassinationType(id),refs));}
+                catch(RuntimeException|LinkageError e){issues.add("CE assassination "+id+": "+e.getMessage());complete=false;}
+            }
+            for(var id:execution.stream().sorted(Comparator.comparing(Object::toString)).toList()){
+                if(assassination.contains(id))continue;
+                try{choices.add(pair(id,Action.EXECUTION,ExecutionTypeManager.getExecutionType(id),refs));}
+                catch(RuntimeException|LinkageError e){issues.add("CE execution "+id+": "+e.getMessage());complete=false;}
+            }
+        }catch(RuntimeException|LinkageError ex){issues.add("CE inventory: "+ex.getClass().getSimpleName()+": "+ex.getMessage());complete=false;}
+        // An uninitialized registry is not evidence of a complete empty asset set.
+        if(refs.isEmpty()){issues.add("no registered EF entries observed");complete=false;}
+        return new ActionAssetIndex(generation,assets.values(),choices,issues,complete);
+    }
+    private static Key key(ResourceLocation id){return new Key(id.getNamespace(),id.toString());}
+    private static Key registeredKey(AssetAccessor<? extends StaticAnimation> a){
+        if(a==null||a.isEmpty()||a.registryName()==null||AnimationManager.byKey(a.registryName().toString())!=a)
+            throw new IllegalArgumentException("unresolved registered accessor");
+        return key(a.registryName());
+    }
+    private static Key known(AssetAccessor<? extends StaticAnimation> a,Map<Key,AssetAccessor<? extends StaticAnimation>> refs){
+        Key k=registeredKey(a);if(refs.get(k)!=a)throw new IllegalArgumentException("accessor outside captured inventory");return k;
+    }
+    private static Evidence.Observation<String> observed(String provider,String detail,String value){
+        return Evidence.Observation.present(value,new Evidence(Evidence.Origin.AUTHORED,provider,detail));
+    }
+    private static void guard(AssetAccessor<? extends StaticAnimation> a,Role role,
+                              Map<Key,AssetAccessor<? extends StaticAnimation>> refs,List<Choice> choices,List<String> issues){
+        try{
+            var k=known(a,refs);
+            if(choices.stream().anyMatch(c->c.action()==Action.GUARD_BREAK&&c.key().equals(k)))return;
+            choices.add(new Choice(k,Action.GUARD_BREAK,k,Optional.empty(),role,
+                    Map.of(Fact.ROLE,observed(k.provider(),"declared neutralize accessor",role.name())),Optional.empty(),List.of(),Set.of()));
+        }catch(RuntimeException|LinkageError e){issues.add("unresolved "+role+" neutralize declaration");}
+    }
+    static Choice pair(ResourceLocation id,Action action,ExecutionTypeManager.Type type,
+                       Map<Key,AssetAccessor<? extends StaticAnimation>> refs){
+        if(type==null)throw new IllegalArgumentException("unresolved pair");
+        var actor=known(type.executionAnimation(),refs);var victim=known(type.executedAnimation(),refs);
+        var k=key(id);var facts=new EnumMap<Fact,Evidence.Observation<String>>(Fact.class);
+        facts.put(Fact.ROLE,observed(k.provider(),"CE registered type key set",action.name()));
+        facts.put(Fact.PARTICIPANTS,observed(k.provider(),"CE type actor / victim accessors",actor.stable()+" / "+victim.stable()));
+        Optional<PairTiming> timing=Optional.empty();
+        try{
+            var offset=type.offset();
+            if(offset!=null){
+                var t=timing(type);
+                timing=Optional.of(t);facts.put(Fact.REGISTERED_TIMING,observed(k.provider(),"CE type getters",t.toString()));
+            }
+        }catch(RuntimeException|LinkageError ignored){/* unknown */}
+        try{
+            var a=type.executedAnimation().get().getArmature();
+            if(a!=null&&!a.isEmpty()){
+                var death=type.getDeathAnimation(a.get());
+                if(death!=null){
+                    var d=known(death,refs);
+                    facts.put(Fact.SOURCE_DEATH,observed(k.provider(),"CE death lookup for original victim armature",d.stable()));
+                }
+            }
+        }catch(RuntimeException|LinkageError ignored){/* unknown, not absent */}
+        // Resolver/weapon selection, reuse, effects, direction and complete time/death
+        // contract are NOT implied by registration or the original armature lookup.
+        return new Choice(k,action,victim,Optional.of(actor),Role.CE_REGISTERED_PAIR,facts,timing,List.of(),Set.of());
+    }
+    /** Typed read-only metadata boundary, also usable before any resolver execution. */
+    public static PairTiming timing(ExecutionTypeManager.Type type){
+        var o=Objects.requireNonNull(type.offset());
+        return new PairTiming(new dev.nire9734.epicfightposture.animation.core.Vec3(o.x,o.y,o.z),type.rotationOffset(),type.totalTick());
+    }
+    private static Asset inspect(Key k,AssetAccessor<? extends StaticAnimation> accessor,Binding binding){
+        Optional<String> rig=Optional.empty(),clip=Optional.empty();Optional<Canonical> canonical=Optional.empty();String evidence="EF manager registration identity";
+        try{
+            var a=accessor.get();
+            if(a==null||a.isInvalid()||a.getArmature()==null||a.getArmature().isEmpty())throw new IllegalArgumentException("unavailable animation / armature");
+            var arm=a.getArmature().get();
+            rig=Optional.of(EpicFightSkeletonReader.inspect(arm).fingerprint());
+            var raw=a.getAnimationClip();
+            var checked=EpicFightClipAdapter.inspect(rig.orElseThrow(),raw);
+            if(checked.available())clip=Optional.of(AnimationEvidenceDigest.clip(checked.clip()));
+            else evidence+="; "+checked.reason();
+            if(binding!=null){
+                if(!rig.equals(Optional.of(binding.rawRig()))||!clip.equals(Optional.of(binding.rawClip())))
+                    evidence+="; stale or unavailable canonical binding";
+                else{
+                    var read=EpicFightCoreClipReader.read(binding.model(),arm.rootJoint,binding.nativeToCore(),k.stable(),raw,binding.time());
+                    canonical=read.clip().map(c->new Canonical(binding.model(),c));evidence+="; "+read.reason();
+                }
+            }
+        }catch(RuntimeException|LinkageError ex){evidence+="; unavailable: "+ex.getClass().getSimpleName()+": "+ex.getMessage();}
+        return new Asset(k,rig,clip,canonical,evidence);
+    }
+}

@@ -1,10 +1,10 @@
-"""Require actual JUnit XML results for the shared FOUNDATION.1/2/3/4/5/6/7 tests on both loaders."""
+"""Require actual JUnit XML results for the shared FOUNDATION.1/2/3/4/5/6/7/8 tests on both loaders."""
 import sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.nire9734.epicfightposture.animation.core."
-MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 17, "PoseRetargetInputTest": 2, "PoseClipTest": 13, "PoseClipInputTest": 2, "EpicFightCoreClipReaderTest": 2, "MeshSkinnerTest": 14, "MeshSkinnerInputTest": 2}
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 17, "PoseRetargetInputTest": 2, "PoseClipTest": 13, "PoseClipInputTest": 2, "EpicFightCoreClipReaderTest": 2, "MeshSkinnerTest": 14, "MeshSkinnerInputTest": 2, "CommonActionPlannerTest": 12, "RegisteredActionInputTest": 3}
 
 def verify(directory):
     reports = list(Path(directory).glob("TEST-*.xml"))
@@ -30,9 +30,9 @@ def verify(directory):
             ):
                 raise ValueError(f"unverified test cases: {name}")
             suites[name] = stats
-            if name in (PACKAGE + "RigMatchInputTest", PACKAGE + "RigAugmentInputTest", PACKAGE + "PoseRetargeterTest", PACKAGE + "PoseRetargetInputTest", PACKAGE + "PoseClipTest", PACKAGE + "PoseClipInputTest", PACKAGE + "EpicFightCoreClipReaderTest", PACKAGE + "MeshSkinnerTest", PACKAGE + "MeshSkinnerInputTest"):
+            if name in (PACKAGE + "RigMatchInputTest", PACKAGE + "RigAugmentInputTest", PACKAGE + "PoseRetargeterTest", PACKAGE + "PoseRetargetInputTest", PACKAGE + "PoseClipTest", PACKAGE + "PoseClipInputTest", PACKAGE + "EpicFightCoreClipReaderTest", PACKAGE + "MeshSkinnerTest", PACKAGE + "MeshSkinnerInputTest", PACKAGE + "CommonActionPlannerTest", PACKAGE + "RegisteredActionInputTest"):
                 for line in (root.findtext("system-out") or "").splitlines():
-                    if line.startswith(("F3_ACTUAL ", "F4_ACTUAL ", "F5_ACTUAL ", "F5_NUMERIC ", "F6_NUMERIC ", "F6_ACTUAL ", "F6_EF ", "F7_NUMERIC ", "F7_ACTUAL ")):
+                    if line.startswith(("F3_ACTUAL ", "F4_ACTUAL ", "F5_ACTUAL ", "F5_NUMERIC ", "F6_NUMERIC ", "F6_ACTUAL ", "F6_EF ", "F7_NUMERIC ", "F7_ACTUAL ", "F8_NUMERIC ", "F8_ACTUAL ", "F8_NATIVE ")):
                         print(line)
     for short, minimum in MINIMUM.items():
         name = PACKAGE + short
