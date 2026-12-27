@@ -73,6 +73,7 @@ class PoseClipTest {
     @Test void duplicateAndInvalidTimesRejected(){
         var k=new PoseClip.Key(0,rot(0),PoseClip.Interpolation.SLERP);
         assertThrows(IllegalArgumentException.class,()->new PoseClip.Track(List.of(k,k)));
+        assertThrows(IllegalArgumentException.class,()->new PoseClip.Track(List.of(k)).sample(Double.NaN,PoseClip.Side.RIGHT));
         assertThrows(IllegalArgumentException.class,()->new PoseClip.Key(Double.NaN,rot(0),PoseClip.Interpolation.SLERP));
         assertThrows(IllegalArgumentException.class,()->time(-1));
         assertThrows(IllegalArgumentException.class,()->time(1,new PoseClip.Event(2,"x","x")));

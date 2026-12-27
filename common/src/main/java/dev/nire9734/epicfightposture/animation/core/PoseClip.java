@@ -49,6 +49,7 @@ public final class PoseClip {
             }
         }
         public Trs sample(double time,Side side) {
+            time=finiteTime(time);Objects.requireNonNull(side);
             int lo=0,hi=keys.size()-1;
             while(lo<=hi){
                 int mid=(lo+hi)>>>1;Key k=keys.get(mid);
@@ -127,11 +128,12 @@ public final class PoseClip {
     }
     static boolean same(Trs a,Trs b){
         // Exact numeric values (signed zero is immaterial). q and -q denote the same orientation.
-        return a.translation().subtract(b.translation()).length()==0&&a.scale().subtract(b.scale()).length()==0
+        return sameVector(a.translation(),b.translation())&&sameVector(a.scale(),b.scale())
                 &&((a.rotation().x()==b.rotation().x()&&a.rotation().y()==b.rotation().y()&&a.rotation().z()==b.rotation().z()&&a.rotation().w()==b.rotation().w())
                 ||(a.rotation().x()==-b.rotation().x()&&a.rotation().y()==-b.rotation().y()
                 &&a.rotation().z()==-b.rotation().z()&&a.rotation().w()==-b.rotation().w()));
     }
+    private static boolean sameVector(Vec3 a,Vec3 b){return a.x()==b.x()&&a.y()==b.y()&&a.z()==b.z();}
     private static boolean compatibleScale(Trs a,Trs b){
         return Math.signum(a.scale().x())==Math.signum(b.scale().x())&&Math.signum(a.scale().y())==Math.signum(b.scale().y())
                 &&Math.signum(a.scale().z())==Math.signum(b.scale().z());

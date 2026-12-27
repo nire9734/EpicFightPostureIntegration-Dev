@@ -36,7 +36,7 @@ public final class EpicFightCoreClipReader {
                 String id=nativeToCore.get(j.getName());var core=rig.byId().get(id);
                 if(core==null||!core.parentId().equals(Optional.ofNullable(n.parent())))
                     throw new IllegalArgumentException("native/core hierarchy mismatch");
-                check(core.localBind(),canonical(frame,matrix(j.getLocalTransform()),n.parent()==null));
+                check(core.localBind(),canonical(frame,matrix(j.getLocalTransform()),n.parent()==null),"bind "+id);
                 for(Joint child:j.getSubJoints())queue.add(new Node(child,id));
             }
             if(!joints.keySet().equals(nativeToCore.keySet()))throw new IllegalArgumentException("native mapping mismatch");
@@ -55,9 +55,9 @@ public final class EpicFightCoreClipReader {
                     if(k.getClass()!=Keyframe.class||!EpicFightClipAdapter.plain(k.transform()))
                         throw new IllegalArgumentException("unknown native key/auxiliary transform");
                     JointTransform t=k.transform();Trs value=delta(frame,t);
-                    check(value.matrix(),frame.toCanonicalLocal(matrix(t.toMatrix())));
+                    check(value.matrix(),frame.toCanonicalLocal(matrix(t.toMatrix())),"delta "+id);
                     check(core.localBind().multiply(value.matrix()),canonical(frame,
-                            matrix(t.getAnimationBoundMatrix(j,new OpenMatrix4f())),core.parentId().isEmpty()));
+                            matrix(t.getAnimationBoundMatrix(j,new OpenMatrix4f())),core.parentId().isEmpty()),"bound "+id);
                     keys.add(new PoseClip.Key(k.time(),value,PoseClip.Interpolation.NLERP));
                 }
                 tracks.put(id,new PoseClip.Track(keys));
@@ -72,7 +72,11 @@ public final class EpicFightCoreClipReader {
         double norm=(double)q.x()*q.x()+(double)q.y()*q.y()+(double)q.z()*q.z()+(double)q.w()*q.w();
         if(!Double.isFinite(norm)||Math.abs(norm-1)>1e-5||!(s.x>0&&s.y>0&&s.z>0))
             throw new IllegalArgumentException("unsupported native quaternion or scale");
-        Vec3 axis=f.basis().transformDirection(new Vec3(q.x(),q.y(),q.z())).scale((f.reversesHandedness()?-1:1)/f.blocksPerUnit());
+        // Both examined EF OpenMatrix4f.fromQuaternion implementations store
+        // m01 = 2(xy-zw), m10 = 2(xy+zw), with m30 the translation.
+        // The canonical active column-vector rotation is therefore conjugated.
+        // A reflected frame additionally transforms the quaternion axial vector.
+        Vec3 axis=f.basis().transformDirection(new Vec3(q.x(),q.y(),q.z())).scale((f.reversesHandedness()?1:-1)/f.blocksPerUnit());
         Vec3 scale=abs(f.sourceX().vector()).scale(s.x).add(abs(f.sourceY().vector()).scale(s.y)).add(abs(f.sourceZ().vector()).scale(s.z));
         return new Trs(f.basis().transformDirection(new Vec3(p.x,p.y,p.z)),new Quaternion(axis.x(),axis.y(),axis.z(),q.w()),scale);
     }
@@ -82,10 +86,10 @@ public final class EpicFightCoreClipReader {
         if(m.m03!=0||m.m13!=0||m.m23!=0||m.m33!=1)throw new IllegalArgumentException("non-affine native matrix");
         return new AffineTransform(m.m00,m.m10,m.m20,m.m30,m.m01,m.m11,m.m21,m.m31,m.m02,m.m12,m.m22,m.m32);
     }
-    private static void check(AffineTransform a,AffineTransform b){
-        check(a.columnX(),b.columnX());check(a.columnY(),b.columnY());check(a.columnZ(),b.columnZ());check(a.translation(),b.translation());
+    private static void check(AffineTransform a,AffineTransform b,String where){
+        check(a.columnX(),b.columnX(),where);check(a.columnY(),b.columnY(),where);check(a.columnZ(),b.columnZ(),where);check(a.translation(),b.translation(),where);
     }
-    private static void check(Vec3 a,Vec3 b){
-        if(a.subtract(b).length()>2e-5*Math.max(1,a.length()))throw new IllegalArgumentException("native transform contract mismatch");
+    private static void check(Vec3 a,Vec3 b,String where){
+        if(a.subtract(b).length()>2e-5*Math.max(1,a.length()))throw new IllegalArgumentException("native transform contract mismatch: "+where);
     }
 }
