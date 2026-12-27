@@ -90,7 +90,8 @@ public final class ClientPostureEvents {
             var id=net.minecraft.world.entity.EntityType.getKey(entity.getType());
             if(id==null)continue;
             GenericLiveObservation.observe(entity,id.toString(),VanillaHumanoidCompat.genericCaptureOwner(entity.getType()),
-                    g->SourceModelPreparation.captureForDiscovery(mc.getEntityRenderDispatcher().getRenderer(entity),id.toString(),g),
+                    ()->mc.getEntityRenderDispatcher().getRenderer(entity),
+                    (renderer,g)->SourceModelPreparation.captureForDiscovery(renderer,id.toString(),g),
                     GENERIC_LOGGER);
         }
     }

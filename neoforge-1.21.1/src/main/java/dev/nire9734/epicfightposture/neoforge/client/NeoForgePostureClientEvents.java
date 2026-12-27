@@ -74,7 +74,8 @@ public final class NeoForgePostureClientEvents {
             var id=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
             if(id==null)continue;
             GenericLiveObservation.observe(entity,id.toString(),NeoForgeAutoCompatibility.genericCaptureOwner(entity.getType()),
-                    g->NeoForgeSourceModelPreparation.captureForDiscovery(mc.getEntityRenderDispatcher().getRenderer(entity),id.toString(),g),
+                    ()->mc.getEntityRenderDispatcher().getRenderer(entity),
+                    (renderer,g)->NeoForgeSourceModelPreparation.captureForDiscovery(renderer,id.toString(),g),
                     GENERIC_LOGGER);
         }
     }

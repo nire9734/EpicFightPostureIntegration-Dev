@@ -24,7 +24,7 @@ public final class ModelPartSnapshotAdapter {
             walk(root,"r0","",null,new Matrix4f(),out,visited,e);
             return out.finish();
         } catch(ReflectiveOperationException ex) {
-            throw new IllegalArgumentException("ModelPart cube/child schema unavailable",ex);
+            throw new IllegalArgumentException("ModelPart cube/child schema unavailable: "+ex.getMessage(),ex);
         }
     }
     /** Provider-exposed disjoint roots; no fabricated shared model-space pivot. */
@@ -39,7 +39,7 @@ public final class ModelPartSnapshotAdapter {
             }
             return out.finish();
         } catch(ReflectiveOperationException ex) {
-            throw new IllegalArgumentException("ModelPart cube/child schema unavailable",ex);
+            throw new IllegalArgumentException("ModelPart cube/child schema unavailable: "+ex.getMessage(),ex);
         }
     }
     private static void walk(ModelPart part,String id,String name,String parent,Matrix4f parentMatrix,
@@ -54,9 +54,9 @@ public final class ModelPartSnapshotAdapter {
                 .rotate(new Quaternionf().rotationZYX(p.zRot,p.yRot,p.xRot));
         AffineTransform bind=RawCubeGeometry.affine(m);
         out.joint(id,name,parent,bind,e);
-        Object cubes=RawCubeGeometry.unique(ModelPart.class,f->List.class.isAssignableFrom(f.getType())).get(part);
+        Object cubes=RawCubeGeometry.mapped(ModelPart.class,"cubes","f_104212_",List.class::isAssignableFrom).get(part);
         for(Object cube:(List<?>)cubes) RawCubeGeometry.cube(out,id,cube,bind,false,e);
-        Object children=RawCubeGeometry.unique(ModelPart.class,f->Map.class.isAssignableFrom(f.getType())).get(part);
+        Object children=RawCubeGeometry.mapped(ModelPart.class,"children","f_104213_",Map.class::isAssignableFrom).get(part);
         // Map traversal has no authored sibling order; canonicalize names, retaining exact names and paths.
         TreeMap<String,ModelPart> ordered=new TreeMap<>();
         for(var entry:((Map<?,?>)children).entrySet()) ordered.put((String)entry.getKey(),(ModelPart)entry.getValue());

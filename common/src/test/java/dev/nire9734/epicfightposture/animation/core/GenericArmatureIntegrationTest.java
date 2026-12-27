@@ -20,6 +20,8 @@ class GenericArmatureIntegrationTest {
     }
     private static void verify(String name,ModelSnapshot s){
         var original=SnapshotFingerprint.of(s);
+        // All actual baked ModelPart corners carry mapped UVs, not inferred float order.
+        assertTrue(s.mesh().value().orElseThrow().vertices().stream().allMatch(v->v.uvSets().value().isPresent()));
         var b=GenericArmatureAdapter.create("test:"+name,s);
         assertEquals(s.rig().joints().size()+1,b.armature().getJointNumber());
         assertEquals("Root",b.armature().rootJoint.getName());
@@ -104,7 +106,7 @@ class GenericArmatureIntegrationTest {
         assertNotEquals(RigAugmenter.Status.SUCCESS,result.status());
         assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.create("test:ambiguous",t,result));
     }
-    @Test void asymmetricBakedForestAndInvalidMatrix(){
+    @Test void asymmetricBakedForestAndInvalidMatrix() throws ReflectiveOperationException {
         var def=new MeshDefinition();def.getRoot().addOrReplaceChild("left",CubeListBuilder.create().texOffs(0,0).addBox(0,0,0,2,3,1),
                 PartPose.offset(3,2,1));
         def.getRoot().addOrReplaceChild("right",CubeListBuilder.create().texOffs(0,0).addBox(0,0,0,4,5,2),
@@ -115,5 +117,21 @@ class GenericArmatureIntegrationTest {
         verify("asymmetric_forest",s);
         var nativeMatrix=new yesman.epicfight.api.utils.math.OpenMatrix4f();nativeMatrix.m00=Float.NaN;
         assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.read(nativeMatrix));
+        nativeMatrix.m00=1;nativeMatrix.m33=.99f;
+        assertTrue(assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.read(nativeMatrix)).getMessage().contains("0.99"));
+        // Transformed classes may add fields of the same type. Select only the verified alias.
+        var schema=Class.forName("dev.nire9734.epicfightposture.compat.humanoid.client.RawCubeGeometry");
+        var mapped=schema.getDeclaredMethod("mapped",Class.class,String.class,String.class,java.util.function.Predicate.class);
+        mapped.setAccessible(true);
+        java.util.function.Predicate<Class<?>> lists=List.class::isAssignableFrom;
+        for(var fixture:List.of(NamedFields.class,SrgFields.class)){
+            var f=(java.lang.reflect.Field)mapped.invoke(null,fixture,"cubes","f_104212_",lists);
+            assertEquals(fixture==NamedFields.class?"cubes":"f_104212_",f.getName());
+        }
+        assertInstanceOf(NoSuchFieldException.class,assertThrows(java.lang.reflect.InvocationTargetException.class,
+                ()->mapped.invoke(null,AmbiguousFields.class,"cubes","f_104212_",lists)).getCause());
     }
+    private static class NamedFields { List<?> cubes, injected; }
+    private static class SrgFields { List<?> f_104212_, injected; }
+    private static class AmbiguousFields { List<?> cubes, f_104212_; }
 }

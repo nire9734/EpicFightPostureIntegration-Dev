@@ -109,7 +109,7 @@ public final class GenericArmatureAdapter {
             if(j==null||j.getId()<0||j.getId()>=n||!ids.add(j.getId())||!names.add(j.getName())||
                     armature.searchJointById(j.getId())!=j||armature.searchJointByName(j.getName())!=j)
                 throw new IllegalArgumentException("invalid native EF hierarchy");
-            String key="ef:"+j.getId();AffineTransform local=read(j.getLocalTransform());
+            String key="ef:"+j.getId();AffineTransform local=readNative(j.getLocalTransform(),key+" local");
             joints.add(new Rig.Joint(key,j.getName(),Optional.ofNullable(node.parent()),
                     node.parent()==null?Rig.Role.COMPONENT_ROOT:Rig.Role.JOINT,local,
                     Evidence.Observation.present(local.translation(),e),e));
@@ -117,12 +117,16 @@ public final class GenericArmatureAdapter {
         }
         if(joints.size()!=n)throw new IllegalArgumentException("incomplete native EF hierarchy");
         Rig rig=new Rig(joints);
-        for(int i=0;i<n;i++)check(rig.inverseModelBind().get("ef:"+i),read(armature.searchJointById(i).getToOrigin()));
+        for(int i=0;i<n;i++)check(rig.inverseModelBind().get("ef:"+i),readNative(armature.searchJointById(i).getToOrigin(),"ef:"+i+" inverse"));
         return new ModelSnapshot("epicfight",id,Evidence.Observation.unknown(unknown),generation,
                 Evidence.Observation.present(CoordinateFrame.CANONICAL,e),rig,Evidence.Observation.unknown(unknown),e);
     }
+    private static AffineTransform readNative(OpenMatrix4f m,String phase) {
+        try{return read(m);}catch(IllegalArgumentException ex){throw new IllegalArgumentException(phase+": "+ex.getMessage(),ex);}
+    }
     public static AffineTransform read(OpenMatrix4f m) {
-        if(m==null||m.m03!=0||m.m13!=0||m.m23!=0||m.m33!=1)throw new IllegalArgumentException("non-affine EF matrix");
+        if(m==null)throw new IllegalArgumentException("null EF matrix");
+        if(m.m03!=0||m.m13!=0||m.m23!=0||m.m33!=1)throw new IllegalArgumentException("non-affine EF matrix row=["+m.m03+","+m.m13+","+m.m23+","+m.m33+"]");
         return new AffineTransform(m.m00,m.m10,m.m20,m.m30,m.m01,m.m11,m.m21,m.m31,m.m02,m.m12,m.m22,m.m32);
     }
     private static OpenMatrix4f write(AffineTransform a) {
