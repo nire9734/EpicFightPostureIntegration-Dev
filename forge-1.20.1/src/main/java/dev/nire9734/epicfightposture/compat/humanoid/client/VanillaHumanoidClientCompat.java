@@ -48,6 +48,7 @@ public final class VanillaHumanoidClientCompat {
             return state != null && state.broken;
         });
 
+        long genericGeneration=GenericModelPreparation.begin();
         HumanoidBackendRegistry.clear();
         dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget.clear();
         if (!PostureServerConfig.isLocalAutomaticCompatibilityEnabled()) {
@@ -74,6 +75,18 @@ public final class VanillaHumanoidClientCompat {
         LayerPoseOverrideContext.clearCache();
         LionfishSecondaryModelLayerBridge.clearCache();
 
+        GenericModelPreparation.captureNativeAssets(genericGeneration);
+        var genericRenderers=event.getContext().getEntityRenderDispatcher().renderers;
+        genericRenderers.entrySet().stream().filter(e->e.getKey()!=EntityType.PLAYER)
+                .sorted(java.util.Comparator.comparing(e->EntityType.getKey(e.getKey()).toString()))
+                .forEach(e->{
+                    var id=EntityType.getKey(e.getKey());
+                    if(id!=null&&!PostureServerConfig.isLocalSafetyExcluded(id))
+                        GenericModelPreparation.observe(id.toString(),genericGeneration,
+                                VanillaHumanoidCompat.genericCaptureOwner(e.getKey()),
+                                g->SourceModelPreparation.captureForDiscovery(e.getValue(),id.toString(),g));
+                });
+        GenericModelPreparation.logDiagnostics(LOGGER);
         HumanoidClientDiscovery.ScanSnapshot scan = HumanoidClientDiscovery.scan(
                 event.getContext().getEntityRenderDispatcher().renderers
         );
@@ -312,3 +325,4 @@ public final class VanillaHumanoidClientCompat {
     private VanillaHumanoidClientCompat() {
     }
 }
+

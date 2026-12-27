@@ -1,6 +1,10 @@
 package dev.nire9734.epicfightposture.neoforge.compat.models;
 
 import java.util.ArrayList;
+import net.neoforged.fml.ModList;
+import dev.nire9734.epicfightposture.animation.core.ModelSnapshot;
+import dev.nire9734.epicfightposture.compat.humanoid.client.GenericModelPreparation;
+import dev.nire9734.epicfightposture.compat.humanoid.client.LionfishSnapshotAdapter;
 import java.util.List;
 import java.lang.reflect.Method;
 import dev.nire9734.epicfightposture.compat.humanoid.client.SourceModelAnimationPose;
@@ -22,6 +26,45 @@ import net.minecraft.world.entity.LivingEntity;
 public final class NeoForgeSourceModelPreparation {
     private static final String LIONFISH_MODEL_CLASS =
             "com.github.L_Ender.lionfishapi.client.model.tools.AdvancedEntityModel";
+
+    /** Static renderer capture before any legacy humanoid eligibility or live pose mutation. */
+    public static ModelSnapshot captureForDiscovery(EntityRenderer<?> renderer,String id,long generation) {
+        if(ModList.get().isLoaded("geckolib")){
+            ModelSnapshot snapshot=GeckoCapture.read(renderer,id,generation);
+            if(snapshot!=null)return snapshot;
+        }
+        if(renderer instanceof LivingEntityRenderer<?,?> living){
+            Object model=living.getModel();
+            if(ModList.get().isLoaded("lionfishapi")){
+                ModelSnapshot snapshot=LionfishCapture.read(model,id,generation);
+                if(snapshot!=null)return snapshot;
+            }
+            return GenericModelPreparation.captureModel(model,id,generation);
+        }
+        throw new IllegalArgumentException("renderer has no supported static model");
+    }
+    // Separate classes avoid linking optional APIs on clients lacking the provider.
+    private static final class GeckoCapture {
+        @SuppressWarnings({"rawtypes","unchecked"})
+        static ModelSnapshot read(EntityRenderer<?> renderer,String id,long generation){
+            if(!(renderer instanceof software.bernie.geckolib.renderer.GeoEntityRenderer<?> geo))return null;
+            software.bernie.geckolib.model.GeoModel model=geo.getGeoModel();
+            if(model==null)throw new IllegalArgumentException("Gecko model missing");
+            var location=model.getModelResource(null);
+            if(location==null)throw new IllegalArgumentException("Gecko model needs live entity");
+            var baked=model.getBakedModel(location);
+            if(baked==null)throw new IllegalArgumentException("Gecko baked model missing");
+            return GeckoBindPoseTransforms.captureSnapshot(baked,id,
+                    GenericModelPreparation.staticVariant("static Gecko resource "+location),generation);
+        }
+    }
+    private static final class LionfishCapture {
+        static ModelSnapshot read(Object model,String id,long generation){
+            if(!(model instanceof com.github.L_Ender.lionfishapi.client.model.tools.AdvancedEntityModel<?> advanced))return null;
+            return LionfishSnapshotAdapter.capture(advanced,id,
+                    GenericModelPreparation.staticVariant("static Lionfish model "+model.getClass().getName()),generation);
+        }
+    }
 
     public static Scope open(LivingEntity entity, EntityRenderer<LivingEntity> renderer,
                              float partialTicks) {
@@ -139,3 +182,4 @@ public final class NeoForgeSourceModelPreparation {
 
     private NeoForgeSourceModelPreparation() {}
 }
+

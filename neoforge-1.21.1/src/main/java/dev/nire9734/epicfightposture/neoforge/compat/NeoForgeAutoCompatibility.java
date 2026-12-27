@@ -347,6 +347,23 @@ public final class NeoForgeAutoCompatibility {
         return RIG_GENERATIONS.getOrDefault(type, 0L);
     }
 
+    /** Observational only: never changes legacy provider or armature registration. */
+    public static synchronized dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner genericCaptureOwner(EntityType<?> type) {
+        if(type==null)return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNKNOWN;
+        try {
+            var providers=providerMap("capabilities");var datapacks=providerMap("datapackCapabilities");
+            if(providers==null||datapacks==null)return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNKNOWN;
+            if(datapacks.containsKey(type)||EXTERNALLY_PATCHED.contains(type))
+                return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.PROTECTED;
+            if(!providers.containsKey(type))return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNOWNED;
+            return isOurFactory(type,providers.get(type))
+                    ? dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.LEGACY_EFPI
+                    : dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.PROTECTED;
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError e){
+            return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNKNOWN;
+        }
+    }
+
     /** Snapshot from the registry event before EFPI added any patches. */
     public static synchronized boolean isExternallyPatched(EntityType<?> type) {
         if (type == null) return true;
@@ -588,3 +605,4 @@ public final class NeoForgeAutoCompatibility {
 
     private NeoForgeAutoCompatibility() {}
 }
+

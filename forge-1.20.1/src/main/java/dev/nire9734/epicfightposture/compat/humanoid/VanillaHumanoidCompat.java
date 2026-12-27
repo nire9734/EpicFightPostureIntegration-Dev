@@ -160,6 +160,19 @@ public final class VanillaHumanoidCompat {
         externallyPatched = Set.copyOf(existingPatchIds);
     }
 
+    /** Observational only: never changes legacy provider or armature registration. */
+    public static dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner genericCaptureOwner(EntityType<?> type) {
+        if(type==null)return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNKNOWN;
+        if(externallyPatched.contains(EntityType.getKey(type)))
+            return dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.PROTECTED;
+        return switch(EpicFightPatchOwnership.state(type)) {
+            case OWNED -> dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.LEGACY_EFPI;
+            case MISSING -> dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNOWNED;
+            case FOREIGN -> dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.PROTECTED;
+            case UNKNOWN -> dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNKNOWN;
+        };
+    }
+
     /** True only when EFPI actually owns the active lightweight registration in this JVM. */
     public static synchronized boolean isRegisteredByEfpi(ResourceLocation id) {
         if (id == null || !registeredByEfpi.containsKey(id)) return false;
@@ -577,3 +590,4 @@ public final class VanillaHumanoidCompat {
     private VanillaHumanoidCompat() {
     }
 }
+

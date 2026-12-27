@@ -1,6 +1,8 @@
 package dev.nire9734.epicfightposture.neoforge.client;
 
 import com.mojang.logging.LogUtils;
+import dev.nire9734.epicfightposture.compat.humanoid.client.GenericModelPreparation;
+import dev.nire9734.epicfightposture.neoforge.compat.models.NeoForgeSourceModelPreparation;
 import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.Comparator;
@@ -61,6 +63,7 @@ public final class NeoForgeHumanoidRendererRegistration {
     }
 
     private static void onAddRenderers(RegisterPatchedRenderersEvent.AddEntity event) {
+        long genericGeneration=GenericModelPreparation.begin();
         NeoForgeHumanoidRenderGate.startRendererReload();
         dev.nire9734.epicfightposture.animation.registry.ClientGuardBreakRetarget.clear();
         NeoForgeOptionalBackendBridge.onRendererReload();
@@ -80,6 +83,14 @@ public final class NeoForgeHumanoidRendererRegistration {
                 .sorted(Comparator.comparing(type ->
                         net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString()))
                 .toList();
+        GenericModelPreparation.captureNativeAssets(genericGeneration);
+        for(EntityType<?> type:candidates){
+            var id=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            if(id!=null&&NeoForgeAutoCompatibility.mayPrepareRenderer(type))
+                GenericModelPreparation.observe(id.toString(),genericGeneration,NeoForgeAutoCompatibility.genericCaptureOwner(type),
+                        g->NeoForgeSourceModelPreparation.captureForDiscovery(renderers.get(type),id.toString(),g));
+        }
+        GenericModelPreparation.logDiagnostics(LOGGER);
         Map<ResourceLocation, String> coverage = new java.util.HashMap<>();
         Set<ResourceLocation> inspected = new HashSet<>();
         Set<ResourceLocation> vanillaIds = new HashSet<>();
@@ -290,3 +301,4 @@ public final class NeoForgeHumanoidRendererRegistration {
 
     private NeoForgeHumanoidRendererRegistration() {}
 }
+

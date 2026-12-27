@@ -4,7 +4,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.nire9734.epicfightposture.animation.core."
-MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 17, "PoseRetargetInputTest": 2, "PoseClipTest": 13, "PoseClipInputTest": 2, "EpicFightCoreClipReaderTest": 2, "MeshSkinnerTest": 14, "MeshSkinnerInputTest": 2, "CommonActionPlannerTest": 15, "RegisteredActionInputTest": 3, "FoundationIntegrationTest": 11, "FoundationIntegrationInputTest": 2}
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 17, "PoseRetargetInputTest": 2, "PoseClipTest": 13, "PoseClipInputTest": 2, "EpicFightCoreClipReaderTest": 2, "MeshSkinnerTest": 14, "MeshSkinnerInputTest": 2, "CommonActionPlannerTest": 15, "RegisteredActionInputTest": 3, "FoundationIntegrationTest": 11, "FoundationIntegrationInputTest": 2, "GenericArmatureIntegrationTest": 8}
 
 def verify(directory):
     reports = list(Path(directory).glob("TEST-*.xml"))
@@ -30,9 +30,9 @@ def verify(directory):
             ):
                 raise ValueError(f"unverified test cases: {name}")
             suites[name] = stats
-            if name in (PACKAGE + "RigMatchInputTest", PACKAGE + "RigAugmentInputTest", PACKAGE + "PoseRetargeterTest", PACKAGE + "PoseRetargetInputTest", PACKAGE + "PoseClipTest", PACKAGE + "PoseClipInputTest", PACKAGE + "EpicFightCoreClipReaderTest", PACKAGE + "MeshSkinnerTest", PACKAGE + "MeshSkinnerInputTest", PACKAGE + "CommonActionPlannerTest", PACKAGE + "RegisteredActionInputTest", PACKAGE + "FoundationIntegrationTest", PACKAGE + "FoundationIntegrationInputTest"):
+            if name in (PACKAGE + "RigMatchInputTest", PACKAGE + "RigAugmentInputTest", PACKAGE + "PoseRetargeterTest", PACKAGE + "PoseRetargetInputTest", PACKAGE + "PoseClipTest", PACKAGE + "PoseClipInputTest", PACKAGE + "EpicFightCoreClipReaderTest", PACKAGE + "MeshSkinnerTest", PACKAGE + "MeshSkinnerInputTest", PACKAGE + "CommonActionPlannerTest", PACKAGE + "RegisteredActionInputTest", PACKAGE + "FoundationIntegrationTest", PACKAGE + "FoundationIntegrationInputTest", PACKAGE + "GenericArmatureIntegrationTest"):
                 for line in (root.findtext("system-out") or "").splitlines():
-                    if line.startswith(("F3_ACTUAL ", "F4_ACTUAL ", "F5_ACTUAL ", "F5_NUMERIC ", "F6_NUMERIC ", "F6_ACTUAL ", "F6_EF ", "F7_NUMERIC ", "F7_ACTUAL ", "F8_NUMERIC ", "F8_ACTUAL ", "F8_NATIVE ", "F9_NUMERIC ", "F9_NEGATIVE ", "F9_ACTUAL ", "F9_DIAGNOSTIC ")):
+                    if line.startswith(("F3_ACTUAL ", "F4_ACTUAL ", "F5_ACTUAL ", "F5_NUMERIC ", "F6_NUMERIC ", "F6_ACTUAL ", "F6_EF ", "F7_NUMERIC ", "F7_ACTUAL ", "F8_NUMERIC ", "F8_ACTUAL ", "F8_NATIVE ", "F9_NUMERIC ", "F9_NEGATIVE ", "F9_ACTUAL ", "F9_DIAGNOSTIC ", "I1_ACTUAL ")):
                         print(line)
     for short, minimum in MINIMUM.items():
         name = PACKAGE + short
@@ -48,4 +48,5 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("usage: verify_foundation_core_tests.py <test-results directory>")
     verify(sys.argv[1])
+
 

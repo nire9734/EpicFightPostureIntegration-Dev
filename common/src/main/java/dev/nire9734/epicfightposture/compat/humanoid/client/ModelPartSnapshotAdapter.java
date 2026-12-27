@@ -27,6 +27,21 @@ public final class ModelPartSnapshotAdapter {
             throw new IllegalArgumentException("ModelPart cube/child schema unavailable",ex);
         }
     }
+    /** Provider-exposed disjoint roots; no fabricated shared model-space pivot. */
+    public static ModelSnapshot captureParts(Map<String,ModelPart> roots,String id,Evidence.Observation<String> variant,long generation) {
+        Evidence e=RawCubeGeometry.evidence("modelpart","initial PartPose and disjoint source cube roots; source pixels, canonical blocks");
+        SnapshotCapture out=new SnapshotCapture("modelpart",id,variant,generation,FRAME,e);
+        Set<ModelPart> visited=Collections.newSetFromMap(new IdentityHashMap<>());
+        try {
+            for(var entry:new TreeMap<>(roots).entrySet()) {
+                String name=entry.getKey();
+                walk(entry.getValue(),"part/"+name.length()+":"+name,name,null,new Matrix4f(),out,visited,e);
+            }
+            return out.finish();
+        } catch(ReflectiveOperationException ex) {
+            throw new IllegalArgumentException("ModelPart cube/child schema unavailable",ex);
+        }
+    }
     private static void walk(ModelPart part,String id,String name,String parent,Matrix4f parentMatrix,
                              SnapshotCapture out,Set<ModelPart> visited,Evidence e) throws ReflectiveOperationException {
         if(!visited.add(Objects.requireNonNull(part))) throw new IllegalArgumentException("shared/cyclic ModelPart");
