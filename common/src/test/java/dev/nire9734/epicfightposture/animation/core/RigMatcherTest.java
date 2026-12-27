@@ -1,0 +1,145 @@
+package dev.nire9734.epicfightposture.animation.core;
+
+import org.junit.jupiter.api.Test;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static dev.nire9734.epicfightposture.animation.core.RigMatch.*;
+
+class RigMatcherTest {
+    static final Evidence E=new Evidence(Evidence.Origin.AUTHORED,"fixture","explicit synthetic bind");
+    static final Evidence U=new Evidence(Evidence.Origin.UNKNOWN,"fixture","unknown observation");
+    static Rig.Joint j(String id,String parent,double x,double y,double z){
+        return j(id,id,parent,x,y,z,parent==null?Rig.Role.COMPONENT_ROOT:Rig.Role.JOINT,E);
+    }
+    static Rig.Joint j(String id,String name,String parent,double x,double y,double z,Rig.Role role,Evidence e){
+        Vec3 p=new Vec3(x,y,z);return new Rig.Joint(id,name,Optional.ofNullable(parent),role,
+                AffineTransform.translation(p),Evidence.Observation.present(p,e),e);
+    }
+    static ModelSnapshot model(String id,Rig.Joint... nodes){
+        Rig rig=new Rig(List.of(nodes));return new ModelSnapshot("fixture",id,Evidence.Observation.absent(E),0,
+                Evidence.Observation.present(CoordinateFrame.CANONICAL,E),rig,Evidence.Observation.absent(E),E);
+    }
+    static ModelSnapshot human(String id,double height,boolean extra) {
+        List<Rig.Joint> nodes=new ArrayList<>(List.of(j("base",null,0,0,0),j("trunk","base",0,height,0),
+                j("head","trunk",0,height/2,0),j("larm","trunk",-height/2,0,0),j("rarm","trunk",height/2,0,0),
+                j("lleg","base",-height/4,-height,0),j("rleg","base",height/4,-height,0)));
+        if(extra)nodes.add(j("tail","base",0,0,height));
+        return model(id,nodes.toArray(Rig.Joint[]::new));
+    }
+    static Map<String,String> mapping(RigMatch m){
+        Map<String,String> out=new HashMap<>();for(Pair p:m.mapping())out.put(p.sourceId(),p.targetId());return out;
+    }
+    static Node node(List<Node> ns,String id){return ns.stream().filter(n->n.id().equals(id)).findFirst().orElseThrow();}
+    @Test void exactSelfAllComponentsOneAndImmutable(){
+        var a=human("biped",1,false);var before=SnapshotFingerprint.of(a);
+        var m=RigMatcher.compare(a,a);
+        assertTrue(m.exactRig());assertEquals(7,m.mapping().size());assertEquals(1,m.total().orElseThrow(),1e-10);
+        assertEquals(1,m.hierarchy().value().orElseThrow(),1e-10);assertEquals(1,m.position().value().orElseThrow(),1e-10);
+        assertEquals(1,m.ratio().value().orElseThrow(),1e-10);assertEquals(1,m.coverage().value().orElseThrow(),1e-10);
+        assertEquals(before,SnapshotFingerprint.of(a));assertEquals(m,RigMatcher.compare(a,a));
+        assertThrows(UnsupportedOperationException.class,()->m.mapping().clear());
+    }
+    @Test void uniformScaleAndTranslationDoNotDistortRanking(){
+        var a=human("biped",1,false);var b=human("larger",3,false);
+        var m=RigMatcher.compare(a,b);
+        assertFalse(m.exactRig());assertEquals(1,m.total().orElseThrow(),1e-10);
+        assertEquals(7,m.mapping().size());
+    }
+    @Test void endermanLikeVersusBipedShapeDifference(){
+        var a=human("biped",1,false);
+        var b=model("enderman-shaped-synthetic",j("q",null,0,0,0),j("body","q",0,2,0),j("skull","body",0,.5,0),
+                j("left","body",-.5,-2,0),j("right","body",.5,-2,0),
+                j("ll","q",-.25,-3,0),j("rr","q",.25,-3,0));
+        var m=RigMatcher.compare(a,b);assertEquals("left",mapping(m).get("larm"));
+        assertTrue(m.total().isPresent());assertTrue(m.total().getAsDouble()<1);
+        assertEquals(7,m.mapping().size());assertEquals(ScaleKind.RIG_AABB,m.scale().kind());
+    }
+    @Test void spiderLikeAndAsymmetricSameNames(){
+        var a=model("asymmetric",j("r",null,0,0,0),j("a","leg","r",-2,0,1,Rig.Role.JOINT,E),
+                j("b","leg","r",1,0,2,Rig.Role.JOINT,E),j("c","leg","r",2,0,-1,Rig.Role.JOINT,E));
+        var b=model("spider-ish",j("root",null,0,0,0),j("x","leg","root",3,0,-1,Rig.Role.JOINT,E),
+                j("y","leg","root",-2,0,1,Rig.Role.JOINT,E),j("z","leg","root",1,0,2,Rig.Role.JOINT,E));
+        var m=RigMatcher.compare(a,b);
+        assertEquals(Map.of("r","root","a","y","b","z","c","x"),mapping(m));
+        assertEquals(m,RigMatcher.compare(a,b));assertTrue(m.total().isPresent());
+    }
+    @Test void missingBranchCoverageNotEligibility(){
+        var m=RigMatcher.compare(human("with-tail",1,true),human("without-tail",1,false));
+        assertEquals(State.SOURCE_ONLY,node(m.sourceNodes(),"tail").state());
+        assertEquals(14.0/15,m.coverage().value().orElseThrow(),1e-10);assertTrue(m.total().isPresent());
+    }
+    @Test void duplicateCoincidentNamesAmbiguousNotIdTie(){
+        var a=model("a",j("r",null,0,0,0),j("a","same","r",1,0,0,Rig.Role.JOINT,E),
+                j("b","same","r",1,0,0,Rig.Role.JOINT,E));
+        var b=model("b",j("q",null,0,0,0),j("x","same","q",1,0,0,Rig.Role.JOINT,E),
+                j("y","same","q",1,0,0,Rig.Role.JOINT,E));
+        var m=RigMatcher.compare(a,b);assertEquals(1,m.mapping().size());assertTrue(m.total().isEmpty());
+        assertEquals(State.AMBIGUOUS,node(m.sourceNodes(),"a").state());
+        assertEquals(List.of("x","y"),node(m.sourceNodes(),"a").candidates());
+        assertFalse(node(m.targetNodes(),"x").unmatchedPossible());
+    }
+    @Test void managementRootExcludedButActualRootMapped(){
+        var a=model("managed",j("manager","",null,0,0,0,Rig.Role.MANAGEMENT_ROOT,E),
+                j("body","manager",0,2,0),j("tip","body",1,0,0));
+        var b=model("natural",j("root",null,0,0,0),j("end","root",1,0,0));
+        var m=RigMatcher.compare(a,b);
+        assertEquals(State.MANAGEMENT_ROOT,node(m.sourceNodes(),"manager").state());
+        assertEquals("root",mapping(m).get("body"));assertEquals(1,m.coverage().value().orElseThrow(),1e-10);
+        assertTrue(m.mapping().get(0).root());assertEquals(1,m.total().orElseThrow(),1e-10);
+    }
+    @Test void multipleComponentRootsMatchByPosition(){
+        var a=model("forest-a",j("r0",null,-2,0,0),j("r1",null,2,0,0),j("t0","r0",0,1,0),j("t1","r1",0,2,0));
+        var b=model("forest-b",j("other",null,2,0,0),j("first",null,-2,0,0),j("u1","other",0,2,0),j("u0","first",0,1,0));
+        var m=RigMatcher.compare(a,b);assertEquals("first",mapping(m).get("r0"));assertEquals("other",mapping(m).get("r1"));
+        assertEquals(4,m.mapping().size());assertTrue(m.total().isPresent());
+    }
+    @Test void unknownJointAndFrameRemainUnknown(){
+        var a=model("unknown",j("root",null,0,0,0),j("maybe","joint","root",1,0,0,Rig.Role.JOINT,U));
+        var b=model("known",j("root",null,0,0,0),j("joint","root",1,0,0));
+        var m=RigMatcher.compare(a,b);assertTrue(m.total().isEmpty());assertEquals(State.UNKNOWN,node(m.sourceNodes(),"maybe").state());
+        var noFrame=new ModelSnapshot(b.provider(),b.modelId(),b.variant(),b.generation(),Evidence.Observation.unknown(U),b.rig(),b.mesh(),E);
+        assertTrue(RigMatcher.compare(noFrame,b).total().isEmpty());
+    }
+    @Test void degenerateScaleAndZeroLengthAreNotPerfectScores(){
+        var a=model("zero",j("root",null,0,0,0),j("aux","root",0,0,0));
+        var m=RigMatcher.compare(a,a);assertTrue(m.exactRig());assertTrue(m.total().isEmpty());
+        assertEquals(ScaleKind.UNKNOWN,m.scale().kind());assertTrue(m.ratio().value().isEmpty());
+    }
+    @Test void geometryFreeHelperSkipIsExplicit(){
+        var a=model("a",j("r",null,0,0,0),j("helper","r",0,0,0),j("tip","helper",1,0,0));
+        var mesh=new Mesh(a.rig(),List.of(),List.of(),E);
+        a=new ModelSnapshot(a.provider(),a.modelId(),a.variant(),a.generation(),a.sourceFrame(),a.rig(),Evidence.Observation.present(mesh,E),E);
+        var b=model("b",j("q",null,0,0,0),j("end","q",1,0,0));
+        var m=RigMatcher.compare(a,b);assertEquals("end",mapping(m).get("tip"));
+        var pair=m.mapping().stream().filter(p->p.sourceId().equals("tip")).findFirst().orElseThrow();
+        assertEquals(List.of("helper"),pair.sourceSkipped());assertEquals(State.SOURCE_ONLY,node(m.sourceNodes(),"helper").state());
+        assertEquals(.8,m.coverage().value().orElseThrow(),1e-10);assertTrue(m.total().isPresent());
+    }
+    @Test void budgetDoesNotMasqueradeAsIncompatibility(){
+        var nodes=new ArrayList<Rig.Joint>();nodes.add(j("r",null,0,0,0));
+        var other=new ArrayList<Rig.Joint>();other.add(j("q",null,0,0,0));
+        for(int i=0;i<33;i++){nodes.add(j("a"+i,"r",i+1,0,0));other.add(j("b"+i,"q",i+1,0,0));}
+        var m=RigMatcher.compare(model("a",nodes.toArray(Rig.Joint[]::new)),model("b",other.toArray(Rig.Joint[]::new)));
+        assertTrue(m.total().isEmpty());assertEquals(State.UNKNOWN,node(m.sourceNodes(),"a0").state());
+        assertTrue(m.notes().stream().anyMatch(n->n.contains("budget")));
+    }
+    @Test void rankingKeepsLowAndPendingAndUsesStableTies(){
+        var target=human("t",1,false);var exact=human("e",1,false);var low=human("l",1,true);
+        var pending=model("p",j("r",null,0,0,0));
+        var entries=List.of(new RigRanker.Candidate("z",low),new RigRanker.Candidate("a",low),
+                new RigRanker.Candidate("exact",exact),new RigRanker.Candidate("pending",pending));
+        var ranks=RigRanker.rank(target,entries);
+        assertTrue(ranks.get(0).exactRig());assertEquals("exact",ranks.get(0).entries().get(0).id());
+        var comparable=ranks.stream().filter(t->!t.exactRig()&&t.comparable()).findFirst().orElseThrow();
+        assertEquals(List.of("a","z"),comparable.entries().stream().map(RigRanker.Entry::id).toList());
+        assertEquals(4,ranks.stream().mapToInt(t->t.entries().size()).sum());
+        assertTrue(ranks.stream().anyMatch(t->!t.comparable()));
+    }
+    @Test void localMaximumAssignmentBeatsGreedyAndTracksUnmatched(){
+        var r=BranchAssignment.solve(new double[][]{{.9,.8},{.85,.1}},2,new BranchAssignment.Budget());
+        assertEquals(List.of(1),r.rows().get(0).targets());assertEquals(List.of(0),r.rows().get(1).targets());
+        var tie=BranchAssignment.solve(new double[][]{{.7},{.7}},1,new BranchAssignment.Budget());
+        assertTrue(tie.rows().get(0).unmatched());assertTrue(tie.rows().get(1).unmatched());
+        assertFalse(tie.targetUnmatched().get(0));
+    }
+}
