@@ -1,5 +1,5 @@
 # ソース索引 — 4.0.0移行
-新規基盤は未実装。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
+FOUNDATION.1の純粋共通データ基盤は実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
 
 ## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）
 C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・caller・テストを読む。
@@ -13,13 +13,18 @@ C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・call
 | clip/姿勢/接地 | R EpicFightSkeletonReader, EpicFightClipAdapter, PoseRetargeter, GuardRetargetPlan, RuntimeMinimumContact; C ExecutionVictimProtection（realClipMatch/visualBinding） |
 | 継承契約 | C PostureEngine, ExecutionDamageTracker, ExecutionTaskState |
 
-PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あり。新規coreはまだ型/実パス未作成。FOUNDATION.1でJava17純粋境界から確定する。
+PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あり。新規coreの実パス・契約は以下。
+## FOUNDATION.1 確認済み新規core（49861e11）
+- C + `animation/core/`：`Vec3`, `Quaternion`, `AffineTransform`, `Trs`, `CoordinateFrame`（座標・数値）、`Rig`, `Pose`（bind・FK）、`Mesh`, `Evidence`, `ModelSnapshot`（geometry・観測・取得根拠）、`package-info.java`。純Java17、EF/CE/MC非依存。契約・数値許容・未実装範囲は[FOUNDATION.1](FOUNDATION.1.md)。
+- `common/src/test/java/dev/nire9734/epicfightposture/animation/core/`：`CoreMathTest`, `CoreRigPoseTest`, `CoreMeshEvidenceTest`。NeoForge `build.gradle` のmain/test双方に `animation/core/**` を明示include。`.github/workflows/build-neoforge-port.yml` と `tools/verify_foundation_core_tests.py` が両loaderの実JUnit XMLを検査。
+- FOUNDATION.2入口：上記model capture（既存3adapter/SourceNodeSnapshot/SourceRigSnapshot/各loader preparation）と新規 `CoordinateFrame`, `Rig`, `Mesh`, `Evidence`, `ModelSnapshot`。既存原本情報・軸・単位・geometry・根拠を照合し、必要箇所だけ取得。fingerprintと実入力fixtureはF2で実装。
+
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
 - `RendererDiscoveryRuntime.Kind` はVANILLA_HUMANOID/EXTENDED_HUMANOID/VANILLA_SPIDER。入口: `HumanoidClientDiscovery` / `NeoForgeSourceModelPreparation` / 各backend、`SourceRigSnapshot`、renderer/所有権/専用server report。実パス/呼出しを変更前に確認。
 - 実選択: RuntimeAnimationRegistry / NativeActionCoverage、両loader CE resolver Wrap、既存GolemAnimations / GolemExecutionSupport。CE `isTargetSupported` はCustomExecuteEntity以外HumanoidArmature型要求（調査済み版）。後続呼出し契約を確認。
 - 詳細な旧調査: [固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §3a–g。実装時に全履歴を読み直さない。
-## 新規責務と設計索引（型/パス未確定）
+## 後続責務と設計索引（未実装部分）
 rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETING、mesh/Armature/renderer → MESH_RENDERING、asset/EF/CE → ASSET_INTEGRATION、validation → VALIDATION、runtime/cache/network/diagnostics → RUNTIME、依存/移行 → ARCHITECTURE（[索引](DESIGN.md)）。
 ## 旧ソース索引（調査入口）
 コードブランチ内の実物で確認する。頻繁な「全リポジトリ取得」を避けるための入口。以下のC/F/NはJavaパッケージルート：
