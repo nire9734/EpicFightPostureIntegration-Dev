@@ -68,6 +68,6 @@
 
 ## 次の作業（I1継続、完了保留）
 - **対象探索終了**。Forge限定実機観測3でSilverfish・Blazeの実EntityがUNOWNED/attached none/native ABSENT、同世代static digest一致を確認。Silverfishを第一候補、Blazeを既観測予備とする。Zombie/Coral native inverse取得成功。静的497/131 PREPARED/73 PROTECTED/293 PENDING、87376 vertices。全497取得は不要。[実機証拠と接続案](docs/ai/INTEGRATION.1.md)参照。
-- 最新コードHEAD `347d8b0220f8704e6f252116775bd227f5591707`：[FULL CI 52182610711](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52182610711) Forge 793/793・NeoForge 768/768・Windows全3成功。前候補 c3fb7cbdでModelPart schema障害116→0、次候補347d8b02でnative inverse 1 ULP修正。今回観測3はコード変更なし。
-- EF実APIの型mapper・provider・Animator・属性/Tick・初期化/失敗・fallback契約を限定照合済。新規Patch登録は未実装。**I6-pre案（同一Rig descriptor/世代のserver commit gate、初回ローカル統合serverに限定）の承認待ち**。full I6は後続。安全な初期化・公開境界とrollbackの実EFテスト後、次の実機確認を新規Patch適用後にまとめる。追加対象探索・無関係な取得失敗修正・I2は禁止。進捗13/41維持。
+- 現行候補コードHEAD `a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530`（347d8b02から1 commit/3 files、[正式FULL CI Run 52186031589](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52186031589) Forge 803/803、NeoForge 778/778、新規各10/10、Windows含む全3成功）。前候補347d8b02 [FULL CI 52182610711](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52182610711) 全3成功。実機ログ3は前候補診断形式、対象探索終了。
+- I6-pre限定先行は承認済。有限実装 `a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530`：LocalRigAdmissionと実Silverfish/EF独立Armature・模擬server boundary 10テスト。server source/variant・private lifecycle・EF初期化/戦闘イベント・rollback未立証のため新規登録停止。runtime callerなし。追加実機はPatch適用後に限定し、対象探索・I2・full I6先行は禁止。進捗13/41維持。
 - 読込は[I1](docs/ai/INTEGRATION.1.md)末尾・[SOURCE_MAP](docs/ai/SOURCE_MAP.md) I1追記・接続台帳I1a/b・必要な各loaderの実Patch hooksのみ。既提供EF依存JARの今回照合根を再調査しない。3.5.0/公開repo/原資産は変更しない。

@@ -39,3 +39,5 @@
 - Forge観測2：c3fb7cbd診断形式/世代1、497/131 PREPARED/87376 vertex、schema116→0、5/5 LIVE snapshotとstatic digest一致、Coral静的UNOWNED→LEGACY_EFPI。native inverse実値m33=0.99999994（perspective厳密0）。候補 347d8b0220f8704e6f252116775bd227f5591707 でnative inverseの1 ULP限定処理・元行列不変と独立残差確認、既存I1テストへ反映。FULL CI 52182610711 Forge 793/793・NeoForge 768/768・Windows全3成功。修正後実機はZombie、Blaze、Silverfish。新規Patch未認定。
 
 - Forge観測3：同世代4/4実LIVE model digest一致、Silverfish/Blaze UNOWNED・attached none、Zombie/Coral既存inverse取得成功。Silverfish第一検証対象、追加探索不要。他のモデル取得失敗は担当工程へ。新規Patch登録/反映は未確認。次の実機は原則として安全な登録実装＋正式FULL CI後、同一Rig/世代・server/client実attached、Animator初期化、通常AI・属性/Tick/死亡・描画/HUD非介入、Native/legacy保護と終了復元をまとめて検証。I6-preは承認待ち、full I6未着手。詳細[I1](INTEGRATION.1.md)。
+
+- I6-pre承認済の有限実装 a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530：LocalRigAdmissionTest 10件で実Silverfish baked model/独立EF Armature一致と模擬server boundary否定例。READYは純処理candidateであり実world/server権威/登録/Animator/rollback/LAN隔離の実証ではない。runtime接続未実装、全環境で新規登録なし。次回実機はPatch反映実装後のみ。正式CI記録[I1](INTEGRATION.1.md)。

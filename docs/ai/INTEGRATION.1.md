@@ -114,3 +114,22 @@ PREPAREで取得済のEF Forge20.15.5/NeoForge21.18.0 JARから、今回の阻�
 - full I6（remote transport、OP/tracking認証、clip証明、実再生同期）およびI2以降の機能は先取りしない。I6完了やロードマップ変更にしない。承認後のみ実装する。
 
 次：I6-pre承認後に最小bridge・両loader登録/失敗境界を実装、実EFクラス自動テストで同一rig・独立armature・所有権優先・属性/Tick/死亡/描画/HUD非介入・初期化失敗/競合/古い世代/再登録/終了/remote拒否等を確認。正式FULL CI後にユーザー実機をまとめて1回依頼する方針（Silverfishのserver/client attached Patch、同一rig/世代、Animator、AI、HUD非表示、Native/legacy対照、終了復元）。実装で阻害契約が判明したら無理に登録せず報告。今回の観測3は新規Patch未接続・未反映、I1完了保留13/41、I2禁止。現行実装HEAD 347d8b0220f8704e6f252116775bd227f5591707/CI 52182610711 のまま、今回コード変更・新規CIなし。
+
+
+## I6-pre 限定実装（承認済、I1内、完了保留）
+ユーザー承認に基づきI6-pre先行機構のみ着手。開始 347d8b0220f8704e6f252116775bd227f5591707、候補 a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530（1 commit/3 files、追加2・変更1・削除0）。I1の進捗13/41、I2禁止、I6全体の完了/先行はしない。対象探索は終了、Silverfish第一候補、追加モデル観測なし。
+
+- common Java17 `LocalRigAdmission`：不変Descriptor（独立source ModelSnapshotから再計算した4 fingerprint、型/variant/world/session/generation）、server boundaryの独立取得必須、requestと同一snapshotを拒否、AUTHORED variant/骨格/geometryと予算の検査。server threadでprepare/recheck、両map owner未所有必須、独立source再取得でfingerprint確認、session/世代・private環境・競合/例外で候補失効。closedは復活不可。READYは**有限pre-registration candidate**であってEF登録権限/原子性/実機の証明ではない。boundary実装が信頼できる事実を供給することが前提で、同一参照拒否だけではクライアント由来の複製を識別できない。実Minecraft server boundary未実装・runtime callerなし。全環境で新規登録は未接続（LANやdedicatedで実装済の無効化保証と混同しない）。
+- `LocalRigAdmissionTest` 10件：実Minecraft SilverfishModel.createBodyLayer().bakeRoot()を独立に2回取得、有限fixtureの明示variant、11 source joints/12 EF joints、独立EF Armature/Root、binding・captureNative fingerprint一致、bind/inverse許容内。実EF Armature検査は成立するが実Client/ServerスレッドでのEntity付着ではない。source欠落/同一参照/variant不明・相違、両owner競合とlate conflict、専用/LAN/remote/隔離未確定、epoch/type/close、wrong thread/foreign candidate、再取得差・例外、偽fingerprint・旧candidate拒否。環境とownershipはテスト境界模擬。実world/Animator/mapper rollbackの検証ではない。
+- NeoForge既存main/test animation/core/** includeで新規2 class対象。verify_foundation_core_tests.pyに10件必須登録。旧コード/依存/Renderer/HUD・Patch/Map変更なし。ローカルのJava21 javac source/target17構文コンパイルと合成smoke 7条件成功（release17 boot classpathなしのため正式Java17証明はForge CIのみ）。
+
+### 実接続停止理由（明確な不足条件）
+1. **source authority / variant**：GenericModelPreparation.captureModelは物理client classで、staticVariantはUNKNOWNを明示。LIVE一致は実モデルの一観測であり型内variant全域もserver正当性も証明しない。既存OP報告はRig rootの独立取得ではない。現在ServerBoundaryをこの情報だけで実装するとユーザー承認条件違反。有限テストは独立bake入力が一致することのみ証明した。runtime READYを付与しない。
+2. **public attachment / rollback**：Forge CapabilityEvents.attachEntityCapabilityはfactory catchの外でonConstructedしてaddCapability。Neo AttachmentEntityPatchProviderはentitypatchをprivate fieldに保持した後、VanillaEntityEventHooks.lambda$onConstruct$0がuninitializedならonConstructedを呼ぶ。Neo LivingEntityPatch constructorはExpandedSyncedDataを生成してAIRBORNE/ASSASSINATION_RESISTANCE/STUN_SHIELD/MAX_STUN_SHIELD等を登録、onJoinWorldはWEIGHT変更。単に登録factoryでcatchするだけでは半初期化Patch公開を防げない。未確認のprivate field書換えや型mapperの無条件removeをしない。
+3. **inactive patchもEF戦闘経路を変える**：Forge EntityEventsのLivingAttackEvent・Neo VanillaEntityEventHooksの被ダメージ処理はLivingEntityPatchの存在でtryHurt分岐、nullの場合は元amountのAttackResult.success。Forge stun処理はapplyStun以前にsetStunReductionOnHitや条件付き音/particleも行う。overrideRender=falseやapplyStun=falseだけでは通常ダメージ/状態の非介入を証明できない。ClientAnimator.postInitはcurrentMotionのaccessorをBaseLayer.playAnimationInstantlyへ渡し、addLivingAnimationはcheckNullでnull/empty accessorを拒否。EMPTY_ANIMATIONの実postInit安全性未確認。BIPED流用・super単純省略はしない。
+4. **local-only / lifecycle**：privateを証明するMinecraft実ライフサイクルhookなし。LAN公開後に以後のfactory呼出を拒否しても、既付着Patchや型mapperを消せない。実World/Reload/Session/公開直前の隔離と両mapのidentity-safe rollback未確定。従って本番登録を行わない。
+
+代替案（既承認I1範囲で実証できる場合のみ）：サーバーが明示opt-in試験sessionを管理し、同一JVMで信頼済のローカルVanillaモデルfactoryから独立bake、実Renderer/variantとの照合・世代確定を実装。独立根拠を得られない型は保留。LAN公開を開始前に遮断できる局所hookと、既存Entity lifetime/mapper/providerの自己identity撤去条件を先に立証。双方のEF初期化境界で外部公開前の完了または自身のみの失敗復元を実検証し、EF戦闘イベントの非介入経路を確認する。実装範囲がEF登録機構全体やfull I6へ及ぶなら別承認。現時点で実Entityへの接続・Animator実行到達は未実装、追加実機ログ要求なし、新規実Patchを反映できるJARができるまで次の実機を依頼しない。
+
+### 正式FULL CI
+[Run 52186031589](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52186031589) push対象 a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530。Forge Java17 126 suites/803 tests、NeoForge Java21 122 suites/778 tests、新規各10/10、failure/error/skip 0（実jobログ）。Windows Gradle bootstrap成功、両loader JAR検査/成果物upload成功。全3ジョブ成功。CIは純処理境界および有限実APIテストの証拠であり、実Patch未登録のまま。I1/I6-pre完了保留。3.5.0固定・公開repo変更なし。
