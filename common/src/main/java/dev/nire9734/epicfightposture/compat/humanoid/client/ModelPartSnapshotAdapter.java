@@ -12,16 +12,16 @@ import java.util.*;
  * traverses empty nodes and preserves actual cube corners rather than AABBs. */
 public final class ModelPartSnapshotAdapter {
     static final CoordinateFrame FRAME=new CoordinateFrame(CoordinateFrame.Axis.NEG_X,
-            CoordinateFrame.Axis.NEG_Y,CoordinateFrame.Axis.POS_Z,1,new Vec3(0,1.5,0));
+            CoordinateFrame.Axis.NEG_Y,CoordinateFrame.Axis.POS_Z,1.0/16,new Vec3(0,24,0));
     public static ModelSnapshot capture(HierarchicalModel<?> model,String id,Evidence.Observation<String> variant,long generation) {
         return capture(model.root(),id,variant,generation);
     }
     public static ModelSnapshot capture(ModelPart root,String id,Evidence.Observation<String> variant,long generation) {
-        Evidence e=RawCubeGeometry.evidence("modelpart","initial PartPose and source cube faces; model units divided by 16");
+        Evidence e=RawCubeGeometry.evidence("modelpart","initial PartPose and source cube faces; source pixels, canonical blocks");
         SnapshotCapture out=new SnapshotCapture("modelpart",id,variant,generation,FRAME,e);
         Set<ModelPart> visited=Collections.newSetFromMap(new IdentityHashMap<>());
         try {
-            walk(root,"r0","root",null,new Matrix4f(),out,visited,e);
+            walk(root,"r0","",null,new Matrix4f(),out,visited,e);
             return out.finish();
         } catch(ReflectiveOperationException ex) {
             throw new IllegalArgumentException("ModelPart cube/child schema unavailable",ex);
@@ -35,7 +35,7 @@ public final class ModelPartSnapshotAdapter {
         // Do not overwrite it or silently claim authored bind.
         if(part.xScale!=1||part.yScale!=1||part.zScale!=1)
             throw new IllegalArgumentException("non-unit ModelPart scale requires verified bind-scale source");
-        Matrix4f m=new Matrix4f(parentMatrix).translate(p.x/16,p.y/16,p.z/16)
+        Matrix4f m=new Matrix4f(parentMatrix).translate(p.x,p.y,p.z)
                 .rotate(new Quaternionf().rotationZYX(p.zRot,p.yRot,p.xRot));
         AffineTransform bind=RawCubeGeometry.affine(m);
         out.joint(id,name,parent,bind,e);

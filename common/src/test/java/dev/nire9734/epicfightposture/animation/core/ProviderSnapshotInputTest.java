@@ -35,7 +35,8 @@ class ProviderSnapshotInputTest {
             child.setTextureOffset(0,0).addBox(0,0,0,4,6,2,0,false);
             updateDefaultPose();
         }
-        @Override public Iterable<BasicModelPart> parts(){return List.of(root);}
+        public Iterable<BasicModelPart> parts(){return List.of(root);}
+        public AdvancedModelBox root(){return root;}
         @Override public Iterable<AdvancedModelBox> getAllParts(){return List.of(root,child);}
         @Override public void setupAnim(LivingEntity entity,float swing,float amount,float age,float yaw,float pitch){}
     }

@@ -81,7 +81,8 @@ public final class GeckoBindPoseCore {
             AffineTransform pose=RawCubeGeometry.affine(stack.last().pose());
             Vec3 pivot=new Vec3(bone.getPivotX()/16.0,bone.getPivotY()/16.0,bone.getPivotZ()/16.0);
             capture.joint(id,bone.getName(),parent,pose.multiply(AffineTransform.translation(pivot)),e);
-            if(bone.getCubes()!=null) for(GeoCube cube:bone.getCubes()) {
+            if(bone.getCubes()==null) throw new IllegalArgumentException("Gecko cube list unavailable");
+            for(GeoCube cube:bone.getCubes()) {
                 if(cube==null||cube.quads()==null) throw new IllegalArgumentException("missing Gecko cube geometry");
                 pushCube(stack,cube);
                 try {

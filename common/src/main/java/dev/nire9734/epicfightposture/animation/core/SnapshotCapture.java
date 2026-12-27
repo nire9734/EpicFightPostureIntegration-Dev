@@ -60,18 +60,21 @@ public final class SnapshotCapture {
         if(!modelBinds.containsKey(owner)) throw new IllegalArgumentException("unknown face owner "+owner);
         if(corners.size()<3) throw new IllegalArgumentException("invalid face size");
         List<Integer> indices=new ArrayList<>();
+        List<Mesh.Vertex> pending=new ArrayList<>();
         Evidence inferred=new Evidence(Evidence.Origin.INFERRED,provider,"unit rigid skin from observed part ownership");
         Evidence unknown=new Evidence(Evidence.Origin.UNKNOWN,provider,"vertex color not exposed by cube geometry");
         Mesh.Skin skin=new Mesh.Skin(Mesh.Skin.Kind.RIGID,List.of(new Mesh.Influence(owner,1)),inferred);
         for(Corner c:corners) {
             var n=c.normal();
             var converted=new Evidence.Observation<>(n.state(),n.value().map(frame.basis()::transformNormal),n.evidence());
-            indices.add(vertices.size());
-            vertices.add(new Mesh.Vertex(frame.toCanonicalPoint(c.position()),converted,c.uv(),
+            indices.add(vertices.size()+pending.size());
+            pending.add(new Mesh.Vertex(frame.toCanonicalPoint(c.position()),converted,c.uv(),
                     Evidence.Observation.unknown(unknown),skin,evidence));
         }
         if(frame.reversesHandedness()) Collections.reverse(indices);
-        faces.add(new Mesh.Face(indices,Evidence.Observation.present(owner,evidence),material,layer,evidence));
+        Mesh.Face face=new Mesh.Face(indices,Evidence.Observation.present(owner,evidence),material,layer,evidence);
+        vertices.addAll(pending);
+        faces.add(face);
     }
 
     public ModelSnapshot finish() {

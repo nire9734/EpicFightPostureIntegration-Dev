@@ -53,7 +53,7 @@ final class RawCubeGeometry {
                     Field u=named(v.getClass(),lionfish?"textureU":"u"), t=named(v.getClass(),lionfish?"textureV":"v");
                     uv=Evidence.Observation.present(List.of(new Mesh.Uv(u.getFloat(v),t.getFloat(v))),e);
                 } catch(NoSuchFieldException unavailable) { /* no speculative float order */ }
-                result.add(corner(pose,vec((Vector3f)pos.get(v)).scale(1.0/16),normal,uv,e));
+                result.add(corner(pose,vec((Vector3f)pos.get(v)),normal,uv,e));
             }
             emit(capture,owner,result,e);
         }

@@ -11,7 +11,7 @@ import java.util.*;
 /** Read-only Lionfish capture, using the existing default-pose source contract. */
 public final class LionfishSnapshotAdapter {
     public static ModelSnapshot capture(AdvancedEntityModel<?> model,String id,Evidence.Observation<String> variant,long generation) {
-        Evidence e=RawCubeGeometry.evidence("lionfish","default bind pose and ModelBox quads; model units divided by 16");
+        Evidence e=RawCubeGeometry.evidence("lionfish","default bind pose and ModelBox quads; source pixels, canonical blocks");
         SnapshotCapture out=new SnapshotCapture("lionfish",id,variant,generation,ModelPartSnapshotAdapter.FRAME,e);
         List<AdvancedModelBox> parts=new ArrayList<>();
         Set<AdvancedModelBox> expected=Collections.newSetFromMap(new IdentityHashMap<>());
@@ -42,12 +42,13 @@ public final class LionfishSnapshotAdapter {
         // scale not inherited by children requires the provider-specific compensation contract.
         if((b.scaleX()!=1||b.scaleY()!=1||b.scaleZ()!=1)&&p.childModels!=null&&!p.childModels.isEmpty()&&!p.scaleChildren)
             throw new IllegalArgumentException("Lionfish scaled parent requires verified child-scale contract");
-        Matrix4f m=new Matrix4f(parentMatrix).translate(b.positionX()/16,b.positionY()/16,b.positionZ()/16)
+        Matrix4f m=new Matrix4f(parentMatrix).translate(b.positionX(),b.positionY(),b.positionZ())
                 .rotate(new Quaternionf().rotationZYX(b.rotationZ(),b.rotationY(),b.rotationX()))
                 .scale(b.scaleX(),b.scaleY(),b.scaleZ());
         AffineTransform bind=RawCubeGeometry.affine(m);
         out.joint(id,p.boxName==null?"":p.boxName,parent,bind,e);
-        if(p.cubeList!=null) for(var cube:p.cubeList) RawCubeGeometry.cube(out,id,cube,bind,true,e);
+        if(p.cubeList==null) throw new IllegalArgumentException("Lionfish cube list unavailable");
+        for(var cube:p.cubeList) RawCubeGeometry.cube(out,id,cube,bind,true,e);
         if(p.childModels!=null) {
             int i=0;
             for(BasicModelPart child:p.childModels) {
