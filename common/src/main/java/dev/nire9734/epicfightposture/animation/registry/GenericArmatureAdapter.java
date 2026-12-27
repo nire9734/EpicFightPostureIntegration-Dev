@@ -117,16 +117,34 @@ public final class GenericArmatureAdapter {
         }
         if(joints.size()!=n)throw new IllegalArgumentException("incomplete native EF hierarchy");
         Rig rig=new Rig(joints);
-        for(int i=0;i<n;i++)check(rig.inverseModelBind().get("ef:"+i),readNative(armature.searchJointById(i).getToOrigin(),"ef:"+i+" inverse"));
+        for(int i=0;i<n;i++)check(rig.inverseModelBind().get("ef:"+i),readNativeInverse(armature.searchJointById(i).getToOrigin(),"ef:"+i+" inverse"));
         return new ModelSnapshot("epicfight",id,Evidence.Observation.unknown(unknown),generation,
                 Evidence.Observation.present(CoordinateFrame.CANONICAL,e),rig,Evidence.Observation.unknown(unknown),e);
     }
     private static AffineTransform readNative(OpenMatrix4f m,String phase) {
         try{return read(m);}catch(IllegalArgumentException ex){throw new IllegalArgumentException(phase+": "+ex.getMessage(),ex);}
     }
+    /**
+     * Native inverse-bind matrices are float inversion results, not authored local binds.
+     * Forge runtime observed m33=0.99999994 while the perspective terms were exactly zero.
+     * Accept at most one ULP about 1 only here, retain the original 3x4 coefficients,
+     * and require the caller's independent model-bind inverse residual check.
+     * Never alter the shared EF matrix or relax the authored/animated matrix reader.
+     */
+    private static AffineTransform readNativeInverse(OpenMatrix4f m,String phase) {
+        if(m!=null&&m.m03==0&&m.m13==0&&m.m23==0&&Float.isFinite(m.m33)
+                &&Math.abs(m.m33-1.0f)<=Math.ulp(1.0f)) {
+            try{return affineCoefficients(m);}
+            catch(IllegalArgumentException ex){throw new IllegalArgumentException(phase+": "+ex.getMessage(),ex);}
+        }
+        return readNative(m,phase);
+    }
     public static AffineTransform read(OpenMatrix4f m) {
         if(m==null)throw new IllegalArgumentException("null EF matrix");
         if(m.m03!=0||m.m13!=0||m.m23!=0||m.m33!=1)throw new IllegalArgumentException("non-affine EF matrix row=["+m.m03+","+m.m13+","+m.m23+","+m.m33+"]");
+        return affineCoefficients(m);
+    }
+    private static AffineTransform affineCoefficients(OpenMatrix4f m) {
         return new AffineTransform(m.m00,m.m10,m.m20,m.m30,m.m01,m.m11,m.m21,m.m31,m.m02,m.m12,m.m22,m.m32);
     }
     private static OpenMatrix4f write(AffineTransform a) {

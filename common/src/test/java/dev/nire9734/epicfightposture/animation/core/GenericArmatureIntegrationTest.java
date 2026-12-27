@@ -51,6 +51,25 @@ class GenericArmatureIntegrationTest {
         assertEquals(b.armature().getJointNumber(),capture.rig().joints().size());
         assertTrue(capture.mesh().value().isEmpty());
         assertEquals(b.armature().getJointNumber(),b.armature().deepCopy().getJointNumber());
+        // Observed runtime inverse row is affine to one float ULP, unlike a projective matrix.
+        // Use the real EF origin matrix: capture must not mutate it or bypass residual validation.
+        var inverse=b.armature().searchJointById(1).getToOrigin();
+        float originalW=inverse.m33,originalTx=inverse.m30,originalPerspective=inverse.m03;
+        try {
+            inverse.m33=0.99999994f;
+            assertEquals(SnapshotFingerprint.of(capture).rig(),
+                    SnapshotFingerprint.of(GenericArmatureAdapter.captureNative(b.armature(),"test:native",1)).rig());
+            assertEquals(0.99999994f,inverse.m33);
+            assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.read(inverse));
+            inverse.m33=.99f;
+            assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.captureNative(b.armature(),"test:native",1));
+            inverse.m33=0.99999994f; inverse.m03=Float.MIN_VALUE;
+            assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.captureNative(b.armature(),"test:native",1));
+            inverse.m03=originalPerspective; inverse.m30=originalTx+1;
+            assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.captureNative(b.armature(),"test:native",1));
+            inverse.m30=originalTx; inverse.m33=Float.NaN;
+            assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.captureNative(b.armature(),"test:native",1));
+        }finally{inverse.m33=originalW;inverse.m30=originalTx;inverse.m03=originalPerspective;}
     }
     @Test void generationAndProtection(){
         long g=GenericModelPreparation.begin();
