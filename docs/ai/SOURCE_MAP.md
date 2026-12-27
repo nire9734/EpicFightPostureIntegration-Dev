@@ -103,4 +103,4 @@ rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETI
 
 - I1継続 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`：C RawCubeGeometry/ModelPartSnapshotAdapter（確認済Mojang/SRG schema）、GenericArmatureAdapter（非affine phase/row診断）、GenericLiveObservation（renderer/model/静的fingerprint比較）、F/N client tick callers、既存 GenericArmatureIntegrationTest 10件内のUV/alias/非affine否定例追加。新規Patch未接続。正式CI 52181275396 Forge 793/793・NeoForge 768/768・Windows全成功。[I1](INTEGRATION.1.md)。
 
-- I1継続 `347d8b0220f8704e6f252116775bd227f5591707`：C GenericArmatureAdapter.captureNativeのinverse限定1 ULP読取・残差照合、既存 GenericArmatureIntegrationTest内の実EF行列肯定否定検証。Forge限定実機2でModelPart schema解消、5 LIVE Snapshot成功、Coral旧Patch所有への遷移を観測。新規Patch未接続。FULL CI 52182610711 NeoForge 768/768成功・Forge/Windows結果待ち。[I1](INTEGRATION.1.md)。
+- I1継続 `347d8b0220f8704e6f252116775bd227f5591707`：C GenericArmatureAdapter.captureNativeのinverse限定1 ULP読取・残差照合、既存 GenericArmatureIntegrationTest内の実EF行列肯定否定検証。Forge限定実機2でModelPart schema解消、5 LIVE Snapshot成功、Coral旧Patch所有への遷移を観測。新規Patch未接続。FULL CI 52182610711 Forge 793/793・NeoForge 768/768・Windows全3成功。[I1](INTEGRATION.1.md)。

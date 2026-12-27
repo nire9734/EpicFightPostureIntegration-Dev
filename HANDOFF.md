@@ -72,4 +72,4 @@
 
 - I1継続候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`：7ファイル更新、実EF mapping根拠付きModelPart schema修正とLIVE診断強化、FULL CI 52181275396 Forge 793/793・NeoForge 768/768・Windows 全成功。Forge観測1は静的497対象/47 UNOWNED PREPARED（投射物含む）、4 LIVEすべてPROTECTED、3 native rig観測・4 ModelPart PENDING。新規Patch未登録/未反映。詳細・設計境界は[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。13/41維持。
 
-- I1継続候補 `347d8b0220f8704e6f252116775bd227f5591707`：2ファイル更新、実機観測2のnative inverse row m33=0.99999994対応（1 ULP限定、perspective/残差/finite検証維持、元行列変更なし）、FULL CI 52182610711 NeoForge 768/768成功・Forge/Windows結果待ち。静的497/131 PREPARED/87376 vertices、5/5 LIVE snapshot・同世代static digest一致、4 PROTECTED+1 LEGACY_EFPI、新規Patch未接続。新規UNOWNED LIVE未確認、13/41。詳細[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。
+- I1継続候補 `347d8b0220f8704e6f252116775bd227f5591707`：2ファイル更新、実機観測2のnative inverse row m33=0.99999994対応（1 ULP限定、perspective/残差/finite検証維持、元行列変更なし）、FULL CI 52182610711 Forge 793/793・NeoForge 768/768・Windows全3成功。静的497/131 PREPARED/87376 vertices、5/5 LIVE snapshot・同世代static digest一致、4 PROTECTED+1 LEGACY_EFPI、新規Patch未接続。新規UNOWNED LIVE未確認、13/41。詳細[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。

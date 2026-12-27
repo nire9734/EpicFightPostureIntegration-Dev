@@ -36,4 +36,4 @@
 
 - Forge限定実機観測1：世代1の静的497対象/47 UNOWNED PREPARED、4 LIVE全PROTECTED、3 native rig digest一致、4 ModelPart取得失敗。原ログはrepo非保存。静的PREPAREDは戦闘Mob適格・実Entity新規Patch反映ではない。候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694` で実EF mapped schema根拠付き修正、診断強化。CI 52181275396 Forge 793/793・NeoForge 768/768・Windows 全成功。次はForge新JARでSpider/Zombie/Coral Golem（またはEnder Golem）、UNOWNED選択・実クラス・同世代静的比較・native rowを観測。詳細[I1](INTEGRATION.1.md)。
 
-- Forge観測2：c3fb7cbd診断形式/世代1、497/131 PREPARED/87376 vertex、schema116→0、5/5 LIVE snapshotとstatic digest一致、Coral静的UNOWNED→LEGACY_EFPI。native inverse実値m33=0.99999994（perspective厳密0）。候補 347d8b0220f8704e6f252116775bd227f5591707 でnative inverseの1 ULP限定処理・元行列不変と独立残差確認、既存I1テストへ反映。FULL CI 52182610711 NeoForge 768/768成功・Forge/Windows結果待ち。修正後実機はZombie、Blaze、Silverfish。新規Patch未認定。
+- Forge観測2：c3fb7cbd診断形式/世代1、497/131 PREPARED/87376 vertex、schema116→0、5/5 LIVE snapshotとstatic digest一致、Coral静的UNOWNED→LEGACY_EFPI。native inverse実値m33=0.99999994（perspective厳密0）。候補 347d8b0220f8704e6f252116775bd227f5591707 でnative inverseの1 ULP限定処理・元行列不変と独立残差確認、既存I1テストへ反映。FULL CI 52182610711 Forge 793/793・NeoForge 768/768・Windows全3成功。修正後実機はZombie、Blaze、Silverfish。新規Patch未認定。
