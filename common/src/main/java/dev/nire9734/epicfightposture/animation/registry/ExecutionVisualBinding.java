@@ -24,6 +24,17 @@ public record ExecutionVisualBinding(String executorClip,String victimClip,Strin
     private static boolean validId(String id){
         return id!=null&&id.length()<=MAX_ID&&id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+");
     }
+    /** Only a currently registered accessor and its exact resolved animation
+     * can prove an alias. Neither equal names nor equal asset values suffice. */
+    public static boolean matchesRegisteredAlias(String expectedId,String actualId,
+            Object expectedAccessor,Object actualAccessor,Object canonicalAccessor,
+            Object expectedAsset,Object actualAsset){
+        return validId(expectedId)&&expectedId.equals(actualId)
+                &&expectedAccessor!=null&&expectedAccessor==canonicalAccessor
+                &&actualAccessor!=null&&actualAccessor.getClass()==expectedAccessor.getClass()
+                &&expectedAsset!=null&&expectedAsset==actualAsset;
+    }
+
     public boolean matchesVictim(String clip,String digest){
         return victimClip.equals(clip)&&victimDigest.equals(digest);
     }

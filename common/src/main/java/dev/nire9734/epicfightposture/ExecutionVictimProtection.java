@@ -5,6 +5,7 @@ import dev.nire9734.epicfightposture.animation.registry.ExecutionVisualBinding;
 import dev.nire9734.epicfightposture.animation.registry.RuntimeAnimationRegistry;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
+import yesman.epicfight.api.animation.AnimationManager;
 import yesman.epicfight.api.animation.types.StaticAnimation;
 import yesman.epicfight.api.asset.AssetAccessor;
 import java.util.Map;
@@ -363,11 +364,13 @@ public final class ExecutionVictimProtection {
             if(type==null||!lease.victimClip.equals(type.executedAnimation().registryName().toString())
                     ||!lease.executorClip.equals(type.executionAnimation().registryName().toString()))
                 return visualFailure(lease,victim,"TYPE_CLIP_MISMATCH");
-            if(!exactRealClip(victim,type.executedAnimation())){
+            var victimMatch=realClipMatch(victim,type.executedAnimation());
+            if(victimMatch==RealClipMatch.MISMATCH){
                 visualProbe(lease,victim,executor,type.executedAnimation(),type.executionAnimation(),"PUBLISH_VICTIM_MISMATCH");
                 return visualFailure(lease,victim,"VICTIM_REAL_CLIP_MISMATCH");
             }
-            if(!exactRealClip(executor,type.executionAnimation())){
+            var actorMatch=realClipMatch(executor,type.executionAnimation());
+            if(actorMatch==RealClipMatch.MISMATCH){
                 visualProbe(lease,victim,executor,type.executedAnimation(),type.executionAnimation(),"PUBLISH_EXECUTOR_MISMATCH");
                 return visualFailure(lease,victim,"EXECUTOR_REAL_CLIP_MISMATCH");
             }
@@ -382,8 +385,9 @@ public final class ExecutionVictimProtection {
             }
             if(proof!=null&&!lease.visualBindingReported&&VISUAL_DIAGNOSTICS){
                 lease.visualBindingReported=true;
-                LOGGER.info("[EFPI-PAIR-RETARGET] server proof targetId={} executor={} victim={} digest={} actorProof={}",
-                        victim.getId(),proof.executorClip(),proof.victimClip(),proof.victimDigest(),proof.executor()!=null);
+                LOGGER.info("[EFPI-PAIR-RETARGET] server proof targetId={} executor={} victim={} digest={} actorProof={} actorMatch={} victimMatch={}",
+                        victim.getId(),proof.executorClip(),proof.victimClip(),proof.victimDigest(),proof.executor()!=null,
+                        actorMatch,victimMatch);
             }
             return proof;
         }catch(RuntimeException|LinkageError unavailable){return visualFailure(lease,victim,"PROOF_EXCEPTION:"+unavailable.getClass().getName());}
@@ -440,11 +444,29 @@ public final class ExecutionVictimProtection {
         }catch(RuntimeException|LinkageError failure){return "probe_failed:"+failure.getClass().getSimpleName();}
     }
 
-    private static boolean exactRealClip(LivingEntity entity,AssetAccessor<? extends StaticAnimation> clip){
+    private enum RealClipMatch { EXACT, REGISTERED_ALIAS, MISMATCH }
+
+    private static RealClipMatch realClipMatch(LivingEntity entity,AssetAccessor<? extends StaticAnimation> clip){
         var patch=EpicFightCapabilities.getEntityPatch(entity,LivingEntityPatch.class);
-        if(patch==null||clip==null||clip.isEmpty())return false;
+        if(patch==null||clip==null||clip.isEmpty())return RealClipMatch.MISMATCH;
         var player=patch.getAnimator().getPlayerFor(null);
-        return player!=null&&!player.isEmpty()&&!player.isEnd()&&player.getRealAnimation()==clip;
+        if(player==null||player.isEmpty()||player.isEnd())return RealClipMatch.MISMATCH;
+        var real=player.getRealAnimation();
+        if(real==clip)return RealClipMatch.EXACT;
+        // EF's registered animation accessors use the registry key for their
+        // asset map. Duplicate registration can leave the real animation with
+        // an older accessor, despite resolving the exact same registered object.
+        // A matching name alone or a different resolved object is not proof.
+        if(!(clip instanceof AnimationManager.AnimationAccessor)
+                ||!(real instanceof AnimationManager.AnimationAccessor)
+                ||real.isEmpty()||clip.registryName()==null||!clip.registryName().equals(real.registryName()))
+            return RealClipMatch.MISMATCH;
+        var canonical=AnimationManager.byKey(clip.registryName().toString());
+        if(canonical!=clip||real.getClass()!=clip.getClass())return RealClipMatch.MISMATCH;
+        var expected=clip.get();
+        if(expected==null||expected.isInvalid())return RealClipMatch.MISMATCH;
+        return ExecutionVisualBinding.matchesRegisteredAlias(clip.registryName().toString(),real.registryName().toString(),
+                clip,real,canonical,expected,real.get())?RealClipMatch.REGISTERED_ALIAS:RealClipMatch.MISMATCH;
     }
 
     private static void reportOnce(LivingEntity mob, int flag, String action) {

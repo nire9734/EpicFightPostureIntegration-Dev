@@ -24,6 +24,23 @@ class ExecutionVisualBindingTest {
         assertFalse(binding.matchesExecutor(7,uuid,"addon:attack","c".repeat(64)));
         assertThrows(IllegalArgumentException.class,()->base.withExecutor(-1,uuid,"b".repeat(64)));
     }
+    @Test void registeredAliasRequiresSameActualAssetAndCanonicalExpectedAccessor(){
+        var expected=new Object();var alias=new Object();var asset=new Object();
+        assertTrue(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:attack",
+                expected,alias,expected,asset,asset));
+        assertFalse(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:attack",
+                expected,alias,expected,asset,new Object()));
+        assertFalse(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:attack",
+                expected,alias,alias,asset,asset));
+        assertFalse(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:other",
+                expected,alias,expected,asset,asset));
+        assertFalse(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:attack",
+                expected,"different accessor class",expected,asset,asset));
+        assertFalse(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:attack",
+                expected,alias,expected,null,null));
+        assertFalse(ExecutionVisualBinding.matchesRegisteredAlias("addon:attack","addon:attack",
+                expected,null,expected,asset,asset));
+    }
     @Test void rejectsInvalidOrUnboundedEvidence(){
         assertThrows(IllegalArgumentException.class,()->new ExecutionVisualBinding("addon:attack","addon:attack","a".repeat(64)));
         assertThrows(IllegalArgumentException.class,()->new ExecutionVisualBinding("unqualified","addon:victim","a".repeat(64)));
