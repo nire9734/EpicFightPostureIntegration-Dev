@@ -10,14 +10,18 @@ import java.util.function.Consumer;
  * Structural hashes exclude generation and top-level model identity (field provenance is included); model identity incorporates both
  * content hashes and source/variant, while instance hash also incorporates generation. */
 public record SnapshotFingerprint(String rig, String mesh, String model, String instance) {
-    public static SnapshotFingerprint of(ModelSnapshot s) {
-        String rig=hash("rig",w->{
-            w.i(s.rig().joints().size());
-            for(Rig.Joint j:s.rig().joints()) {
+    /** Exact F2 structural digest, also usable for the expanded rig without a mesh snapshot. */
+    public static String rigOf(Rig rig) {
+        return hash("rig",w->{
+            w.i(rig.joints().size());
+            for(Rig.Joint j:rig.joints()) {
                 w.s(j.id()); w.s(j.name()); w.b(j.parentId().isPresent()); j.parentId().ifPresent(w::s);
                 w.s(j.role().name()); w.affine(j.localBind()); w.obs(j.pivot(),w::vec); w.evidence(j.evidence());
             }
         });
+    }
+    public static SnapshotFingerprint of(ModelSnapshot s) {
+        String rig=rigOf(s.rig());
         String mesh=hash("mesh",w->w.obs(s.mesh(),m->{
             w.evidence(m.evidence()); w.i(m.vertices().size());
             for(Mesh.Vertex v:m.vertices()) {
