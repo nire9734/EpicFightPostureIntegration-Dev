@@ -1,5 +1,13 @@
-# 対象別ソース索引（固定基準 c14a304f）
-
+# ソース索引 — 4.0.0移行
+新規基盤は未実装。以下は3.5.0固定比較元への探索入口（旧索引基準c14a304f、CLEANUP.2以前の削除済みクラス名も含むため存在を前提にしない）。PREPARE.3で変更対象・実存パス・テストを確認して台帳化し、以後新規パスは確認できた時点で追加。
+## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
+- commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
+- `RendererDiscoveryRuntime.Kind` はVANILLA_HUMANOID/EXTENDED_HUMANOID/VANILLA_SPIDER。入口: `HumanoidClientDiscovery` / `NeoForgeSourceModelPreparation` / 各backend、`SourceRigSnapshot`、renderer/所有権/専用server report。実パス/呼出しを変更前に確認。
+- 実選択: RuntimeAnimationRegistry / NativeActionCoverage、両loader CE resolver Wrap、既存GolemAnimations / GolemExecutionSupport。CE `isTargetSupported` はCustomExecuteEntity以外HumanoidArmature型要求（調査済み版）。後続呼出し契約を確認。
+- 詳細な旧調査: [固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §3a–g。実装時に全履歴を読み直さない。
+## 新規責務と設計索引（型/パス未確定）
+rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETING、mesh/Armature/renderer → MESH_RENDERING、asset/EF/CE → ASSET_INTEGRATION、validation → VALIDATION、runtime/cache/network/diagnostics → RUNTIME、依存/移行 → ARCHITECTURE（[索引](DESIGN.md)）。
+## 旧ソース索引（調査入口）
 コードブランチ内の実物で確認する。頻繁な「全リポジトリ取得」を避けるための入口。以下のC/F/NはJavaパッケージルート：
 - C = `common/src/main/java/dev/nire9734/epicfightposture/`
 - F = `forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/`

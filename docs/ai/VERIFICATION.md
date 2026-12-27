@@ -1,21 +1,27 @@
-# 検証・診断の規約
-
+# 4.0.0 検証・診断の規約
+進捗はHANDOFF、詳細設計は[DESIGN](DESIGN.md)。3.4.1継承基準・PREPAREで固定する3.5.0 HEAD・INTEGRATION.9基盤HEADを区別。旧実機結果は[固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §4、旧検証文書は[履歴](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/docs/ai/VERIFICATION.md)（廃止フラグとpreviewを現行手順としない）。
 ## CI
 コードHEADとGitHub Actionsのhead_shaを照合し、Forge Java17、NeoForge Java21、Windows bootstrapの結果を確認。失敗時は該当jobのerror行と前後だけ取得し、原因から最小修正。build/testの成功、JAR verificationと成果物、実機結果を区別する。public CIは移行元の証明のみ。DevのCIは初回push以後必要に応じworkflow_dispatch。
 
-## 実機の最小手順
-- 現行EF/CEのみ＋必須プラットフォーム依存で開始し、任意アドオンは後で。JARのコミット/CI runとMod版を記録。
-- `-Defpi.runtimeDiagnostics=true`（統合診断。サーバー/クライアント両側、専用なら双方のlog）。これは有効化フラグではなく診断。詳細motionは `-Defpi.executionMotionDiagnostics=true`（最大240サンプル/task）。
-- `-Defpi.runtimeTerrainDiagnostics=true` 地形詳細、`-Defpi.disableRuntimeTerrain=true` 新旧比較。他個別flag: `-Defpi.disableGuardBreakVisualRetarget=true`、`-Defpi.disableExecutionVisualRetarget=true`、`-Defpi.disableRuntimeContact=true`、`-Defpi.disableRuntimePairCorrection=true`。同一Mob/武器/clip/位置で比較。
-- [EFPI-RUNTIME-ELIGIBILITY] 選択/理由、[EFPI-RUNTIME-TERRAIN] result/placement/rootPreview（予測のみ）、実測 EFPI MOTION START/FINISH/SUMMARY（詳細TICK）、visual retarget・CONTACT・PAIRのdraw confirmedを照合。候補採用=処刑開始ではない、plan準備=描画ではない。対象外の理由はcoverage TSV。失敗の原因を特定するまで機能追加しない。
-- 追加診断: `/efpi_animation_audit @e[type=minecraft:zombie,sort=nearest,limit=1]` (OP/近距離)、private singleplayer `/efpi_preview live_original` / `live_auto` / `stop`。previewは認定ではない。詳細D/FINAL.1-TEST-PLAN.md。
-
+## 5段階の検証
+1. 純単体：graph/axis/bind/identity、非対称・同名・補助・欠損/曖昧・無効入力、mapping/score、補完 bind不変、TRS/FK、clip key/time/interpolation、mesh weight/UV/geometry、予算超過pending。
+2. 合成統合：異なるsource rigを3動作へ選択、下位候補、共通rig競合・backtrack、3action欠落、武器変更でrig不変、cache/generation/所有権、診断理由。
+3. 実API契約：両版EF/CEの真の登録/再生/clock/Type/resolver/死亡map/必須root/actor/event/damage/同期、model capture と renderer、狭い人型gate拡張、native/外部patch優先。JAR版・対象API・根拠を明示。
+4. 実機：新規非人型Mod Mobが旧人型入口なしで抽出→共通rig→実guard/通常/背後→実draw、HUD、解除を確認。対応可能な登録資産がある実対象を使用。確認不能なら未達/理由記載。Golem専用/BIPED-only/auto3方式でクリップ・見た目・契約比較。旧専用資産無断削除なし。両loader + 専用server/tracking、既存対照。
+5. 回帰/性能：下記既存仕様と4.0.0基盤baseline、初回/定常1/10/100等、p95/max、heap/GC/GPU/TPS/frame/network/cache。最適化前後同等性。
+## 実機・診断
+- EF/CE＋必須プラットフォーム依存の最小環境から、後で任意Mod。版・jar SHA/CI・環境/対象/武器/clip/地形を記録。server/client `-Defpi.runtimeDiagnostics=true` は診断のみ。詳細motion等の旧3.4由来フラグは必要箇所の実ソースで現存確認する（例: executionMotionDiagnostics）。CLEANUP.2で廃止された個別runtime無効化/比較/previewフラグやコマンドの復活を前提にしない。
+- 候補・plan・実割当・実task/再生・実描画・damage・releaseを別証拠とする。旧ログ接頭辞は実存箇所照合。4.0.0診断schemaは[RUNTIME](design/RUNTIME.md)。未観測は不作動と断定しない。失敗理由を限定してから修正。
+- 姿勢確認：遠目でsource姿勢とtarget姿勢が似るか、体格維持、左右独立、関節欠損/補完、mesh接続/通常表示復帰。方向差/位置差/連続性を診断し初期は視覚の厳格cutoffなし。武器接触/ペア品質/高度IKは品質工程の別範囲。
 ## 回帰マトリクス
-1. Zombie/Skeleton、長身Enderman型、Vex、Iron Golem、自動互換人型（Haunted Knight/Citadel Keeper等）、非対応骨格。基本3動作、体幹/HUD、頭身・Yaw、ダメージ、完了後操作。
+1. Zombie/Skeleton、Enderman、Vex、Iron Golem（3方式比較）、Spider、Deepling（Brute等）、自動互換人型（Haunted Knight/Citadel Keeper等）、非対応骨格。基本3動作、体幹/HUD、頭身・Yaw、ダメージ、完了後操作。
 2. 平地・崖・段差/階段/ハーフ・狭所・水/溶岩、native fallback、暗殺、拒否時guard維持。空中の実測と原意を区別。
 3. Legendary Monsters: Possessed Paladin/Cloud Golem/Endersent/Haunted Knight、Cataclysm: Ignis/Scylla/Maledictus、Iron's Spells 'n Spellbooks 古代の騎士など。対応対象/対象外/既存パッチ優先が正しいか（全てへの対応は必須でない）。
 4. WoM Antitheus、Satsujin、Herrscher、Torment、Solar、Napoleon、Ender Blaster、Dawn Day代表（Night Ritus Dagger含む）、MEA/Resurrection任意。右クリックの競合、方向、ゴーレム処刑、処刑後移動/攻撃。既存確認の9種は必要時D/GOLEM-ADDON.2。
 5. 3.4.1継承：Iron Golem通常/暗殺、EF parry（NeoForge21.18.0のrepelも）、Ignis独自フェーズ、処刑中guard再発/攻撃ダメージ抑制/処刑・暗殺ダメージ保証、Resurrection競合、独自攻撃・移動・effect抑制、騎乗拘束、武器操作復帰、guard SE/音量、診断。
 6. 専用サーバー＋追跡者＋一人称/三人称、異常終了（死亡/切断/ディメンション）、資産/データreload、不一致や未知のfallback。多数Mobの初回解析/キャッシュ/メモリ計測。
+
+7. 新規非人型Mod Mob（資産が成立する場合）、合成左右非対称・複数rig/未知・曖昧。Endersent等のIDは実環境で確認。原本の外部資産をテストrepoへ複製せず、合成fixtureを使用。
+8. ownership/OP失効/世代、same-name別accessor認証、task/HP確定exactly once、yaw/travel/地形拒否、死亡・切断解除、PoseStack復元、PvP EF stamina、背後暗殺角度/距離/hysteresis、ガード中再ブレイク禁止、旧MIN.3接地範囲・採用補正非退行。3.4.1と3.5.0の既存回帰を確認。
 
 提出資料は必要なもののみ: latest.log、coverage TSV、短い比較動画、該当版の依存JAR（必要な根・目的を示す）。第三者JAR/モデル/アニメーションデータ、ユーザー個人ログ、認証情報はGitHubに保存しない。ユーザーの環境ファイルはローカル解析のみ。

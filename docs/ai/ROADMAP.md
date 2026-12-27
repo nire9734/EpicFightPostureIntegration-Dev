@@ -1,34 +1,63 @@
-# 3.5.0 — 残存課題と完了条件
-
-進捗・CIはHANDOFFを正とする。以下は工程の責務と完了条件（今後の変更は承認済みの範囲のみ）。
-
-| 工程 | 状態/完了条件 |
+# 4.0.0 — 開発工程・完了条件
+進捗/固定SHA/CIはHANDOFFを正とする。DESIGN.0–8d承認済み、未実装。下記41工程を順に進める。段階内の通常作業は継続し、主要段階の境界・設計変更・重要機能削除・公開は別承認。CI成功と実機は別。詳細設計は[DESIGN](DESIGN.md)。
+## PREPARE (4)
+| 工程 | 成果・完了条件 |
 |---|---|
-| BASE.0/ANIM.1–2 | 3.4.1継承、依存と資産調査済み。既知の版の調査を繰返さない |
-| REGISTRY.1/MATCH.1–2 | runtime inventory、骨格特徴、独立動作候補探索は実装済み |
-| ELIGIBILITY/CACHE/SYNC | reviewed catalogue、同期codec/mirrorは基盤。RUNTIME.5で既存自動人型stock witnessのみlive |
-| RETARGET/CONTACT/PAIR | 安全な異基準骨格retargetを必須、現行補正維持。高度な接地・身体支持・IK・接触点最適化は後続版 |
-| TERRAIN/YAW | native yaw対策とRUNTIME.6開始配置までlive。完全な物理経路、動的地形、中断の未認定部分を残す |
-| RUNTIME.6検証 | 前後比較・実測ログ、崖で代替採用、拒否時guard継続、平地退行なし。失敗原因を限定修正 |
-| RUNTIME.7 | 汎用候補選択と資産の実際の適用（下記） |
-| RUNTIME.8 | 選択・資産・モデル証拠同期、キャッシュ性能計測、専用サーバー |
-| QUALITY.1 | 実際の割当・安全なretarget・3.4.1回帰を検証。高度補正は完了条件外 |
-| FINAL.1/2 | 3.4.1累積回帰、両ローダー/サーバー実機、独立監査、承認付きリリース準備 |
-
-## 3.5.0 必須目標（2026-12-27 ユーザー承認）
-- 骨格解析に基づく自動探索・選択・実割当。ガードブレイク・通常処刑・背後暗殺の3種類すべての適合。異基準骨格の安全なretarget、人型判定に依存しない自動互換対象の拡張。
-- CE既存処刑/暗殺・同期・ダメージ・音/FX・方向・地形安全性を維持。候補発見のみでは完了としない。7d残作業では通常/背後の実再生割当を優先。契約未知なら原因調査、無理な差替え禁止。
-- 高度な接地/身体支持・汎用IK・プレイヤー/Mob接触点最適化の高度ペアretargetは後続版へ延期。既存接地/ペア補正は維持。7d完了後8の同期/cache/性能/診断/不要コード整理、正式CIと実機で3.4.1非退行確認。
-
-## RUNTIME.7 — 重要
-- 目標: Mod AのMob1にMod Bが登録したEFパッチ/資産があり、Mod CのMob2の骨格と適合するなら再利用候補にできる。Mob ID、Mod名、身長のみで決めない。将来的な蜘蛛・ドラゴン等の拡張は資産があり安全な再生が証明できた場合。MEA等の必須化不可。
-- 骨格とクリップ分離、動作種別ごとの検索。既存パッチ優先。direct→安全なretarget、ただしペア・イベント・根座標・提供元利用条件・モデル証拠を満たす候補のみ。guardはEnderman系、通常/背後は別の人型系でも可。3種類に独立した実行可能な経路が揃うまで体幹を新規有効化しない。
-- Registryの観測ペアは存在証拠であって再利用証明ではない。登録済みペア、実行者/被実行者の両clip、source/target bind、イベント時計と所有権を確認。変換だけ成功したpreviewをlive対象にしない。元の武器のアニメーション優先、個別対応表は最小。未知/不足は理由を出す。
-- 既存native patch/golem/spider/ボスは保護。実行時地形の拒否をモデル適合cacheに混ぜない。検証済みの限定scopeから段階的拡張、実際の採用証拠と失敗fallbackをログに出す。
-- 最初に必要な基盤だけ読み、未完のレビュー証拠・サーバー/クライアントモデル・native type dispatchの接続を設計確定してから実装。既存APIの安易な置換禁止。
-
-## 地形の追加課題
-RUNTIME.6は初期配置とraw root advisory。根の距離追従/リンク/速度/モデル基準/座標同期等の実物と実測を照合。未検証の予測を物理安全証明にしてはならない。完全な経路適応、動的地形時の中断・後始末は後続の安全評価を要し、現行の修正を退行させない。実機で再現する重大な問題は3.5.0必須課題として扱い、ない場合も制限を明示して延期承認を得る。
-
-## リリース
-公開リポへのコードのみ反映、main統合、タグ、CurseForgeは別途承認。Docs mainの私的台帳は公開しない。
+| PREPARE.0 | 最新3.5.0 HEADとCI、3.4.1比較基準、採用修正、既知の実機制限を固定 |
+| PREPARE.1 | 固定3.5.0から新規4.0.0、Forge/NeoForge版・成果物設定更新。旧枝不変 |
+| PREPARE.2 | EF/CE/抽出・描画・専用server APIの限定実物確認、技術可否/不足JAR/契約の整理。既存根再調査なし |
+| PREPARE.3 | KEEP/ADAPT/EXTRACT/REPLACE/REMOVE台帳、既存テスト/回帰基準と新規core境界確定、CI |
+## FOUNDATION (9)
+| 工程 | 成果・完了条件 |
+|---|---|
+| FOUNDATION.1 | immutable共通rig/mesh/pose/証拠・座標規約と数値基礎 |
+| FOUNDATION.2 | 汎用骨格/geometry抽出adapterとsnapshot/fingerprint、合成fixture/実入力確認 |
+| FOUNDATION.3 | 4成分rank、root起点mapping、曖昧性、非対称テスト |
+| FOUNDATION.4 | 対象骨格補完・共通rig生成、bind不変/競合検証 |
+| FOUNDATION.5 | bind相対およびモデル空間FK pose変換、遠目姿勢の指標・identity |
+| FOUNDATION.6 | sample/clip生成、元時間・補間・端点・関連契約 |
+| FOUNDATION.7 | 対象固有mesh、局所分割/weight、bind再現 |
+| FOUNDATION.8 | 資産索引・3動作探索・共通rig候補組合せと厳格技術検証 |
+| FOUNDATION.9 | 純処理統合、fixture/不正/複数資産ケース、診断、両loader CI |
+## INTEGRATION (9)
+| 工程 | 成果・完了条件 |
+|---|---|
+| INTEGRATION.1 | EF汎用Armature/ownership patch・非人型入口を接続 |
+| INTEGRATION.2 | renderer/mesh/lease、通常表示と復元、既存採用接地維持 |
+| INTEGRATION.3 | EF NEUTRALIZE実割当・再生・認証・解除 |
+| INTEGRATION.4 | CE通常処刑/背後暗殺、実resolver/Type、両clip・event/damage・地形契約 |
+| INTEGRATION.5 | 新規3動作共通rig admissionと体幹/HUD、既存専用非退行 |
+| INTEGRATION.6 | server権威・client同期・認証・専用server/追跡 |
+| INTEGRATION.7 | cache/世代/資源/lifecycle、診断・一時拒否 |
+| INTEGRATION.8 | 実機比較・新規非人型Mod Mob・Golem三方式・既存回帰、切替 |
+| INTEGRATION.9 | legacy汎用経路・不要コード整理、全基盤実接続/CI/実機証拠、固定baseline HEAD（基盤完成判定） |
+## QUALITY (7; 基盤完成後に範囲承認)
+| 工程 | 成果・完了条件候補 |
+|---|---|
+| QUALITY.1 | baseline実機品質の分類・改善範囲承認 |
+| QUALITY.2 | mapping/pose再現の改善 |
+| QUALITY.3 | 仮想関節周辺mesh/weightの改善 |
+| QUALITY.4 | 接地・支持品質の改善 |
+| QUALITY.5 | 武器到達/入り込み・接触品質 |
+| QUALITY.6 | player-Mobペア位置/接触・協調品質 |
+| QUALITY.7 | 品質比較と3.4.1/基盤回帰 |
+高度補正・IK・厳密衝突等を無条件で実装する承認ではない。基盤側の安全契約はQUALITYへ延期しない。
+## OPTIMIZATION (6)
+| 工程 | 成果・完了条件 |
+|---|---|
+| OPTIMIZATION.1 | 正確性/品質baselineと実測性能（初回/定常・1/10/100等） |
+| OPTIMIZATION.2 | 骨格取得・検索/mapping効率化 |
+| OPTIMIZATION.3 | clip生成・補間・格納効率化 |
+| OPTIMIZATION.4 | mesh/描画/weight処理の効率化 |
+| OPTIMIZATION.5 | cache/scheduling/network、メモリ/世代 |
+| OPTIMIZATION.6 | baseline同等性と測定比較・回帰 |
+## RELEASE (6)
+| 工程 | 成果・完了条件 |
+|---|---|
+| RELEASE.1 | 全体独立監査、契約/不要コード/所有権 |
+| RELEASE.2 | 原因付き修正と再監査 |
+| RELEASE.3 | 固定HEAD正式両loader CI/Windows・成果物 |
+| RELEASE.4 | 両loader実機・専用server/追跡・長時間/異常系検証 |
+| RELEASE.5 | 版、jar命名、配布・説明文書、既知制限整理 |
+| RELEASE.6 | 明示承認後のみ公開repo同期・統合/タグ/配布 |
+工程単体の成功を全Mobへの適用・全品質の認定にしない。3.5.0の旧[ROADMAP](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/docs/ai/ROADMAP.md)は歴史資料、旧工程は継続指示ではない。
