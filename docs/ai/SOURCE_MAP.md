@@ -1,5 +1,19 @@
 # ソース索引 — 4.0.0移行
-新規基盤は未実装。以下は3.5.0固定比較元への探索入口（旧索引基準c14a304f、CLEANUP.2以前の削除済みクラス名も含むため存在を前提にしない）。PREPARE.3で変更対象・実存パス・テストを確認して台帳化し、以後新規パスは確認できた時点で追加。
+新規基盤は未実装。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
+
+## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）
+C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・caller・テストを読む。
+| 接続点 | 実パス（.java省略） |
+|---|---|
+| model capture | C compat/humanoid/client/{ModelPart,Gecko,Lionfish}SourceRigAdapter; C compat/humanoid/rig/SourceNodeSnapshot, SourceRigSnapshot; F compat/humanoid/client/SourceModelPreparation; N neoforge/compat/models/NeoForgeSourceModelPreparation |
+| renderer入口 | F compat/humanoid/client/HumanoidClientDiscovery, PreparedHumanoidModel; N neoforge/client/NeoForgeRendererDiscoveryClient, NeoForgePreparedRig; F mixin/client/RuntimeAnimationRendererMixin; N neoforge/mixin/RuntimeAnimationRendererMixin; C compat/humanoid/client/RuntimeMeshOwnership |
+| rig/patch | C compat/humanoid/runtime/epicfight/HumanoidArmatureFactory; C compat/humanoid/rig/HumanoidSkeletonResolver, ConservativeHumanoidSemanticAnalyzer; F compat/humanoid/LightweightHumanoidPatch; N neoforge/compat/NeoForgeLightweightHumanoidPatch, NeoForgeAutoCompatibility |
+| authority | F compat/humanoid/HumanoidDiscoveryServer; N neoforge/discovery/NeoForgeRendererDiscoveryServer; C compat/humanoid/RendererDiscoveryRuntime, RendererDiscoveryReportProcessor |
+| admission/実割当 | C PostureExecutionEligibility; R RuntimeAnimationRegistry, NativeActionCoverage, AnimationAssetRegistry; F mixin/ExecutionRangeMixin; N neoforge/mixin/NeoForgeExecutionRangeMixin |
+| clip/姿勢/接地 | R EpicFightSkeletonReader, EpicFightClipAdapter, PoseRetargeter, GuardRetargetPlan, RuntimeMinimumContact; C ExecutionVictimProtection（realClipMatch/visualBinding） |
+| 継承契約 | C PostureEngine, ExecutionDamageTracker, ExecutionTaskState |
+
+PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あり。新規coreはまだ型/実パス未作成。FOUNDATION.1でJava17純粋境界から確定する。
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
 - `RendererDiscoveryRuntime.Kind` はVANILLA_HUMANOID/EXTENDED_HUMANOID/VANILLA_SPIDER。入口: `HumanoidClientDiscovery` / `NeoForgeSourceModelPreparation` / 各backend、`SourceRigSnapshot`、renderer/所有権/専用server report。実パス/呼出しを変更前に確認。
