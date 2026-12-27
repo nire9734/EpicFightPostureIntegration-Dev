@@ -162,3 +162,33 @@ A案（限定inactive LivingEntityPatchの早期登録）：直接tryHurtの戻�
 - Server独立sourceは未成立。LocalRigAdmissionは維持。共通のserver-safe定義から両側が独立Rigを再構築し、client実Rendererのvariant/geometryと照合する案を優先（client Renderer/ModelPartをserverにロードしない）。実Renderer同一とserver信頼根拠は別。既存の2回bakeは同一性だけを示す。
 - LAN公開前の失効・既存Entity/mapper/provider撤去、または試験session公開不可の確実な境界は未成立。新規登録全環境停止中であり実隔離機能の検証と混同しない。
 - 優先判断：これ以上detached成功のみを積み重ねても登録後のイベント差・atomicityを解消しない。次に局所event境界＋loader別公開/rollback境界の成立を有限検証するか、早期Patch登録を前提とする設計の再検討を行う。実行可能なJARを作れるまでは追加実機を依頼しない。I1b実Patch未接続/実行到達なし/反映なし、I1/I6-pre完了保留13/41、I2禁止。
+
+## I1 公開境界・工程依存の再設計（承認済み調査、実公開は禁止）
+開始 c591ccfdb9a7b56a4c04bedaf4124561f460669e、候補 d7c7baf11e88a06f9eac85f281e9594d45438310（1 commit/5 files、既存5変更・削除0）。A早期inactive登録は正式不採用、Bは未公開準備に限定。Silverfish第一、Blaze予備。追加Mob探索/ユーザー実機なし。13/41、I1/I6-pre完了保留、I2以降着手/工程変更なし。
+
+### 3方式の可否（既取得依存JARの確認済根を再利用、CE呼出し順のみ限局照合）
+| 方式 | 結論・根拠 |
+|---|---|
+| 事前準備型 | 採用。実model snapshot、独立Rig/Armature、EF登録列挙、CE Type key/actor/victim/offset/rotationOffset/totalTickは対象Patchなしで読取可能。正準binding、reuse/要求、実行契約は登録一覧と別。F8 plannerはmissing Facts、canonical、pair許可集合が全部揃うまでPENDING。 |
+| 限定公開型 | 第一候補の設計、未成立。新Entityの通常EF provider/fallbackを優先し、真に未所有・適格・同一Rig/世代に限り完全初期化後に公開。型mapへの動的書込より、所有Patch専用のper-instance Armature供給と局所provider境界を優先検討（下記）。 |
+| 実行時連携型 | Native/専用/外部Patchの既存経路は維持しC方式(native Type/task + Mob pose)を優先。未所有SilverfishのPatchなしnative taskは不成立：両CEのtryExecute/tryAssassinate/entityForceExecute（明示Type overload含む）は両Patchを取得しnullで終了。ExecutionTaskも自身で両Patchを取得しplayAnimationSynchronizedを使用。独自Task/時計、lookup全体の偽装、強制再Attachは行わない。 |
+
+### 事前取得と実選択の循環
+- Forge CE2.3.8.1 / Neo CE2.3.8のExecutionHandler.getExecutionType(executorPatch,targetPatch)は実main hand CapabilityItem、Item、WeaponCategory、Styleを取り、item優先→category fallback、対象EntityType/entity-specific→datapack entity、CustomExecuteEntityの条件/callbackを経てTypeを返す。tryAssassinateはExecutionTypeManager.getAssassinationType(executorPatch,targetPatch)を実行する（ForgeのInteger overload、NeoのServerPlayer overload）。isTargetSupportedはCustomExecuteEntity.canBeExecuted、さもなければHumanoidArmature。canAssassinateは実状態・effect等を参照。Type登録getterはこれらの実選択の代替でない。既存両loader ExecutionRangeMixinは実resolver returnの観測/専用・旧対応を保持。null Patchでresolverを呼ぶ、名前でTypeを割当、無関係pair置換は禁止。
+- 依存: I1 model/EF Armature → I2 mesh接続、I3 actual guard accessor、I4 actual CE Type/task契約 → I5 all-three admission / HUD。旧要求では I1実Patch公開→I3/I4実選択→I5全3動作成立→I1公開許可 の循環。I6-pre server独立source/variant/epochも公開前必須。単なる登録一覧は循環解消にならない。
+- **別承認提案（工程数41維持、正式完了の二重計上なし）**：I1実公開を保留したままI3/I4の読取・契約抽出とI2の純準備接続設計、I5の事前候補集合証明だけを限定先行（実Renderer切替、実Clip再生、実Task、HUDは未着手）。実行前にactor/weaponを確定できないため、DESIGN.6基本admissionとruntime gateを分ける。基本admissionには供給元が明示的に保証するselection-domain/再利用契約からの有限許可集合（実登録ID/Accessor/Type identity、条件、対象variant/世代、3clip共通rig/mesh、event/death/timing、未確定ならPENDING）を使えるか検証する。現行Fact.SELECTIONやPolicy.allowedの証拠を捏造/緩和しない。CE提供の独立根拠が取れない候補は不採用。将来の実player actionでは実resolverを従来通り1回評価し、許可済みidentityと完全一致した時だけ実行、未許可/変更時は拒否しRigを変更しない。実Type/task/damage/死亡やguard実再生の認定は公開後の別ゲート。明示許可集合で基本admissionが成立しても現在は実公開不可。I1〜5の実施依存、I1完了条件の調整が必要なら承認を得る。正式工程順・完了条件はこの変更で変更していない。
+
+### 公開・撤去の境界（設計候補、実装/成立未認定）
+既存実APIで両mapの原子的書込/撤去は保証なし。型map 2個を書換える方式を第一候補から外し、**型mapに書かないper-instance方式**を検討する。Armatures.getArmatureForの型map依存は、所有 generic Patch のLivingEntityPatch.onConstructed内部の当該呼出しだけを、事前検証済み独立Armature供給に差替える局所Adapter/Mixin候補。全体getter/他Patchは変更しない。既存Native/専用/外部 factoryが存在する、またはfallback GlobalMobPatchが生成される場合は元Patchを維持。factoryのnull返り/例外を未所有と混同しない。
+- Forge: EntityPatchProvider constructorはCUSTOM→標準mapを選択、factoryがないとGLOBAL_STUN ruleでGlobalMobPatchを生成。既存CapabilityEvents.attachEntityCapabilityでonConstructedがfactory catchの外、addCapability前。自身のみ、元providerのmap/選択/fallback確認後かつCapability公開前に検証済みPatchを準備し、元初期化契約を正確に1回だけ通す境界を候補とする。例外で自身を外すだけでEntity副作用が戻るとは限らない。実Entityデータ/属性/イベント前後比較が必要。
+- Neo: CommonEntityPatchProviderはdatapack→標準map優先。factoryがなければ同じGLOBAL_STUN fallback。AttachmentEntityPatchProvider ctorがgetCapability結果を保持してからonConstruct hookがonConstructedを呼ぶ。LivingEntityPatch ctorはExpandedSyncedDataを自身に生成/登録、onConstructedはArmature/Animator/postInit、EntityPatch.onJoinWorldが初期化flagを設定。保持前に初期化全体を安全に完了できる時点と、後のonConstructで二重初期化を防ぐ自己専用状態の境界を検証する（既存initialized flagを書換えない）。成立不能なら公開しない。
+- 自己のper-entity準備所有・epoch pin、失敗時は未公開物を破棄。型map書込を避けられれば第三者mapの巻戻しそのものが不要になる。ただし既に公開したPatch/ExpandedData/Animator・他mod参照の原子撤去は別問題。LAN公開前に確実に終了/撤去できる境界、または承認済み試験sessionのLAN公開拒否を必要とする。Reload・World終了は新規生成/旧証拠利用を停止し、既存Entity lifetime終了・同期/参照解放の確認なしで再登録/転用しない。live detachを行わない。信頼できるserver-safe model定義と実renderer照合は未成立。I6-preは依然有限判定のみ。
+
+### イベント差分と将来の対照条件
+前回確定のtryHurt（Neo TAKE_DAMAGE_INCOME/加害側MODIFY_ATTACK_DAMAGE含む）、Stunのpre-effectsとreduction/座標、死亡要求、WEIGHT/Join、Animator/Tickを再解析せず使用。新確認はGlobal Stun fallbackとCE入口（上記）。元Patchなしと同じnormal経路を維持する候補は、EFPI所有かつ当該3動作以外の局所イベント呼出し箇所を元null相当の分岐へ通す方式。実EF/CEの正常・異常でイベント呼出回数/通知/cancel、ダメージ/HP、副作用（SE/particle、state/属性、位置・AI・Tick、死亡、global fallback）を実Entity対照で検証する。通常死亡/AI/他stun等を独自再実装しない。全Capability lookupを隠さない。任意外部ModがPatch存在自体を判定する場合の普遍的非介入は保証できず、未証明環境は保留。自己Patchに限る局所hook位置、public-before-init/rollbackの実証はまだない。新規実Patchは登録しない。
+
+### 最小実装・正式検証
+既存サーバー側RuntimeAnimationRegistry.rebuild/clearのactive/generationに連動する、OP明示コマンド `/efpi_animation_audit inventory`（既存target引数も維持）を追加。Minecraft server threadを確認し、Patch lookupやRenderer/モデル要求をせずRegisteredActionReader.captureForPreparationを呼ぶ。登録EF ID/CE Typeキー/役割/participant/timingを捕捉、解決済み3動作候補のparticipantだけ最大128 unique clipまでraw fingerprint読取（超過は全clip読取保留・incomplete）。外部の任意callbackやresolverは呼ばない、source death lookupもこの経路では延期。候補以外のassetはIDのみ、binding/選択/再利用は未付与、結果は4行の有限scalar報告でpublication=NOT_AUTHORIZEDかつruntimeSelection=NOT_EVALUATED。サーバー登録の書込み・恒久cache・自動tick呼出なし。既存F8 full captureは維持。これは本番診断コード接続であり、実機command到達/登録済EF clip取得は未観測。コマンドをユーザーに実行要求しない。
+- RegisteredActionInputTestに3件（実依存登録read-onlyと未解決保持・raw cap、合成成立候補の技術Facts≠runtime選択、実Brigadier command treeで両入口保持）。Neo existing includeとCI gate更新、非付着Patchテスト追加なし。
+- [正式FULL CI 52189888801](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52189888801) 対象 d7c7baf11e88a06f9eac85f281e9594d45438310、Forge 127 suites/816 tests、NeoForge 123 suites/791 tests、RegisteredActionInputTest 各6/6（増分3/3）、failure/error/skip各0、両JAR検査/artifact upload、Windows Gradle成功・全3ジョブ成功（実jobログ照合）
+- 実ヘッドレスの証拠：両loaderのI1_PREP行一致：generation29、inventoryComplete=false、EF assets=0、issues=16、guard resolved/unresolved=0/0、CE execution 0/6・assassination 0/2、rawParticipants/canonicalVictims/completeFacts=全0、publication=NOT_AUTHORIZED、runtimeSelection=NOT_EVALUATED。未取得EFを登録済み資産成功とみなさない。実資産取得はロード後の実行経路で後続確認。I1b本番Patch未接続、I3/I4再生/Task未接続、I2以降の正式開始・完了はなし。3.5.0/公開repo/原資産無変更。
