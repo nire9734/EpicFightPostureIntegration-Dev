@@ -1,0 +1,65 @@
+# FOUNDATION.9 — 汎用アニメーション基盤の統合検証
+
+## 固定範囲
+- 開始 `2e02acda768eb7418aaccd67bd6e35d7e6c904de`、検証対象 `8fb99449e4175caa1687db76132bbc56e769ad89`（1 commit・5 files、追加3/変更2/削除0）。コードはDev 4.0.0、文書はDev mainのみ。旧runtime/renderer/patch/登録/HUD/ネットワーク/依存/原資産変更なし。3.5.0/公開repo不変。
+- [正式FULL CI 52165639320](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52165639320)：Forge Java17 124 suites/783件、NeoForge Java21 120 suites/758件、failure/error/skip各0、Windows Gradle 8.8/9.2.1 bootstrap全3成功、両JAR検査・artifact upload成功。Java17共通core、NeoForge既存main/test explicit include、XML gate追加。
+- FOUNDATION.1–8は有限純処理基盤として検証。これはDESIGN.8cのINTEGRATION.9基盤完成HEADとは異なる。実ゲーム経路への接続・到達・結果反映・実機は後続。
+
+## 独立検証と成否
+新規 `FoundationIntegrationTest` 11件、`FoundationIntegrationInputTest` 2件（各13件、累積F1–9各157件）。既存F1–8各144件維持。両loaderのF9ログ比較：F9の14行を時刻と順序を除いて完全一致。
+
+| 要求 | 経路と結果 |
+|---|---|
+| 同一Rig・決定性 | 合成非対称箱capture→F8索引・F3順位→F4/F7/F5/F6 CPU→診断、1組合せ/9,801 vertex samples、bind誤差0。入力逆順・詳細あり/なしの3clip digest一致、元model・source clip fingerprint不変。同一Rig objectを3clipとmeshが参照。 |
+| 異Rig・候補競合 | 3 source rig（比率差）→共通target、最初の共有slot競合を記録、2組合せ目成立、9,801 vertex samples。仮想関節不要。 |
+| 仮想関節・明示合成アンカー | F2 capture→明示synthetic anchor certificate→F4三要求→F7→F5/F6 3異clip（異角度・event）→CPU。virtual1、binding3、27→51 vertices、4 faces分割、369 pose probes/18,819 vertex samples、bind誤差0、最大変形0.6878121744823877 blocks。元model/clip fingerprint維持。F3自動探索・F8自動選択の成功証拠ではない。 |
+| 仮想関節・自動アンカー不足 | F8の実rank/searchで非零中間関節例はF4 PENDING、distal anchor不足、partialなし。F3の未確定を強制上書きしていない。 |
+| 非人型 | 実Vanilla Spider model capture、3合成clip、95,832 vertex samples、264 vertices、bind誤差0。実資産や実描画でない。 |
+| 動作欠落・契約未知 | SELECTION PENDING / CONTRACT PENDING を区別、DEATH fact UNKNOWN を明示。未知skin/clip補間もPENDING、部分公開なし。 |
+| 不正Geometry/Weight/Clip/Time | 重複face位置→MESH REJECTED、負/不正合計/非有限weight・非有限key/event範囲外は構築境界拒否（旧テストを含む）。animated scale未認定→CLIP PENDING（meshが一度内部成立していても部分公開なし）。 |
+| 予算 | 候補数INDEX、組合せSEARCH、clip sample/values CLIP 2種、CPU vertex×probe の5種類をBUDGET、部分公開なし。 |
+| 世代・native保護 | publish後旧結果/index不使用、旧policy GENERATION PENDING、native PROTECTEDで探索0・構成なし。 |
+| 実登録inventory | 実RegisteredActionReaderをそのまま渡し、EF未取得/CE未解決のままPENDING。合成資産差替えなし。実ログ：assets=0 / pendingPairs=8 / complete=false / INDEX PENDING。 |
+| 診断 | 9 sectionすべて、失敗stage/候補/attempt/statusと理由、詳細cap0/2/512、omitted件数・不変結果、通常searchとの同一clip digest。 |
+
+## 診断スキーマ
+`FoundationDiagnostics` / `CommonActionPlanner.inspect(index,target,policy,budget,detailLimit)` は従来searchと同一評価経路。通常searchはtraceなし・従来のResult/Failureのみ。inspectはInspection(Result, Report)。Reportはschema `efpi.foundation.v1`、asset/selection/model generation（それぞれ独立）、target fingerprint、最終status、組合せ数、CPU vertex samples、通常Failure、詳細Entryリスト、omitted。cap 0–4096 rows（0=summaryのみ、超過は切捨て数を保持）。Entry=section, stage, state, attempt, candidates, 安定順のscalar fields。traceにはRig/Mesh/Clip本体を入れず、失敗試行のscalar証拠のみ。ログ出力なし。通常失敗理由と詳細収集を分離。実行時ログ・cache ownership・レート制限はINTEGRATION.6–7。
+
+| Section | 記録 |
+|---|---|
+| MODEL | provider/model/generation、frame/mesh観測状態、joint数、全fingerprint |
+| ASSET | inventory counts、complete、issues数、pending type/timing/参照、choice role・missing facts・raw/canonical digest、許可集合除外 |
+| MATCH | 実候補順位、exact/scale/score、対応数・曖昧/未知数 |
+| AUGMENT | 要求数、binding/virtual数、F4 outcome/reason、競合attempt |
+| CLIP | source/target digest、clock/duration/event件数、knots/jumps、midpoint位置/回転、segment drift、変換失敗段階 |
+| MESH | 頂点数・分割・最大influence・weight/bind/法線/面積誤差、CPU probe/変形量 |
+| ADMISSION | TECHNICAL_SUCCESS/PROTECTED/PENDING/REJECTED/BUDGET、atomic compositionの有無、runtimeEligibility=false |
+| BUDGET | 候補/組合せ/CPU/clip sample/value/hz限界、使用量、超過stage |
+| GENERATION | asset/selection/model世代、stale selection理由。Catalogによる失効検査は別途必須 |
+
+UNKNOWNは取得根拠の不足を示す詳細状態、PENDINGは探索保留、REJECTEDは技術拒否、BUDGETは資源上限。PROTECTEDは既存経路の保護。PASSは当該純処理段階のみ。例（合成箱）: MESH BUILD PASS attempt=1 vertices=27 sourceVertices=27 splitFaces=0 maxInfluences=1 weightError=0 bindPositionError=0; ADMISSION FINAL TECHNICAL_SUCCESS compositionPublished=true runtimeEligibility=false。自動欠落chain: AUGMENT RIG PENDING missing or ambiguous distal anchor for mid。実機成功を装わない。
+
+## INTEGRATION接続台帳（必須引継ぎ、管理起点F9）
+状態は独立5列。純処理証拠 V=有限検証済、L=限定（実登録/自動補完等未確定）、—=未対象。以下の本番接続/到達/結果反映/実機は**新規4.0.0経路のみ**、全項目未接続/未確認。旧3.5.0本番経路の実績を移し替えない。各行の既存ソースはSOURCE_MAP/PREPAREで確認済み調査入口（実装前にcallerとloader別差異を確認；新規接続を意味しない）。更新時は対象SHA、loader、テスト/実ログ、実データID/digest/世代、否定例を行に付す。コード存在やCIだけで達成にしない。
+
+| ID / 工程 | 純処理または本番責務 → 接続候補入口 | 純処理 | 本番接続 | 実行到達 | 結果反映 | 実機 | 成立証拠/ゲート |
+|---|---|---|---|---|---|---|---|
+| I1a / INTEGRATION.1 | ModelSnapshot/ModelPartSnapshotAdapter/Gecko/Lionfish → 各loader SourceModelPreparation・renderer discovery | V | 未接続 | 未確認 | 未確認 | 未確認 | 実Mobを旧人型必須入口なしでcapture、実モデルID/rig/mesh fingerprint/世代と取得根拠、未知属性安全拒否 |
+| I1b / INTEGRATION.1 | Rig/RigAugmenter/PoseRetargeter → HumanoidArmatureFactoryの置換入口・LightweightHumanoidPatch/NeoForgeLightweightHumanoidPatch・所有権 | L | 未接続 | 未確認 | 未確認 | 未確認 | 実generic Armatureに元/追加graphとbind反映、非人型、補完anchor根拠、native/他Mod patch保護・所有権。F3不足ならpending |
+| I2 / INTEGRATION.2 | MeshSkinner/CpuSkinner → RuntimeMeshOwnership・両RuntimeAnimationRendererMixin・prepared model | V | 未接続 | 未確認 | 未確認 | 未確認 | 実SkinnedMesh/Renderer bind・weight・GPU制約と実変形描画、通常表示/lease復元、旧採用接地非退行 |
+| I3 / INTEGRATION.3 | RegisteredActionReader/PoseClip/ClipRetargeter guard → RuntimeAnimationRegistry・NEUTRALIZE実割当/patch | L | 未接続 | 未確認 | 未確認 | 未確認 | EF登録完了後に実Clipを取得、raw→canonical正準化、実選択accessorの同一性/実NEUTRALIZE再生到達・時間/停止/解除 |
+| I4a / INTEGRATION.4 | ActionAssetIndex/ClipRetargeter 通常処刑 → ExecutionRangeMixin/NeoForgeExecutionRangeMixin、CE実Type/resolver、ExecutionTaskStartMixin | L | 未接続 | 未確認 | 未確認 | 未確認 | 実登録asset・武器別resolver・native Type/actor/victim identity、通常Task開始とclip同期、event/damage/death/方向/地形契約 |
+| I4b / INTEGRATION.4 | 同上 背後暗殺 → 両loader CE暗殺resolver/task・ExecutionVictimProtection | L | 未接続 | 未確認 | 未確認 | 未確認 | 実暗殺Type/武器・背後判定・両clip、task/死亡/音・効果・damage・地形/解除、通常と混同しない |
+| I5 / INTEGRATION.5 | CommonActionPlanner・3 action共通rig/mesh → PostureExecutionEligibility/PostureEngine/各loader HUD入口・NativeActionCoverage | V | 未接続 | 未確認 | 未確認 | 未確認 | 実選択契約全3成立時だけ新規適格/体幹表示、欠落/未知/予算は非適格/保留。既存native/固有対応保護。実状態反映 |
+| I6 / INTEGRATION.6 | server権威/同期・実clip認証 → RendererDiscoveryReportProcessor/AnimationEligibilitySync/各loader protection network | — | 未接続 | 未確認 | 未確認 | 未確認 | server判定、client rig/clip digest一致、専用server・追跡者、generation/所有権、local fallbackはserver成功を書換えない |
+| I7a / INTEGRATION.7 | ActionAssetIndex.Catalog・SnapshotFingerprint・budget → RuntimeAnimationRegistry/AnimationEligibilityCache・reload/lifecycle | V | 未接続 | 未確認 | 未確認 | 未確認 | 実reload後旧index/plan/mesh/clipに到達しない、所有権/lease解放、一時拒否、毎tick変換しない |
+| I7b / INTEGRATION.7 | FoundationDiagnostics → AnimationAuditCommand/ExecutionMotionTrace/PostureCoverageReport・runtimeDiagnostics統合 | V | 未接続 | 未確認 | 未確認 | 未確認 | 候補→実割当→実task→実描画→完了/解除の段階証拠、頻度制限。純処理PASS≠実行成功 |
+| I8 / INTEGRATION.8 | 新規非人型/既存対照/Golem三方式、実機比較・切替 → 実ゲーム環境・回帰マトリクス | — | 未接続 | 未確認 | 未確認 | 未確認 | 両loader実Mob/実登録3動作/表示/体幹/実行/解除・専用server/追跡・旧機能回帰、動画/log/CI SHA |
+| I9 / INTEGRATION.9 | legacy汎用経路・不要処理整理、統合固定baseline → 全上記台帳 | — | 未接続 | 未確認 | 未確認 | 未確認 | 全新経路接続・到達・結果反映・実機証拠とCI。旧専用/native・採用補正保護、不要旧汎用のみ安全移行・削除承認、固定baseline HEAD |
+
+I3/I4の実登録clip検証は必須。実機のみ可能な阻害契約は限定実機検証、総合はI8。次段階ではこの表の各行を更新し、未接続コードを完成扱いにしない。F9ではユーザー実機を要求しない。
+
+## 残存
+- 実登録済みEF Clip 0（headless）；CE Type 6通常/2暗殺のタイミング取得済、resolver/武器/条件/イベント/死亡/物理rootは未確定。実game登録後の取得・正準化をI3/I4で確認。
+- F3中間関節の自動端点確定不足、F4の閉凸witness制限、F5/F6特殊scale/補間/clock、F7複雑geometry/weight・描画品質を安全停止で維持。自動補完成功の根拠なし。実Mobの形状・実行契約を観測後に必要最小の欠陥修正、品質/性能は承認済み担当工程。
+- 専用server/sync/GPU/描画/実再生/体幹HUD未接続、ユーザー実機要求なし。INTEGRATION.1開始は別承認待ち。

@@ -9,6 +9,11 @@
 3. 実API契約：両版EF/CEの真の登録/再生/clock/Type/resolver/死亡map/必須root/actor/event/damage/同期、model capture と renderer、狭い人型gate拡張、native/外部patch優先。JAR版・対象API・根拠を明示。
 4. 実機：新規非人型Mod Mobが旧人型入口なしで抽出→共通rig→実guard/通常/背後→実draw、HUD、解除を確認。対応可能な登録資産がある実対象を使用。確認不能なら未達/理由記載。Golem専用/BIPED-only/auto3方式でクリップ・見た目・契約比較。旧専用資産無断削除なし。両loader + 専用server/tracking、既存対照。
 5. 回帰/性能：下記既存仕様と4.0.0基盤baseline、初回/定常1/10/100等、p95/max、heap/GC/GPU/TPS/frame/network/cache。最適化前後同等性。
+## INTEGRATION接続証拠の追跡
+- [FOUNDATION.9接続台帳](FOUNDATION.9.md) I1a–I9を工程ごとに更新する。純処理検証・本番接続・実行到達・結果反映・実機確認は独立項目で、各loaderの固定SHA・テスト/実ログ・対象/世代/asset identity・否定例を添える。コードの存在/preview/CI成功だけで到達や実機認定を行わない。旧native/専用の既存証拠と新規経路の証拠を分離。
+- F9の `FoundationDiagnostics` は純処理の構造化証拠のみ（9 section・通常Failure/任意詳細・cap/omitted）。実機ログへの接続はINTEGRATION.7、実割当/実task/実描画/結果反映の証拠は別に取得。実登録EF clip/CE resolverと3動作の正準化はI3/I4で必須検証。ヘッドレスのEF0を合成で代替して成功扱いにしない。
+- 各工程は関連テストを適宜実行し、完了候補固定HEADへの正式FULL CIを確認。INTEGRATION.1–9では必要に応じ自動実行経路テストを先行、実機のみの阻害契約は限定確認、総合実機はI8を基本とする。I9で全台帳と基盤固定HEADを照合。
+
 ## 実機・診断
 - EF/CE＋必須プラットフォーム依存の最小環境から、後で任意Mod。版・jar SHA/CI・環境/対象/武器/clip/地形を記録。server/client `-Defpi.runtimeDiagnostics=true` は診断のみ。詳細motion等の旧3.4由来フラグは必要箇所の実ソースで現存確認する（例: executionMotionDiagnostics）。CLEANUP.2で廃止された個別runtime無効化/比較/previewフラグやコマンドの復活を前提にしない。
 - 候補・plan・実割当・実task/再生・実描画・damage・releaseを別証拠とする。旧ログ接頭辞は実存箇所照合。4.0.0診断schemaは[RUNTIME](design/RUNTIME.md)。未観測は不作動と断定しない。失敗理由を限定してから修正。
