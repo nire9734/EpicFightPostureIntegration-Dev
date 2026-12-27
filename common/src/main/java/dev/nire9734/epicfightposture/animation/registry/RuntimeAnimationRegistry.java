@@ -298,7 +298,9 @@ public final class RuntimeAnimationRegistry {
     private static NativeActionCoverage.Assignment preferredAssignment(LivingEntityPatch<?> patch,SkeletonProfile target){
         var plan=assignments.get(target.fingerprint());
         if(plan!=null)return plan;
-        String legacy=Animations.BIPED_COMMON_NEUTRALIZED.registryName().toString();
+        String legacy=exactGolemRig(patch.getArmature())&&GolemAnimations.GOLEM_NEUTRALIZED!=null
+                ?GolemAnimations.GOLEM_NEUTRALIZED.registryName().toString()
+                :Animations.BIPED_COMMON_NEUTRALIZED.registryName().toString();
         boolean probe=RUNTIME_DIAGNOSTICS&&guardProbeLogs<64;
         if(probe)guardProbeLogs++;
         plan=NativeActionCoverage.assign(target,nativeActorRig,legacy,nativeCandidates,probe?(clip,reason)->
