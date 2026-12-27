@@ -24,8 +24,14 @@ public final class RegisteredActionReader {
             nativeToCore=Map.copyOf(nativeToCore);Objects.requireNonNull(time);}
     }
     public static ActionAssetIndex capture(long generation){return capture(generation,Map.of());}
+    public record ObservedGuard(AssetAccessor<? extends StaticAnimation> accessor,String witness){
+        public ObservedGuard {Objects.requireNonNull(accessor);if(witness==null||witness.isBlank())throw new IllegalArgumentException("missing patch observation");}
+    }
     public static ActionAssetIndex capture(long generation,Map<Key,Binding> bindings){
-        var assets=new TreeMap<Key,Asset>();var choices=new ArrayList<Choice>();var issues=new ArrayList<String>();boolean complete=true;
+        return capture(generation,bindings,List.of());
+    }
+    public static ActionAssetIndex capture(long generation,Map<Key,Binding> bindings,List<ObservedGuard> observedGuards){
+        var assets=new TreeMap<Key,Asset>();var choices=new ArrayList<Choice>();var pending=new ArrayList<PendingChoice>();var issues=new ArrayList<String>();boolean complete=true;
         var refs=new TreeMap<Key,AssetAccessor<? extends StaticAnimation>>();
         try{
             var registered=AnimationManager.getInstance().getAnimations(a->true);
@@ -43,28 +49,38 @@ public final class RegisteredActionReader {
                     Animations.VEX_NEUTRALIZED,Animations.SPIDER_NEUTRALIZED,Animations.DRAGON_NEUTRALIZED,Animations.WITHER_NEUTRALIZED))
                 guard(a,Role.EF_DECLARED,refs,choices,issues);
             guard(GolemAnimations.GOLEM_NEUTRALIZED,Role.EFPI_DECLARED,refs,choices,issues);
+            for(var g:observedGuards){
+                // The owning integration caller supplies the observed NEUTRALIZE
+                // selection; never run a patch callback during discovery.
+                var k=known(g.accessor(),refs);
+                if(choices.stream().noneMatch(c->c.action()==Action.GUARD_BREAK&&c.key().equals(k)))
+                    choices.add(new Choice(k,Action.GUARD_BREAK,k,Optional.empty(),Role.PATCH_OBSERVED,
+                            Map.of(Fact.ROLE,observed(k.provider(),"observed patch NEUTRALIZE",g.witness())),Optional.empty(),List.of(),Set.of()));
+            }
         }catch(RuntimeException|LinkageError ex){issues.add("guard declarations: "+ex.getClass().getSimpleName());complete=false;}
         try{
             var assassination=Set.copyOf(ExecutionTypeManager.getAssassinationTypeKeys());
             var execution=Set.copyOf(ExecutionTypeManager.getExecutionTypeKeys());
             if((long)assassination.size()+execution.size()>MAX_PAIRS)throw new IllegalArgumentException("CE pair inventory budget");
             for(var id:assassination.stream().sorted(Comparator.comparing(Object::toString)).toList()){
-                try{choices.add(pair(id,Action.ASSASSINATION,ExecutionTypeManager.getAssassinationType(id),refs));}
-                catch(RuntimeException|LinkageError e){issues.add("CE assassination "+id+": "+e.getMessage());complete=false;}
+                ExecutionTypeManager.Type type=null;
+                try{type=ExecutionTypeManager.getAssassinationType(id);choices.add(pair(id,Action.ASSASSINATION,type,refs));}
+                catch(RuntimeException|LinkageError e){pending.add(unresolved(id,Action.ASSASSINATION,type,e));issues.add("CE assassination "+id+": "+e.getMessage());}
             }
             for(var id:execution.stream().sorted(Comparator.comparing(Object::toString)).toList()){
                 if(assassination.contains(id))continue;
-                try{choices.add(pair(id,Action.EXECUTION,ExecutionTypeManager.getExecutionType(id),refs));}
-                catch(RuntimeException|LinkageError e){issues.add("CE execution "+id+": "+e.getMessage());complete=false;}
+                ExecutionTypeManager.Type type=null;
+                try{type=ExecutionTypeManager.getExecutionType(id);choices.add(pair(id,Action.EXECUTION,type,refs));}
+                catch(RuntimeException|LinkageError e){pending.add(unresolved(id,Action.EXECUTION,type,e));issues.add("CE execution "+id+": "+e.getMessage());}
             }
         }catch(RuntimeException|LinkageError ex){issues.add("CE inventory: "+ex.getClass().getSimpleName()+": "+ex.getMessage());complete=false;}
         // An uninitialized registry is not evidence of a complete empty asset set.
         if(refs.isEmpty()){issues.add("no registered EF entries observed");complete=false;}
-        return new ActionAssetIndex(generation,assets.values(),choices,issues,complete);
+        return new ActionAssetIndex(generation,assets.values(),choices,pending,issues,complete);
     }
     private static Key key(ResourceLocation id){return new Key(id.getNamespace(),id.toString());}
     private static Key registeredKey(AssetAccessor<? extends StaticAnimation> a){
-        if(a==null||a.isEmpty()||a.registryName()==null||AnimationManager.byKey(a.registryName().toString())!=a)
+        if(a==null||a.registryName()==null||AnimationManager.byKey(a.registryName().toString())!=a)
             throw new IllegalArgumentException("unresolved registered accessor");
         return key(a.registryName());
     }
@@ -82,6 +98,19 @@ public final class RegisteredActionReader {
             choices.add(new Choice(k,Action.GUARD_BREAK,k,Optional.empty(),role,
                     Map.of(Fact.ROLE,observed(k.provider(),"declared neutralize accessor",role.name())),Optional.empty(),List.of(),Set.of()));
         }catch(RuntimeException|LinkageError e){issues.add("unresolved "+role+" neutralize declaration");}
+    }
+    private static Optional<Key> reference(AssetAccessor<? extends StaticAnimation> accessor){
+        try{return accessor==null||accessor.registryName()==null?Optional.empty():Optional.of(key(accessor.registryName()));}
+        catch(RuntimeException|LinkageError e){return Optional.empty();}
+    }
+    private static PendingChoice unresolved(ResourceLocation id,Action action,ExecutionTypeManager.Type type,Throwable failure){
+        Optional<Key> victim=Optional.empty(),actor=Optional.empty();Optional<PairTiming> timing=Optional.empty();
+        if(type!=null){
+            try{victim=reference(type.executedAnimation());actor=reference(type.executionAnimation());}catch(RuntimeException|LinkageError ignored){}
+            try{timing=Optional.of(timing(type));}catch(RuntimeException|LinkageError ignored){}
+        }
+        return new PendingChoice(key(id),action,Role.CE_REGISTERED_PAIR,victim,actor,timing,
+                "unresolved registered CE type: "+failure.getClass().getSimpleName()+": "+failure.getMessage());
     }
     static Choice pair(ResourceLocation id,Action action,ExecutionTypeManager.Type type,
                        Map<Key,AssetAccessor<? extends StaticAnimation>> refs){

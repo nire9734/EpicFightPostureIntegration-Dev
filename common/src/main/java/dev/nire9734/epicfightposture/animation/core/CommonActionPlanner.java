@@ -60,6 +60,11 @@ public final class CommonActionPlanner {
         List<Ranked> rank(Action action,Policy policy){
             Map<String,Choice> accepted=new HashMap<>();Map<String,Canonical> sources=new HashMap<>();
             List<RigRanker.Candidate> candidates=new ArrayList<>();
+            for(PendingChoice candidate:index.pending(action)){
+                var allow=policy.allowed().get(action);
+                if(action==Action.GUARD_BREAK&&allow==null||allow!=null&&allow.contains(candidate.key()))
+                    fail(List.of(candidate.key()),"CONTRACT",Status.PENDING,candidate.reason());
+            }
             for(Choice choice:index.choices(action)){
                 var allow=policy.allowed().get(action);
                 if((action!=Action.GUARD_BREAK||allow!=null)&&(allow==null||!allow.contains(choice.key())))continue;
@@ -117,7 +122,7 @@ public final class CommonActionPlanner {
         if(policy.generation()!=index.generation()){s.fail(List.of(),"GENERATION",Status.PENDING,"stale selection");return s.result(Status.PENDING,null);}
         if(policy.nativeProtected())return s.result(Status.PROTECTED,null);
         if(!index.complete()){s.fail(List.of(),"INDEX",Status.PENDING,"incomplete registration inventory");return s.result(Status.PENDING,null);}
-        long n=0;for(Action a:Action.values())n+=index.choices(a).size();
+        long n=0;for(Action a:Action.values())n+=(long)index.choices(a).size()+index.pending(a).size();
         if(n>budget.maxCandidates()){s.fail(List.of(),"INDEX",Status.BUDGET,"candidate budget");return s.result(Status.BUDGET,null);}
         var g=s.rank(Action.GUARD_BREAK,policy);var e=s.rank(Action.EXECUTION,policy);var a=s.rank(Action.ASSASSINATION,policy);
         if(g.isEmpty()||e.isEmpty()||a.isEmpty())return s.result(Status.PENDING,null);

@@ -77,6 +77,8 @@ class CommonActionPlannerTest {
         var b=new Asset(new Key("another","victim"),a.rawRig(),a.rawClip(),a.canonical(),"other provider");
         var i=new ActionAssetIndex(1,List.of(a,b),List.of(),List.of(),true);
         assertEquals(2,i.assets().size());assertTrue(!a.key().stable().equals(b.key().stable()));
+        assertEquals(a.canonical().orElseThrow().clipFingerprint(),b.canonical().orElseThrow().clipFingerprint());
+        assertNotEquals(a.canonical().orElseThrow().clipFingerprint(),asset("different",t,"b").canonical().orElseThrow().clipFingerprint());
         assertThrows(IllegalArgumentException.class,()->new ActionAssetIndex(1,List.of(a,a),List.of(),List.of(),true));
     }
     @Test void missingActionPending(){
@@ -117,4 +119,33 @@ class CommonActionPlannerTest {
         var t=MeshSkinnerTest.box(0,2);var cs=new ArrayList<>(choices());cs.set(0,choice("g",Action.GUARD_BREAK,"victim","missing","shared"));
         var r=run(t,cs);assertEquals(Status.REJECTED,r.status());assertTrue(r.composition().isEmpty());
     }
+    @Test void pendingRegisteredPairIsRetainedWithoutInventingParticipant(){
+        var t=MeshSkinnerTest.box(0,2);var cs=choices().subList(0,2);
+        var pending=new PendingChoice(k("a"),Action.ASSASSINATION,Role.CE_REGISTERED_PAIR,Optional.empty(),Optional.empty(),
+                Optional.of(new PairTiming(Vec3.ZERO,0,20)),"unresolved accessor");
+        var i=new ActionAssetIndex(1,assets(t),cs,List.of(pending),List.of(),true);
+        assertEquals(List.of(pending),i.pending(Action.ASSASSINATION));
+        var p=policy(choices());var r=search(i,t,p,Budget.defaults());
+        assertEquals(Status.PENDING,r.status());assertTrue(r.failures().stream().anyMatch(f->f.reason().equals("unresolved accessor")));
+        assertThrows(IllegalArgumentException.class,()->new ActionAssetIndex(1,assets(t),choices(),List.of(pending),List.of(),true));
+    }
+    @Test void explicitContractEnrichmentCannotReplaceObservedFacts(){
+        var t=MeshSkinnerTest.box(0,2);var cs=new ArrayList<>(choices());var c=cs.remove(2);var f=facts();f.remove(Fact.REUSE);
+        var observed=new Choice(c.key(),c.action(),c.victim(),c.actor(),c.role(),f,c.timing(),c.required(),c.passiveSource());cs.add(observed);
+        var i=index(t,cs);assertEquals(Status.PENDING,search(i,t,policy(cs),Budget.defaults()).status());
+        assertThrows(IllegalArgumentException.class,()->i.withContract(observed,Map.of(Fact.ROLE,Evidence.Observation.present("rewrite",E)),c.required(),Set.of()));
+        var next=i.withContract(observed,Map.of(Fact.REUSE,facts().get(Fact.REUSE)),c.required(),Set.of());
+        success(search(next,t,policy(cs),Budget.defaults()));
+        assertThrows(IllegalArgumentException.class,()->next.withContract(observed,Map.of(),c.required(),Set.of()));
+    }
+
+    @Test void nonzeroMissingChainWithoutDecisiveF3AnchorsStaysPending(){
+        var t=MeshSkinnerTest.box(0,2);var s=RigAugmenterTest.source(.5);
+        var cs=new ArrayList<>(choices());cs.set(0,choice("g",Action.GUARD_BREAK,"missing-chain","mid","bend"));
+        var as=new ArrayList<>(assets(t));as.add(asset("missing-chain",s,"mid"));
+        var r=search(new ActionAssetIndex(1,as,cs,List.of(),true),t,policy(cs),Budget.defaults());
+        assertEquals(Status.PENDING,r.status(),r.failures().toString());assertTrue(r.composition().isEmpty());
+        System.out.println("F8_NUMERIC nonzero missing chain "+r.failures());
+    }
+
 }

@@ -47,12 +47,27 @@ public final class ActionAssetIndex {
                     ||x.evidence().origin()!=Evidence.Origin.AUTHORED||x.value().orElse("").isBlank();}).toList();
         }
     }
+    /** A registered role/type whose participant references have not resolved.
+     * Never promoted to a runnable Choice by fabricating placeholder asset IDs. */
+    public record PendingChoice(Key key,Action action,Role role,Optional<Key> victimReference,
+                                Optional<Key> actorReference,Optional<PairTiming> timing,String reason) {
+        public PendingChoice {
+            Objects.requireNonNull(key);Objects.requireNonNull(action);Objects.requireNonNull(role);
+            Objects.requireNonNull(victimReference);Objects.requireNonNull(actorReference);Objects.requireNonNull(timing);
+            Evidence.requireId(reason,"pending reason");
+        }
+    }
     private final long generation;
     private final Map<Key,Asset> assets;
     private final Map<Action,List<Choice>> choices;
+    private final List<PendingChoice> pending;
     private final List<String> issues;
     private final boolean complete;
     public ActionAssetIndex(long generation,Collection<Asset> assets,Collection<Choice> choices,List<String> issues,boolean complete){
+        this(generation,assets,choices,List.of(),issues,complete);
+    }
+    public ActionAssetIndex(long generation,Collection<Asset> assets,Collection<Choice> choices,
+                            Collection<PendingChoice> pending,List<String> issues,boolean complete){
         if(generation<0)throw new IllegalArgumentException("negative generation");
         this.generation=generation;this.issues=List.copyOf(issues);this.complete=complete;
         TreeMap<Key,Asset> a=new TreeMap<>();
@@ -66,10 +81,17 @@ public final class ActionAssetIndex {
             c.put(action,List.copyOf(ordered.values()));
         }
         this.choices=Collections.unmodifiableMap(c);
+        this.pending=pending.stream().sorted(Comparator.comparing(PendingChoice::action).thenComparing(PendingChoice::key)).toList();
+        for(Action action:Action.values()){
+            Set<Key> keys=new HashSet<>();c.get(action).forEach(x->keys.add(x.key()));
+            for(PendingChoice x:this.pending)if(x.action()==action&&!keys.add(x.key()))
+                throw new IllegalArgumentException("duplicate pending choice "+x.key());
+        }
     }
     public long generation(){return generation;}
     public Map<Key,Asset> assets(){return assets;}
     public List<Choice> choices(Action a){return choices.get(a);}
+    public List<PendingChoice> pending(Action a){return pending.stream().filter(x->x.action()==a).toList();}
     public List<String> issues(){return issues;}
     public boolean complete(){return complete;}
     /** Enrichment is an explicit, same-generation authority operation performed before
@@ -89,7 +111,7 @@ public final class ActionAssetIndex {
         var all=new ArrayList<Choice>();
         for(Action a:Action.values())for(Choice x:choices(a))all.add(x==observed?
                 new Choice(x.key(),x.action(),x.victim(),x.actor(),x.role(),facts,x.timing(),required,passive):x);
-        return new ActionAssetIndex(generation,assets.values(),all,issues,complete);
+        return new ActionAssetIndex(generation,assets.values(),all,pending,issues,complete);
     }
     /** Publication boundary for an integration caller; no runtime hooks in FOUNDATION. */
     public static final class Catalog {

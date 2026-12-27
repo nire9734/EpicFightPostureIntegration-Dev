@@ -44,9 +44,20 @@ class RegisteredActionInputTest {
             assertFalse(assassinations!=null&&assassinations.contains(c.key().id()));
             assertTrue(c.missing().contains(Fact.SELECTION));
         }
+        if(executions!=null&&assassinations!=null){
+            var normal=new HashSet<>(executions);normal.removeAll(assassinations);
+            for(Action a:List.of(Action.EXECUTION,Action.ASSASSINATION)){
+                var actual=new HashSet<String>();
+                for(var p:index.pending(a)){assertTrue(actual.add(p.key().id()));assertEquals(Role.CE_REGISTERED_PAIR,p.role());}
+                for(var c:index.choices(a))assertTrue(actual.add(c.key().id()));
+                assertEquals(a==Action.EXECUTION?normal:assassinations,actual);
+            }
+        }
         System.out.println("F8_NATIVE EF keys="+count(before)+" CE normal keys="+count(executions)+" CE rear keys="+count(assassinations)
                 +" captured="+index.assets().size()+" guard="+index.choices(Action.GUARD_BREAK).size()
                 +" execution="+index.choices(Action.EXECUTION).size()+" assassination="+index.choices(Action.ASSASSINATION).size()
+                +" pending normal="+index.pending(Action.EXECUTION).size()+" pending rear="+index.pending(Action.ASSASSINATION).size()
+                +" observed pending timings="+Arrays.stream(Action.values()).flatMap(a->index.pending(a).stream()).filter(p->p.timing().isPresent()).count()
                 +" complete="+index.complete()+" issues="+index.issues());
     }
     private static String count(Set<String> s){return s==null?"UNAVAILABLE":Integer.toString(s.size());}
