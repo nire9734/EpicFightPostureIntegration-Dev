@@ -76,6 +76,34 @@ class GenericArmatureIntegrationTest {
             assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.create("test:unknown",s));
         }
     }
+    @Test void witnessedVirtualAndF5F6PoseBridge(){
+        var target=MeshSkinnerTest.box(0,2);var source=RigAugmenterTest.source(.5);
+        var request=RigAugmenterTest.demand(RigAugmenter.Action.GUARD_BREAK,source,target,"bend");
+        var augmentation=RigAugmenter.augment(target,List.of(request));
+        assertEquals(RigAugmenter.Status.SUCCESS,augmentation.status(),augmentation.reason());
+        var built=GenericArmatureAdapter.create("test:virtual",target,augmentation);
+        assertEquals(target.rig().joints().size()+2,built.armature().getJointNumber());
+        assertTrue(built.bindings().containsKey(augmentation.virtuals().get(0).id()));
+        var plan=PoseRetargeter.prepare(request,augmentation,Set.of()).plan().orElseThrow();
+        var clip=PoseClipTest.generate(PoseClipTest.clip(source.rig(),"mid",PoseClip.Interpolation.SLERP),plan,60).clip().orElseThrow();
+        var pose=clip.sample(.25,PoseClip.Side.RIGHT);
+        assertNotNull(GenericArmatureAdapter.nativePose(built,pose));
+        System.out.println("I1_ACTUAL synthetic_virtual joints="+built.armature().getJointNumber()+" bind="+built.maxBindError()+" inverse="+built.maxInverseError());
+        var missing=RigAugmenterTest.run(source,RigAugmenterTest.target(false,0));
+        assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.create("test:missing",target,missing));
+    }
+    @Test void rawCaptureBudgetAndUnresolvedRequests(){
+        var c=new SnapshotCapture("test","budget",Evidence.Observation.absent(E),0,CoordinateFrame.CANONICAL,E);
+        for(int i=0;i<512;i++)c.joint("j"+i,"joint",null,AffineTransform.IDENTITY,E);
+        assertThrows(IllegalArgumentException.class,()->c.joint("overflow","joint",null,AffineTransform.IDENTITY,E));
+        var target=c.finish();assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.create("test:too_many",target));
+        var s=RigAugmenterTest.source(.5);var t=MeshSkinnerTest.box(0,2);
+        var match=RigAugmenterTest.anchors(s,t,Map.of("a","a","b","b"),Set.of("mid"));
+        var result=RigAugmenter.augment(t,List.of(new RigAugmenter.Request(RigAugmenter.Action.GUARD_BREAK,"ambiguous",s,match,
+                List.of(new RigAugmenter.Required("mid","bend")))));
+        assertNotEquals(RigAugmenter.Status.SUCCESS,result.status());
+        assertThrows(IllegalArgumentException.class,()->GenericArmatureAdapter.create("test:ambiguous",t,result));
+    }
     @Test void asymmetricBakedForestAndInvalidMatrix(){
         var def=new MeshDefinition();def.getRoot().addOrReplaceChild("left",CubeListBuilder.create().texOffs(0,0).addBox(0,0,0,2,3,1),
                 PartPose.offset(3,2,1));

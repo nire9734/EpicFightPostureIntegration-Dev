@@ -4,6 +4,10 @@ import dev.nire9734.epicfightposture.EpicFightPostureIntegration;
 import dev.nire9734.epicfightposture.PostureServerConfig;
 import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
 import dev.nire9734.epicfightposture.network.ServerVersionPacket;
+import dev.nire9734.epicfightposture.compat.humanoid.client.GenericLiveObservation;
+import net.minecraft.world.entity.LivingEntity;
+import com.mojang.logging.LogUtils;
+import dev.nire9734.epicfightposture.compat.humanoid.client.SourceModelPreparation;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -36,6 +40,7 @@ public final class ClientPostureEvents {
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
+            GenericLiveObservation.clear();
             ClientPostureStore.clear();
             dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
             ClientExecutionProtection.clear();
@@ -49,6 +54,7 @@ public final class ClientPostureEvents {
 
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        GenericLiveObservation.clear();
         ClientPostureStore.clear();
         dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
         ClientExecutionProtection.clear();
@@ -59,7 +65,9 @@ public final class ClientPostureEvents {
     /** Shows the one-line version notice once the chat is available after login. */
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase != TickEvent.Phase.END || !ServerVersionNotice.hasPending()) return;
+        if (event.phase != TickEvent.Phase.END) return;
+        sampleGenericLive();
+        if (!ServerVersionNotice.hasPending()) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) return;
         String local = ServerVersionPacket.localModVersion();
@@ -70,7 +78,24 @@ public final class ClientPostureEvents {
         }
     }
 
+    private static final org.slf4j.Logger GENERIC_LOGGER=LogUtils.getLogger();
+    private static void sampleGenericLive() {
+        if(!GenericLiveObservation.enabled())return;
+        Minecraft mc=Minecraft.getInstance();
+        if(mc.player==null||mc.level==null||mc.level.getGameTime()%20!=0)return;
+        int count=0;
+        for(LivingEntity entity:mc.level.getEntitiesOfClass(LivingEntity.class,mc.player.getBoundingBox().inflate(16))) {
+            if(entity==mc.player)continue;
+            if(count++>=32)break;
+            var id=net.minecraft.world.entity.EntityType.getKey(entity.getType());
+            if(id==null)continue;
+            GenericLiveObservation.observe(entity,id.toString(),VanillaHumanoidCompat.genericCaptureOwner(entity.getType()),
+                    g->SourceModelPreparation.captureForDiscovery(mc.getEntityRenderDispatcher().getRenderer(entity),id.toString(),g),
+                    GENERIC_LOGGER);
+        }
+    }
     private ClientPostureEvents() {
     }
 }
+
 

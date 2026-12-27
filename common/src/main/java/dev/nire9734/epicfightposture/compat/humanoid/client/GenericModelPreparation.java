@@ -77,7 +77,7 @@ public final class GenericModelPreparation {
                     }
                 }
             }
-        }catch(RuntimeException|LinkageError ex){
+        }catch(RuntimeException|LinkageError|StackOverflowError ex){
             result=failure(id,gen,owner,State.PENDING,ex.getClass().getSimpleName()+": "+Objects.toString(ex.getMessage(),"capture unavailable"));
         }
         entries.put(id,result);return result;
@@ -107,8 +107,8 @@ public final class GenericModelPreparation {
         Map<State,Long> counts=new EnumMap<>(State.class);
         entries.values().forEach(e->counts.merge(e.state(),1L,Long::sum));
         logger.info("EFPI I1 static generation={} models={} vertices={} states={} omittedBudget={}",generation,entries.size(),vertices,counts,overBudget);
-        for(Entry e:entries.values())logger.info("EFPI I1 MODEL id={} generation={} owner={} state={} fingerprint={} joints={} reason={}",
-                e.id(),e.generation(),e.owner(),e.state(),e.fingerprint().map(SnapshotFingerprint::instance).orElse("unknown"),e.joints(),e.reason());
+        for(Entry e:entries.values())logger.info("EFPI I1 MODEL id={} generation={} owner={} state={} fingerprint={} joints={} bind={} inverse={} reason={}",
+                e.id(),e.generation(),e.owner(),e.state(),e.fingerprint().map(Object::toString).orElse("unknown"),e.joints(),e.bindError(),e.inverseError(),e.reason());
     }
     private static Entry failure(String id,long gen,Owner owner,State state,String reason) {
         return new Entry(id,gen,owner,state,Optional.empty(),Optional.empty(),0,OptionalDouble.empty(),OptionalDouble.empty(),reason);

@@ -29,6 +29,7 @@ public final class SnapshotCapture {
     /** Parent precedes children; supplied model bind is pivot-centred in source model space. */
     public void joint(String id, String name, String parent, AffineTransform sourceBind, Evidence evidence) {
         checkOpen();
+        if(joints.size()>=512)throw new IllegalArgumentException("snapshot joint budget");
         if(modelBinds.containsKey(id)) throw new IllegalArgumentException("duplicate node "+id);
         AffineTransform model=frame.toCanonicalModel(sourceBind);
         AffineTransform local=model;
@@ -58,6 +59,7 @@ public final class SnapshotCapture {
                      Evidence.Observation<String> layer, Evidence evidence) {
         checkOpen();
         if(!modelBinds.containsKey(owner)) throw new IllegalArgumentException("unknown face owner "+owner);
+        if(faces.size()>=100_000||corners.size()>200_000-vertices.size())throw new IllegalArgumentException("snapshot geometry budget");
         if(corners.size()<3) throw new IllegalArgumentException("invalid face size");
         List<Integer> indices=new ArrayList<>();
         List<Mesh.Vertex> pending=new ArrayList<>();
