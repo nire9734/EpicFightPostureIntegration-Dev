@@ -1,5 +1,5 @@
 # ソース索引 — 4.0.0移行
-FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付けは実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
+FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付け・FOUNDATION.4の骨格補完・FOUNDATION.5の単一Pose変換・FOUNDATION.6の純粋clip生成基盤は実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
 
 ## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）
 C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・caller・テストを読む。
@@ -39,6 +39,12 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 - C + `animation/core/PoseRetargeter.java`：`prepare(request,common,passiveIds)`→immutable Plan（F4確定根拠、virtual basis、元/対象Rig、mapping）。`transform(plan,sourcePose)`→target absolute-local Pose＋Metricsまたは安全停止、`continuity(previous,next)`→同一rigの隣接pose差。F1 Pose/FK/TRS/AffineTransform、F3 RigMatch、F4 RigAugmenter/SegmentGeometry再利用。物理root/EF規約/clip時間なし。
 - common test `animation/core/{PoseRetargeterTest,PoseRetargetInputTest}.java`（17+2件）。実Minecraft Spider/Enderman/BIPED出典のrig＋合成Pose。既存main/test include・JUnit XML gateを使用、旧実行コード/依存/資産未変更。
 - [FOUNDATION.5](FOUNDATION.5.md)に固定HEAD/CI/式・数値残差・限定事項。F6はこの単一Pose変換と旧clip reader入口を使う。F5は実clip作用/時間/EF再生認証ではない。raw方向/位置残差を品質合格にしない。
+
+## FOUNDATION.6 確認済み新規入口 (bf7098d2)
+- C + `animation/core/{PoseClip,ClipRetargeter}.java`：immutable source/target clip、秒時間/左右key/SLERP-NLERP-STEP・event metadata、絶対local/Bind後delta規約、F5 Planで前計算、grid+元key+event union、midpoint/任意probe誤差、budget、digest。 `SnapshotFingerprint.rigOf` はF2既存rig hashを再利用。runtime cache/物理root/実行・同期未接続。
+- R `EpicFightCoreClipReader.java`：実EF標準Joint/AnimationClip/TransformSheet→canonical PoseClip、明示source frame/ID/時間契約とnative階層・delta/bound matrixを照合。native inverse quaternion/NLERP・bind後delta適用。既存R `EpicFightClipAdapter.plain` のaux-entry拒否のみ再利用。raw-only・実登録/modifyPose/link/event完全性未認定。
+- common test `animation/core/{PoseClipTest,PoseClipInputTest,EpicFightCoreClipReaderTest}.java`（13+2+2）、実Minecraft rig＋合成clip、実EF class合成track。両loader既存main/test include・JUnit XML gateを使用。30/60/120Hz比較、実JAR内JSON原本の限定読み取り照合、数値と残存契約：[FOUNDATION.6](FOUNDATION.6.md)。
+- F7はF1 Mesh/Rig/Pose、F2 SnapshotCapture・実geometry/所有関係、F4 RigAugmenter.Result（元/拡張rig/virtual/形状witness）を入口にし、F5/F6 canonical transformed poseを検証入力にする。実描画/GPU/EF登録、外部実Mobや特殊scaleの認定を先取りしない。
 
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
