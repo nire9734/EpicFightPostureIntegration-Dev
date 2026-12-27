@@ -114,6 +114,12 @@ public abstract class NeoForgeExecutionRangeMixin {
     private static void efpi$requireAssassinationRig(LivingEntityPatch<?> executorPatch,
             LivingEntityPatch<?> targetPatch, CallbackInfoReturnable<Boolean> cir) {
         if (efpi$invalidOwnedRig(executorPatch) || efpi$invalidOwnedRig(targetPatch)) cir.setReturnValue(false);
+        else if(targetPatch instanceof NeoForgeLightweightHumanoidPatch<?> && NeoForgeAutoCompatibility.ownsAttachedPatch(targetPatch)
+                &&RuntimeAnimationRegistry.exactGolemRig(targetPatch.getArmature())
+                &&(targetPatch.getOriginal().level().isClientSide()
+                    ? !RuntimeAnimationRegistry.hasExactGolemAssets(targetPatch.getArmature())
+                    : RuntimeAnimationRegistry.nativeAutoHumanoidCoverage(targetPatch)!=RuntimeAnimationRegistry.NativeStatus.READY))
+            cir.setReturnValue(false);
     }
 
     // CE calls canExecute for HUD, eligibility requests and actual server actions.

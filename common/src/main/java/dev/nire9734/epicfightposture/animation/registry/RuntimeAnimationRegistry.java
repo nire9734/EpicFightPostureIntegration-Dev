@@ -386,6 +386,9 @@ public final class RuntimeAnimationRegistry {
      * The resulting Type is passed to CE before position/start event/task creation. */
     public static synchronized ResolvedAutoPair selectResolvedAutoPair(AnimationAssetRegistry.Action action,
             LivingEntityPatch<?> executor,LivingEntityPatch<?> target,ExecutionTypeManager.Type type){
+        // The new family never inherits the legacy initialization bypass.
+        if(serverPatch(target)&&exactGolemRig(target.getArmature())&&(!active||!nativeInventoryReady))
+            return new ResolvedAutoPair(type,false,false);
         if(active&&nativeInventoryReady&&type!=null){
             try{
                 if(serverPatch(executor)&&serverPatch(target)){

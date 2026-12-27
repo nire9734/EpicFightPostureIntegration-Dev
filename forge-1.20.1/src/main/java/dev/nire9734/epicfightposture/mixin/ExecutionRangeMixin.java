@@ -113,6 +113,19 @@ public abstract class ExecutionRangeMixin {
         }
     }
 
+    @Inject(method = "canAssassinate", at = @At("HEAD"), cancellable = true, require = 0)
+    private static void efpi$requireOwnedExactAssassinationCoverage(LivingEntityPatch<?> executorPatch,
+            LivingEntityPatch<?> targetPatch,CallbackInfoReturnable<Boolean> cir){
+        if(targetPatch instanceof LightweightHumanoidPatch
+                &&RuntimeAnimationRegistry.exactGolemRig(targetPatch.getArmature())
+                &&(targetPatch.getOriginal()==null
+                    ||!VanillaHumanoidCompat.isCompatibilityEnabled(targetPatch.getOriginal().getType())
+                    ||(targetPatch.getOriginal().level().isClientSide()
+                        ? !RuntimeAnimationRegistry.hasExactGolemAssets(targetPatch.getArmature())
+                        : RuntimeAnimationRegistry.nativeAutoHumanoidCoverage(targetPatch)!=RuntimeAnimationRegistry.NativeStatus.READY)))
+            cir.setReturnValue(false);
+    }
+
     // CE calls canExecute for HUD, eligibility requests and actual server actions.
     @Inject(method = "canExecute", at = @At("HEAD"), cancellable = true)
     private static void efpi$enforcePvpPolicy(LivingEntity executor, LivingEntityPatch<?> executorPatch,
