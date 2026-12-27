@@ -1,6 +1,6 @@
 # HANDOFF — EFPI 4.0.0（2026-12-27 JST）
 ## 現在地
-- Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード枝 `4.0.0`。**PREPARE.0–3・FOUNDATION.1–2完了（6/41）、FOUNDATION.3開始承認待ち。** DESIGN.0–8dは承認済み。純粋coreと独立raw captureのみ実装済み。3.5.0・公開repo変更禁止、公開/統合/タグ/CurseForgeは別承認。
+- Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード枝 `4.0.0`。**PREPARE.0–3・FOUNDATION.1–3完了（7/41）、FOUNDATION.4開始承認待ち。** DESIGN.0–8dは承認済み。純粋core・独立raw capture・比較基盤のみ実装済み。3.5.0・公開repo変更禁止、公開/統合/タグ/CurseForgeは別承認。
 - 3.5.0固定比較元 `8fb94a73a2a5b9a8898790f4edda5962a3fa1a0a`（限定RUNTIME.7d）。[CI 52040831504](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52040831504) の同SHA・Forge Java17/NeoForge Java21/Windows全3成功。実機未検証。
 - **4.0.0固定PREPARE HEAD `bcbf0d20327cc420111f95ce4437087b95e5b7d8`**。比較元からahead 2/behind 0、両loader gradle.propertiesのmod_versionだけ4.0.0へ更新。本番Java・テスト・依存変更なし。[CI 52070439294](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52070439294) head_sha一致、全3成功、両build/test・release jar verification・互換report比較・両JAR artifact upload成功。実機未検証。
 - 3.4.1継承基準 `1dc486f53a14292dfb1801abdad904df3c7ceab1`、採用MIN.3 `15a9f8be003c771b04b3f313ca55d44d0a8be91d`、CLEANUP.2 `4656e0f62d7af62a3693d8f84ee987a25260f4e8`。旧実機/CI/詳細は[旧固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §1–4。7c認証修正 `cc8b4b3e1c113f9aedbd47f99f0d99afb27f8f3b` Forge実機限定確認あり。NeoForge/新規異骨格対応は未認定。7dのrenderer入口制限・Endersent stretch拒否を解決済みにしない。
@@ -20,10 +20,15 @@
 - [CI 52074093792](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52074093792) head_sha一致、Forge Java17 / NeoForge Java21 / Windows全3成功。Forge 109 suites/664 tests、NeoForge 105 suites/639 tests、failure/error/skip各0。新規各11/11（7+2+2）とF1各27/27を実JUnit XMLで確認、両JAR検査・artifact upload・互換report比較成功。
 - 実vanilla Spiderとbaked ModelPart、Gecko/Lionfish実クラス合成fixtureで確認（外部Mob資産/実機rendererは未確認）。材質/texture layerは不明、未知UV mappingはunknown、ModelPart非単位live scale、Lionfish非零default offset/非継承child scale、初期姿勢未確定は拒否。provider variant・generationはcaller供給、server認証/実再生は後続。数値情報と安全性を分ける。3.5.0旧制約は未解消。
 
+## FOUNDATION.3成果
+- **固定コードHEAD `c97db769a0d274af45f78d0525db30d39ad1704f`**（F2から2 commit・7 files：追加6、変更1、削除0）。[契約・式・実モデル結果・限定事項](docs/ai/FOUNDATION.3.md) / [SOURCE_MAP](docs/ai/SOURCE_MAP.md)。局所最大weight一対一割当・全near-optimal choice検査・不変Mapping/4成分等重み・exact優先/scale別tier順位。scopeはpure比較、未確定を成功扱いせず、スコアで適格判定しない。既存実行コード/依存/資産変更なし。
+- [CI 52075807234](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52075807234) head_sha一致、Forge Java17 / NeoForge Java21 / Windows全3成功。Forge 111 suites/685 tests、NeoForge 107 suites/660 tests、failure/error/skip各0。新規21/21（18+3）・F1/F2各38/38実JUnit XML、両JAR検査/成果物/互換report比較成功。固定seed100局所割当全組合せoracle照合。
+- 実Minecraft比較3行（両loader完全一致）：Spider自己12/12 S=1、Enderman/BIPED 8/8 S=0.8117678189629535、Spider/BIPED確定5/12+8・曖昧5/3 node・S未評価。実renderer/clip作用は未認定。局所特徴重み/尺度/side・予算は初期値。F2未知制約、motion root契約・仮想関節/retarget/実行/専用serverは継続未検証。
+
 ## 継続する承認済み方針
 - 対象骨格と取得可能geometryを正とし、最小仮想関節、3動作共通rig、モデル空間全身pose。人型必須判定を外し、技術安全と視覚品質を分ける。native/専用patch、ダメージ/方向/地形/同期/解除、3.4.1回帰と採用3.5.0補正を保護。
 - 3動作個別の登録資産と安全な再利用契約。同一rigで全3動作成立した場合のみ新規体幹/HUD。C（native Type/task＋Mob側pose）優先、必要時のみ安全なB。基盤完成後に品質範囲と専用Golem資産の扱いを別承認。高度IK/接触最適化を先行させない。
 
 ## 次の作業
-- 承認後 **FOUNDATION.3**：4成分rank、root起点mapping、曖昧性、非対称テスト。F1/F2のimmutable snapshotと取得根拠を使用。情報不足を0/1へ置換せず、比較不能/保留を明示。F4仮想関節・F5リターゲティング以降は先取りしない。4.0.0 HEAD照合から開始。
-- 読む範囲：[ROADMAP](docs/ai/ROADMAP.md) F3、[DESIGN](docs/ai/DESIGN.md) RIGのDESIGN.2・RETARGETINGのDESIGN.3a該当節、[FOUNDATION.1](docs/ai/FOUNDATION.1.md)、[FOUNDATION.2](docs/ai/FOUNDATION.2.md)、[SOURCE_MAP](docs/ai/SOURCE_MAP.md) core/matchingと[VERIFICATION](docs/ai/VERIFICATION.md)該当節。必要ソース・caller・テストのみ取得し既取得API/JAR/ログ全文の再調査は不要。
+- 承認後 **FOUNDATION.4**：対象骨格補完・3動作共通rig生成、最小仮想関節、bind不変/矛盾検証。F3確定Mappingと根拠、F1/F2骨格/meshを使用。実在しない身体部位・曖昧mapping・未確認clip作用を捏造しない。F5以降のretarget/clip生成を先取りしない。4.0.0 HEAD照合から開始。
+- 読む範囲：[ROADMAP](docs/ai/ROADMAP.md) F4、[DESIGN](docs/ai/DESIGN.md) RETARGETINGのDESIGN.3b、RIG/VALIDATION該当節、[FOUNDATION.1](docs/ai/FOUNDATION.1.md)、[FOUNDATION.2](docs/ai/FOUNDATION.2.md)、[FOUNDATION.3](docs/ai/FOUNDATION.3.md)、[SOURCE_MAP](docs/ai/SOURCE_MAP.md)、[VERIFICATION](docs/ai/VERIFICATION.md)該当節。必要ソース・caller・テストのみ取得し既取得API/JAR/ログ全文を再調査しない。

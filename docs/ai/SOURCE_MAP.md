@@ -1,5 +1,5 @@
 # ソース索引 — 4.0.0移行
-FOUNDATION.1の純粋共通データ基盤とFOUNDATION.2の独立raw capture/fingerprintは実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
+FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付けは実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
 
 ## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）
 C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・caller・テストを読む。
@@ -24,6 +24,11 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 - C + `compat/humanoid/client/ModelPartSnapshotAdapter.java`, `LionfishSnapshotAdapter.java`, `RawCubeGeometry.java`, `GeckoBindPoseCore.captureSnapshot`。F + `compat/humanoid/client/GeckoBindPoseTransforms.captureSnapshot`、N + `neoforge/compat/models/GeckoBindPoseTransforms.captureSnapshot`。旧rendererや人型選択のcallerには未接続。
 - common test `animation/core/{SnapshotCaptureTest,ModelPartSnapshotInputTest,ProviderSnapshotInputTest}.java`（7+2+2件）。実vanilla Spider・baked Cubeと実optional providerクラス合成fixture、両loader同一。GradleのtestImplementationに既存Gecko/Lionfish版のみ追加、既存main/test includeで対象。正式CIのXMLゲートを拡張。
 - 実source frame/指紋契約/未認定入力は[FOUNDATION.2](FOUNDATION.2.md)。rendererのscale/材質/追加layer、非単位ModelPart live scale、Lionfish不明offset/child scale、Gecko初期snapshotなしは未認定/unknown/reject。F3は比較を実装し、既存API根を再調査しない。
+
+## FOUNDATION.3 確認済み新規入口（c97db769）
+- C + `animation/core/{RigMatcher,BranchAssignment,RigMatch,RigRanker}.java`：immutable ModelSnapshot→局所最大weight対応、不明/曖昧/確定/未対応、4成分/total、exact優先・共通scale別tier順位。F4は `RigMatch.mapping()` / `sourceNodes()` / `targetNodes()` とF1 `Rig`, `Mesh`, `ModelSnapshot` を入口にする。F3結果は実行/clip作用の認証ではない。
+- common test `animation/core/{RigMatcherTest,RigMatchInputTest}.java`（18+3件）、実Vanilla Spider・Enderman・BIPED基準をF2 adapterから比較。両loader共通CIゲートに追加。既存main/test includeで対象、依存変更なし。
+- 式・初期数値/予算・未評価規約・実比較結果：[FOUNDATION.3](FOUNDATION.3.md)。旧人型経路/実際のrendererやEF/CE caller未接続。F4はbind不変の追加関節/共通rigに限定し、未確定mappingを勝手に補わない。
 
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
