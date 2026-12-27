@@ -1,5 +1,5 @@
 # ソース索引 — 4.0.0移行
-FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付け・FOUNDATION.4の骨格補完・FOUNDATION.5の単一Pose変換・FOUNDATION.6の純粋clip生成・FOUNDATION.7の対象固有mesh/CPU skinning基盤は実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
+FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付け・FOUNDATION.4の骨格補完・FOUNDATION.5の単一Pose変換・FOUNDATION.6の純粋clip生成・FOUNDATION.7の対象固有mesh/CPU skinning・FOUNDATION.8の資産索引/3動作純処理組合せ基盤は実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
 
 ## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）
 C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・caller・テストを読む。
@@ -50,6 +50,12 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 - C + `animation/core/{MeshSkinner,CpuSkinner}.java`：F2 original snapshot/mesh＋同一原本F4 SUCCESS→検証済み拡張Rig接続、元owner/weights・witness閉凸component・virtual chain再照合、局所transition/split/edge UV・normal・color補間、元face/vertex lineage・bind再現・source/generation/rig digest・budget/安全停止。CPU LBS（正準Pose、bind inverse、weight blend、normal逆転置）、元shape・表面属性保持。renderer/GPU/EF登録未接続。
 - common test `animation/core/{MeshSkinnerTest,MeshSkinnerInputTest}.java`（14+2）、合成非対称・複数virtual・既分割不要・F5/F6生成pose/clip・実Minecraft Spider/実baked ModelPart geometry。既存NeoForge明示include、XML gate拡張。契約・数値・限定範囲：[FOUNDATION.7](FOUNDATION.7.md)。
 - F8はF2 source model/rig/mesh/generation、F3 RigMatcher/RigMatch/RigRanker、F4共通Rig、F5 Plan、F6 PoseClip/ClipRetargeter/EpicFightCoreClipReader、F7 MeshSkinner/CpuSkinnerを入口に、既存資産索引・3動作探索を限定確認。実登録/CE task/renderer/GPUは後続、previewをadmission証拠としない。
+
+## FOUNDATION.8 確認済み新規入口 (2e02acda)
+- C + `animation/core/{ActionAssetIndex,CommonActionPlanner}.java`：immutable登録ID/namespace、raw/canonical digest、観測role/実行Fact、未解決type、世代/契約証拠、native保護/CE許可集合、F3個別順位→F4共通要求→F7 mesh→F5/F6 3clip→CPU knot/mid/jump検査、atomic結果/失敗根拠・組合せbudget。実admission/再生ではない。
+- R + `RegisteredActionReader.java`：EF AnimationManager.getAnimations/byKey/Accessor・EpicFightSkeletonReader/EpicFightClipAdapter/Digest、F6正準reader（明示binding）。既存EF/EFPI宣言、実観測patch NEUTRALIZE、CE ExecutionTypeManager両key set/Type getter/原armature death lookup。登録namespace≠作者、raw/canonical/実行契約を区別。未登録探索・名前推測・resolver callback/登録変更なし。
+- common test `animation/core/{CommonActionPlannerTest,RegisteredActionInputTest}.java`（15+3）、既存NeoForge main/test include、XML gate追加。実CE 8 keys/6通常/2暗殺全pending、8 timing、EF keys 0（headless）。実Spider＋合成3clip、異rig、競合・budget・世代等。詳細：[FOUNDATION.8](FOUNDATION.8.md)。
+- F9入口：F1〜8純処理とdiagnostic evidenceを横断確認。F3 nonzero missing chain anchor未確定、実登録済clip/CE選択/実描画・実行統合は未認定。後続工程で実証。
 
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。

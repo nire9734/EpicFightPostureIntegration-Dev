@@ -1,6 +1,6 @@
-# HANDOFF — EFPI 4.0.0（2026-12-27 JST）
+# HANDOFF — EFPI 4.0.0（2026-12-28 JST）
 ## 現在地
-- Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード枝 `4.0.0`。**PREPARE.0–3・FOUNDATION.1–7完了（11/41）、FOUNDATION.8開始承認待ち。** DESIGN.0–8dは承認済み。純粋core・独立raw capture・比較・対象rig補完・単一Pose変換・clip前計算・対象固有mesh/CPU skinning基盤のみ実装済み。3.5.0・公開repo変更禁止、公開/統合/タグ/CurseForgeは別承認。
+- Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード枝 `4.0.0`。**PREPARE.0–3・FOUNDATION.1–8有限実装/検証完了（12/41）、FOUNDATION.9開始承認待ち。** DESIGN.0–8dは承認済み。純粋core・独立raw capture・比較・対象rig補完・単一Pose変換・clip前計算・対象固有mesh/CPU skinning・登録資産索引・3動作の純処理組合せまで実装済み。実再生/描画/HUDは未接続。3.5.0・公開repo変更禁止、公開/統合/タグ/CurseForgeは別承認。
 - 3.5.0固定比較元 `8fb94a73a2a5b9a8898790f4edda5962a3fa1a0a`（限定RUNTIME.7d）。[CI 52040831504](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52040831504) の同SHA・Forge Java17/NeoForge Java21/Windows全3成功。実機未検証。
 - **4.0.0固定PREPARE HEAD `bcbf0d20327cc420111f95ce4437087b95e5b7d8`**。比較元からahead 2/behind 0、両loader gradle.propertiesのmod_versionだけ4.0.0へ更新。本番Java・テスト・依存変更なし。[CI 52070439294](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52070439294) head_sha一致、全3成功、両build/test・release jar verification・互換report比較・両JAR artifact upload成功。実機未検証。
 - 3.4.1継承基準 `1dc486f53a14292dfb1801abdad904df3c7ceab1`、採用MIN.3 `15a9f8be003c771b04b3f313ca55d44d0a8be91d`、CLEANUP.2 `4656e0f62d7af62a3693d8f84ee987a25260f4e8`。旧実機/CI/詳細は[旧固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §1–4。7c認証修正 `cc8b4b3e1c113f9aedbd47f99f0d99afb27f8f3b` Forge実機限定確認あり。NeoForge/新規異骨格対応は未認定。7dのrenderer入口制限・Endersent stretch拒否を解決済みにしない。
@@ -46,10 +46,15 @@
 - [CI 52111114965](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52111114965) 対象SHA一致、Forge Java17 120 suites/752件、NeoForge Java21 116 suites/727件、failure/error/skip各0、Windows Gradle 8.8/9.2.1 bootstrap全3成功。両JAR検査・互換report比較・artifact upload成功。新規各16/16（14+2）、累積F1–7各126/126。合成非対称箱27→51 vertices、7→19 faces（4 faces分割）、50/50追加8 vertices、既分割fixtureは分割0。実Vanilla Spider264→264 vertices/66→66 faces、脚24頂点変形/他240固定、実baked ModelPart合成箱24→48 vertices/6→18 faces（4 faces分割）、合成anchor。全fixture bind位置・法線/面積/weight合計最大誤差0、F5/F6 CPU全頂点同時刻一致。各最大変形0.4649121305820172（Spider）/0.25501816405060157（baked）/0.6365700066839046 blocks（F5/F6）、隣接0.0001s vertex最大差3.015692282141942e-4 blocks。有限数値であり視覚品質合格ではない。
 - 初期transitionはvirtual周囲の隣接間隔1/4半幅、中心50/50・隣接2 influence、元weightsは優先（witness内multiweights変更保留）、未知attributes不捏造、複雑・競合geometry/未知ownerは停止。実Mob/登録済clip/GPU上限/renderer/専用server、自然なmesh/weight品質は未認定。
 
+## FOUNDATION.8成果
+- **固定コードHEAD `2e02acda768eb7418aaccd67bd6e35d7e6c904de`**（F7から2 commits・6 files：追加5、変更1、削除0）。[契約・検証・限定事項](docs/ai/FOUNDATION.8.md) / [SOURCE_MAP](docs/ai/SOURCE_MAP.md)。登録namespace/ID・raw/canonical fingerprint・実行Fact/未解決候補の分離、generation/失効、F3 exact/score区分の3動作順位、CE許可集合限定、F4共通要求/F7 mesh/F5/F6 3clip/CPU probes、atomic技術成立、競合再探索・budget、既存native保護。旧実行登録/描画/HUD/依存/資産未変更。
+- [CI 52149837025](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52149837025) 対象最終SHA、Forge Java17 122 suites/770件、NeoForge Java21 118 suites/745件、failure/error/skip各0、Windows Gradle 8.8/9.2.1 bootstrap全3成功。新規各18/18（15+3）、累積各144/144実JUnit XML、両JAR検査・artifact upload・互換report比較成功。
+- 両loader F8ログ6行一致：合成同一rig/3 source rigで各9,801 vertex samples、実Minecraft Spider264 vertices＋3合成clip 95,832 vertex samples、bind最大誤差0（同一/Spider）。共通slot競合回避2組合せ。実CE key set 8（暗殺2含む）、通常6/暗殺2をpending保存、全8件typed timing取得、EF keys 0・canonical登録済clip 0・index incomplete。登録自体と転用を区別。実resolver/武器選択・イベント・死亡/物理root・再生/GPU/serverは未認定。非零欠落chainはF3 distal anchor不明→F4 PENDING、強制補完なし。初期budget候補256/組合せ128/CPU1000万vertex×probe、性能/視覚品質基準ではない。
+
 ## 継続する承認済み方針
 - 対象骨格と取得可能geometryを正とし、最小仮想関節、3動作共通rig、モデル空間全身pose。人型必須判定を外し、技術安全と視覚品質を分ける。native/専用patch、ダメージ/方向/地形/同期/解除、3.4.1回帰と採用3.5.0補正を保護。
 - 3動作個別の登録資産と安全な再利用契約。同一rigで全3動作成立した場合のみ新規体幹/HUD。C（native Type/task＋Mob側pose）優先、必要時のみ安全なB。基盤完成後に品質範囲と専用Golem資産の扱いを別承認。高度IK/接触最適化を先行させない。
 
 ## 次の作業
-- 承認後 **FOUNDATION.8**：資産索引・3動作探索・共通rig候補組合せと厳格技術検証。F2 snapshot、F3 match/rank、F4 augmentation、F5 Plan、F6 PoseClip/ClipRetargeter/raw reader、F7 MeshSkinner/CpuSkinnerを接続し、既存登録資産の観測済みAPIと未知契約を分離。資産複製なし、低スコアを単独で拒否しない、3動作の同一rig/mesh候補を安全に評価。実再生・EF/CE登録/renderer/GPUはINTEGRATION、既存専用対応を保護。4.0.0 HEAD照合から開始。
-- 読む範囲：[ROADMAP](docs/ai/ROADMAP.md) F8、[DESIGN](docs/ai/DESIGN.md) ASSET_INTEGRATION・RETARGETING・VALIDATION該当節、[PREPARE](docs/ai/PREPARE.md) の関連API、[FOUNDATION.3](docs/ai/FOUNDATION.3.md)、[FOUNDATION.4](docs/ai/FOUNDATION.4.md)、[FOUNDATION.6](docs/ai/FOUNDATION.6.md)、[FOUNDATION.7](docs/ai/FOUNDATION.7.md)、[SOURCE_MAP](docs/ai/SOURCE_MAP.md)、[VERIFICATION](docs/ai/VERIFICATION.md)該当節。関連ソースのみ取得。
+- 承認後 **FOUNDATION.9**：純処理統合、fixture/不正/複数資産ケース、診断、両loader CI。F8の最終HEADから開始し、実装済みF1–8を一貫した有限テストで接続。登録済み実clip未取得/CE resolver・F3非零欠落chainの限界を成功扱いにしない。実runtime/描画/体幹表示はINTEGRATION、専用対応・3.5.0を保護。
+- 読む範囲：[ROADMAP](docs/ai/ROADMAP.md) F9、[DESIGN](docs/ai/DESIGN.md) VALIDATION・ARCHITECTURE該当節、[FOUNDATION.8](docs/ai/FOUNDATION.8.md)、[SOURCE_MAP](docs/ai/SOURCE_MAP.md)、[VERIFICATION](docs/ai/VERIFICATION.md)該当節。必要なF1–7文書/実ソース・テストのみ追加取得。
