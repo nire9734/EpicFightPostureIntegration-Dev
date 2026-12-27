@@ -33,6 +33,8 @@ jobs:
       - name: Build Forge and run tests
         working-directory: forge-1.20.1
         run: ./gradlew clean build --stacktrace
+      - name: Verify Forge FOUNDATION.1 test coverage
+        run: python3 tools/verify_foundation_core_tests.py forge-1.20.1/build/test-results/test
       - name: Record actual Forge health storage bytecode
         run: |
           set -eu
@@ -104,6 +106,8 @@ jobs:
       - name: Build NeoForge and run tests
         working-directory: neoforge-1.21.1
         run: ./gradlew clean build --stacktrace
+      - name: Verify NeoForge FOUNDATION.1 test coverage
+        run: python3 tools/verify_foundation_core_tests.py neoforge-1.21.1/build/test-results/test
       - name: Verify NeoForge release jar contents
         id: verify_neoforge_release
         working-directory: neoforge-1.21.1/build/libs

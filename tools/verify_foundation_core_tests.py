@@ -1,0 +1,46 @@
+"""Require actual JUnit XML results for the shared FOUNDATION.1 tests on both loaders."""
+import sys
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+PACKAGE = "dev.nire9734.epicfightposture.animation.core."
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7}
+
+def verify(directory):
+    reports = list(Path(directory).glob("TEST-*.xml"))
+    if not reports:
+        raise ValueError("missing Gradle JUnit XML results")
+    totals = dict.fromkeys(("tests", "failures", "errors", "skipped"), 0)
+    suites = {}
+    for report in sorted(reports):
+        root = ET.parse(report).getroot()
+        if root.tag != "testsuite":
+            raise ValueError(f"unexpected XML root: {report}")
+        stats = {key: int(root.attrib[key]) for key in totals}
+        for key, value in stats.items():
+            totals[key] += value
+        name = root.get("name", "")
+        if name.startswith(PACKAGE) and name[len(PACKAGE):] in MINIMUM:
+            if name in suites:
+                raise ValueError(f"duplicate test suite: {name}")
+            cases = root.findall("testcase")
+            if len(cases) != stats["tests"] or any(
+                any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
+                for case in cases
+            ):
+                raise ValueError(f"unverified test cases: {name}")
+            suites[name] = stats
+    for short, minimum in MINIMUM.items():
+        name = PACKAGE + short
+        stats = suites.get(name)
+        if stats is None or stats["tests"] < minimum or any(stats[k] for k in ("failures","errors","skipped")):
+            raise ValueError(f"missing, failed or skipped FOUNDATION.1 tests: {name}: {stats}")
+        print(f"FOUNDATION.1 {short}: {stats['tests']} passed, 0 failed/errors/skipped")
+    if totals["failures"] or totals["errors"]:
+        raise ValueError(f"test failures/errors: {totals}")
+    print(f"JUnit all suites ({len(reports)}): {totals}")
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: verify_foundation_core_tests.py <test-results directory>")
+    verify(sys.argv[1])
