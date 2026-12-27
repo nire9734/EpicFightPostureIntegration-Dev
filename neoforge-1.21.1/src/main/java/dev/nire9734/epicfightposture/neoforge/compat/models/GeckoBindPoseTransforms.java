@@ -10,8 +10,8 @@ import software.bernie.geckolib.animation.state.BoneSnapshot;
 import software.bernie.geckolib.util.RenderUtil;
 
 /** GeckoLib 4.9.x adapter for the common bind-space mesh baker. */
-final class GeckoBindPoseTransforms {
-    static final GeckoBindPoseOperations OPERATIONS = new GeckoBindPoseCore(
+public final class GeckoBindPoseTransforms {
+    private static final GeckoBindPoseCore CORE = new GeckoBindPoseCore(
             new GeckoBindPoseCore.Platform() {
                 @Override public GeckoBindPoseCore.InitialSnapshot initialSnapshot(GeoBone bone) {
                     BoneSnapshot s = bone.getInitialSnapshot();
@@ -32,7 +32,13 @@ final class GeckoBindPoseTransforms {
                 @Override public void translateCubeAwayFromPivot(PoseStack stack, GeoCube cube) {
                     RenderUtil.translateAwayFromPivotPoint(stack, cube);
                 }
-            }).operations();
+            });
+    static final GeckoBindPoseOperations OPERATIONS = CORE.operations();
+
+    public static dev.nire9734.epicfightposture.animation.core.ModelSnapshot captureSnapshot(BakedGeoModel model, String id,
+            dev.nire9734.epicfightposture.animation.core.Evidence.Observation<String> variant, long generation) {
+        return CORE.captureSnapshot(model,id,variant,generation);
+    }
 
     static void resetToInitial(BakedGeoModel model) {
         OPERATIONS.resetToInitial(model);
@@ -40,3 +46,4 @@ final class GeckoBindPoseTransforms {
 
     private GeckoBindPoseTransforms() { }
 }
+

@@ -1,0 +1,59 @@
+package dev.nire9734.epicfightposture.compat.humanoid.client;
+
+import com.github.L_Ender.lionfishapi.client.model.tools.AdvancedEntityModel;
+import com.github.L_Ender.lionfishapi.client.model.tools.AdvancedModelBox;
+import com.github.L_Ender.lionfishapi.client.model.tools.BasicModelPart;
+import dev.nire9734.epicfightposture.animation.core.*;
+import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import java.util.*;
+
+/** Read-only Lionfish capture, using the existing default-pose source contract. */
+public final class LionfishSnapshotAdapter {
+    public static ModelSnapshot capture(AdvancedEntityModel<?> model,String id,Evidence.Observation<String> variant,long generation) {
+        Evidence e=RawCubeGeometry.evidence("lionfish","default bind pose and ModelBox quads; model units divided by 16");
+        SnapshotCapture out=new SnapshotCapture("lionfish",id,variant,generation,ModelPartSnapshotAdapter.FRAME,e);
+        List<AdvancedModelBox> parts=new ArrayList<>();
+        Set<AdvancedModelBox> expected=Collections.newSetFromMap(new IdentityHashMap<>());
+        for(AdvancedModelBox p:model.getAllParts()) {
+            if(p==null||!expected.add(p)) throw new IllegalArgumentException("null or duplicate Lionfish part");
+            parts.add(p);
+        }
+        Set<AdvancedModelBox> visited=Collections.newSetFromMap(new IdentityHashMap<>());
+        try {
+            int roots=0;
+            for(AdvancedModelBox p:parts) if(p.getParent()==null)
+                walk(p,"r"+roots++,null,new Matrix4f(),out,visited,e);
+            if(!visited.containsAll(expected)) throw new IllegalArgumentException("unreachable Lionfish part");
+            return out.finish();
+        } catch(ReflectiveOperationException ex) {
+            throw new IllegalArgumentException("Lionfish cube schema unavailable",ex);
+        }
+    }
+    private static void walk(AdvancedModelBox p,String id,String parent,Matrix4f parentMatrix,
+                             SnapshotCapture out,Set<AdvancedModelBox> visited,Evidence e) throws ReflectiveOperationException {
+        if(!visited.add(p)) throw new IllegalArgumentException("shared/cyclic Lionfish part");
+        if(p.defaultscaleX==0&&p.defaultscaleY==0&&p.defaultscaleZ==0)
+            throw new IllegalArgumentException("Lionfish default pose not established");
+        var b=LionfishSourceRigAdapter.bindValues(p);
+        // Existing source/bake adapters use a shared child-scale convention; non-unit
+        // parent scaling needs actual provider render semantics before certification.
+        if((b.scaleX()!=1||b.scaleY()!=1||b.scaleZ()!=1)&&p.childModels!=null&&!p.childModels.isEmpty())
+            throw new IllegalArgumentException("Lionfish scaled parent requires verified child-scale contract");
+        Matrix4f m=new Matrix4f(parentMatrix).translate(b.positionX()/16,b.positionY()/16,b.positionZ()/16)
+                .rotate(new Quaternionf().rotationZYX(b.rotationZ(),b.rotationY(),b.rotationX()))
+                .scale(b.scaleX(),b.scaleY(),b.scaleZ());
+        AffineTransform bind=RawCubeGeometry.affine(m);
+        out.joint(id,p.boxName==null?"":p.boxName,parent,bind,e);
+        if(p.cubeList!=null) for(var cube:p.cubeList) RawCubeGeometry.cube(out,id,cube,bind,true,e);
+        if(p.childModels!=null) {
+            int i=0;
+            for(BasicModelPart child:p.childModels) {
+                if(!(child instanceof AdvancedModelBox box)||box.getParent()!=p)
+                    throw new IllegalArgumentException("unsupported Lionfish child");
+                walk(box,id+"/"+i++,id,m,out,visited,e);
+            }
+        }
+    }
+    private LionfishSnapshotAdapter() {}
+}

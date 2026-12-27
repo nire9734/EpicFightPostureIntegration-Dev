@@ -12,7 +12,13 @@ import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.cache.object.GeoCube;
 
+import dev.nire9734.epicfightposture.animation.core.*;
+import software.bernie.geckolib.cache.object.GeoQuad;
+import software.bernie.geckolib.cache.object.GeoVertex;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.Set;
+import java.util.Objects;
 import java.util.Collections;
 import java.util.List;
 
@@ -45,6 +51,61 @@ public final class GeckoBindPoseCore {
         return new GeckoBindPoseOperations(this::resetToInitial, this::pushBone,
                 this::bonePivot, this::boneRotation, this::pushCube,
                 this::transformPosition, this::transformNormal);
+    }
+
+
+    /** Generic read-only capture using the provider's initial snapshot, without mutating
+     * bones or inheriting the legacy humanoid/armor filtering and renderer state. */
+    public ModelSnapshot captureSnapshot(BakedGeoModel model,String id,Evidence.Observation<String> variant,long generation) {
+        if(GeckoArmorBakeTransformContext.current()!=null)
+            throw new IllegalArgumentException("armor renderer context is not a standalone model bind");
+        Evidence e=RawCubeGeometry.evidence("gecko","initial bone snapshot and baked cube geometry in blocks");
+        SnapshotCapture capture=new SnapshotCapture("gecko",id,variant,generation,CoordinateFrame.CANONICAL,e);
+        Set<GeoBone> seen=Collections.newSetFromMap(new IdentityHashMap<>());
+        PoseStack stack=new PoseStack();
+        int index=0;
+        for(GeoBone root:model.topLevelBones()) {
+            if(root.getParent()!=null) throw new IllegalArgumentException("Gecko root has parent");
+            captureBone(root,"r"+index++,null,stack,seen,capture,e);
+        }
+        return capture.finish();
+    }
+
+    private void captureBone(GeoBone bone,String id,String parent,PoseStack stack,Set<GeoBone> seen,
+                             SnapshotCapture capture,Evidence e) {
+        if(!seen.add(Objects.requireNonNull(bone))) throw new IllegalArgumentException("shared/cyclic Gecko bone");
+        if(platform.initialSnapshot(bone)==null) throw new IllegalArgumentException("Gecko initial snapshot unavailable");
+        stack.pushPose();
+        try {
+            applyInitialBone(stack,bone);
+            AffineTransform pose=RawCubeGeometry.affine(stack.last().pose());
+            Vec3 pivot=new Vec3(bone.getPivotX()/16.0,bone.getPivotY()/16.0,bone.getPivotZ()/16.0);
+            capture.joint(id,bone.getName(),parent,pose.multiply(AffineTransform.translation(pivot)),e);
+            if(bone.getCubes()!=null) for(GeoCube cube:bone.getCubes()) {
+                if(cube==null||cube.quads()==null) throw new IllegalArgumentException("missing Gecko cube geometry");
+                pushCube(stack,cube);
+                try {
+                    AffineTransform cp=RawCubeGeometry.affine(stack.last().pose());
+                    for(GeoQuad q:cube.quads()) {
+                        if(q==null) continue;
+                        List<SnapshotCapture.Corner> corners=new ArrayList<>();
+                        for(GeoVertex v:Objects.requireNonNull(q.vertices())) {
+                            Objects.requireNonNull(v);
+                            corners.add(RawCubeGeometry.corner(cp,RawCubeGeometry.vec(v.position()),q.normal(),
+                                    Evidence.Observation.present(List.of(new Mesh.Uv(v.texU(),v.texV())),e),e));
+                        }
+                        RawCubeGeometry.emit(capture,id,corners,e);
+                    }
+                } finally { stack.popPose(); }
+            }
+            if(bone.getChildBones()!=null) {
+                int childIndex=0;
+                for(GeoBone child:bone.getChildBones()) {
+                    if(child.getParent()!=bone) throw new IllegalArgumentException("Gecko parent mismatch");
+                    captureBone(child,id+"/"+childIndex++,id,stack,seen,capture,e);
+                }
+            }
+        } finally { stack.popPose(); }
     }
 
     private void resetToInitial(BakedGeoModel model) {
@@ -150,3 +211,4 @@ public final class GeckoBindPoseCore {
                 -bone.getPivotZ() / 16.0F);
     }
 }
+
