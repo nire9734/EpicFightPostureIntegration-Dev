@@ -30,6 +30,11 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 - common test `animation/core/{RigMatcherTest,RigMatchInputTest}.java`（18+3件）、実Vanilla Spider・Enderman・BIPED基準をF2 adapterから比較。両loader共通CIゲートに追加。既存main/test includeで対象、依存変更なし。
 - 式・初期数値/予算・未評価規約・実比較結果：[FOUNDATION.3](FOUNDATION.3.md)。旧人型経路/実際のrendererやEF/CE caller未接続。F4はbind不変の追加関節/共通rigに限定し、未確定mappingを勝手に補わない。
 
+## FOUNDATION.4 確認済み新規入口 (333b46ad)
+- C + `animation/core/{RigAugmenter,SegmentGeometry}.java`：F3確定anchorと明示必要joint/slot要求→arclength投影・観測形状検証・最小virtual・不変原本と拡張Rig。3 action要求統合、元bind再評価、PENDING/CONFLICT/REJECTEDでは部分Rigなし。回転basis/clip作用は未認定。
+- common test `animation/core/{RigAugmenterTest,RigAugmentInputTest}.java`（13+2）、実Vanilla Spiderと実Minecraft baked合成箱。NeoForge既存main/test include対象、XML gate追加、既存実行/描画/依存/資産未変更。
+- [FOUNDATION.4](FOUNDATION.4.md)に固定HEAD/CI/数値契約/残存事項。F5は `RigAugmenter.Result.rig()` / `original()` / `bindings()` / `virtuals()`、F1 Pose/Rig/AffineTransform/TRS、F3 RigMatchを入口にする。非零欠落chainの自動anchor確定・実clip要求はF8で検証、未知軸を恣意的に固定しない。
+
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
 - `RendererDiscoveryRuntime.Kind` はVANILLA_HUMANOID/EXTENDED_HUMANOID/VANILLA_SPIDER。入口: `HumanoidClientDiscovery` / `NeoForgeSourceModelPreparation` / 各backend、`SourceRigSnapshot`、renderer/所有権/専用server report。実パス/呼出しを変更前に確認。
