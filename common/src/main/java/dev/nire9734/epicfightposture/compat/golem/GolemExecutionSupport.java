@@ -101,6 +101,11 @@ public final class GolemExecutionSupport {
     public static ExecutionTypeManager.Type replaceVictimAnimation(LivingEntityPatch<?> patch,
                                                                    ExecutionTypeManager.Type type) {
         if (!isCompatible(patch)) return type;
+        return reviewedVariant(type);
+    }
+
+    /** The existing EFPI-owned variant contract; callers must prove target rig eligibility. */
+    public static ExecutionTypeManager.Type reviewedVariant(ExecutionTypeManager.Type type) {
         var animation = victim(type);
         if (animation == null) return type;
         Vec3 offset = type.offset();

@@ -2,6 +2,7 @@ package dev.nire9734.epicfightposture.animation.registry;
 
 import dev.nire9734.epicfightposture.PostureExecutionEligibility;
 import dev.nire9734.epicfightposture.animation.GolemAnimations;
+import dev.nire9734.epicfightposture.compat.golem.GolemExecutionSupport;
 import net.shelmarow.combat_evolution.execution.ExecutionTypeManager;
 import net.shelmarow.combat_evolution.gameassets.animation.ExecutionHitAnimation;
 import net.shelmarow.combat_evolution.gameassets.ExecutionSkillAnimations;
@@ -41,6 +42,7 @@ public final class RuntimeAnimationRegistry {
     private static final List<NativeActionCoverage.Candidate> nativeCandidates=new ArrayList<>();
     private static final Map<AssetAccessor<? extends StaticAnimation>,NativeActionCoverage.Clip> nativePairClips=new IdentityHashMap<>();
     private static final Map<ExecutionTypeManager.Type,NativeActionCoverage.Candidate> nativeStockPairs=new IdentityHashMap<>();
+    private static final Map<ExecutionTypeManager.Type,NativeActionCoverage.Candidate> ownedVariants=new IdentityHashMap<>();
     private static final Set<ExecutionTypeManager.Type> nativeStockSeen=Collections.newSetFromMap(new IdentityHashMap<>());
     // Only explicitly reviewed EF LongHitAnimation declarations, not guessed
     // foreign callbacks. Native CE playback sync is the authority on the client.
@@ -61,7 +63,7 @@ public final class RuntimeAnimationRegistry {
         active = false;
         registry = new AnimationAssetRegistry(++generation);
         skeletonCache.clear();
-        nativeCandidates.clear(); nativePairClips.clear(); nativeStockPairs.clear(); nativeStockSeen.clear(); nativeCoverage.clear(); reviewedGuards.clear();assignments.clear();clientGuardChecks.clear(); nativeDecisionLogs=0;pairDecisionLogs=0;guardProbeLogs=0; nativeActorRig=null; nativeInventoryReady=false;
+        nativeCandidates.clear(); nativePairClips.clear(); nativeStockPairs.clear(); ownedVariants.clear(); nativeStockSeen.clear(); nativeCoverage.clear(); reviewedGuards.clear();assignments.clear();clientGuardChecks.clear(); nativeDecisionLogs=0;pairDecisionLogs=0;guardProbeLogs=0; nativeActorRig=null; nativeInventoryReady=false;
         observed.clear();
         candidateIndex = null;
         indexRevision = -1;
@@ -91,8 +93,8 @@ public final class RuntimeAnimationRegistry {
                 } catch (RuntimeException | LinkageError failure) { registry.reject(); }
             }
             var golem = GolemAnimations.GOLEM_NEUTRALIZED;
-            if (collect(golem)) registry.addGuardBreak(golem.registryName().toString(),
-                    AnimationAssetRegistry.Evidence.EFPI_DECLARED, null);
+            if (collect(golem) && registry.addGuardBreak(golem.registryName().toString(),
+                    AnimationAssetRegistry.Evidence.EFPI_DECLARED, null)) declaredGuards.add(golem.registryName().toString());
             else registry.reject();
         } catch (RuntimeException | LinkageError failure) { registry.reject(); complete = false; }
 
@@ -127,7 +129,7 @@ public final class RuntimeAnimationRegistry {
                 if(guard!=null){
                     reviewedGuards.put(guard.id(),accessor);
                     nativeCandidates.add(new NativeActionCoverage.Candidate(
-                            AnimationAssetRegistry.Action.GUARD_BREAK,guard.id(),null,guard));
+                            AnimationAssetRegistry.Action.GUARD_BREAK,guard.id(),null,guard,accessor==GolemAnimations.GOLEM_NEUTRALIZED));
                 }
             }
             nativeInventoryReady=true;
@@ -156,6 +158,15 @@ public final class RuntimeAnimationRegistry {
                     && type.executedAnimation().get().getClass()==ExecutionHitAnimation.class){
                 var candidate=new NativeActionCoverage.Candidate(action,id,actor,victim);
                 nativeCandidates.add(candidate);nativeStockPairs.put(type,candidate);
+                // Only our own reviewed alternate for this exact CE stock type.
+                // No reuse of external provider metadata or unrelated weapon pairs.
+                var owned=GolemExecutionSupport.victim(type);
+                var alternate=nativePairClip(owned);
+                if(alternate!=null&&alternate.reviewedPair()&&owned.get().getClass()==ExecutionHitAnimation.class
+                        &&type.getDeathAnimation(owned.get().getArmature().get())==null){
+                    var variant=new NativeActionCoverage.Candidate(action,id+"@"+alternate.id(),actor,alternate,true);
+                    ownedVariants.put(type,variant);nativeCandidates.add(variant);
+                }
             }
         }
     }
@@ -190,7 +201,8 @@ public final class RuntimeAnimationRegistry {
     static boolean reviewedPairAnimation(StaticAnimation animation){
         if(animation==null||animation.getClass()!=ExecutionHitAnimation.class)return false;
         return Arrays.asList(ExecutionSkillAnimations.EXECUTED_FULL,ExecutionSkillAnimations.EXECUTED_FULL2,
-                ExecutionSkillAnimations.ASSASSINATION).stream().anyMatch(a->a!=null&&!a.isEmpty()&&a.get()==animation);
+                ExecutionSkillAnimations.ASSASSINATION,GolemAnimations.GOLEM_EXECUTED_FULL,
+                GolemAnimations.GOLEM_EXECUTED_FULL2,GolemAnimations.GOLEM_ASSASSINATION).stream().anyMatch(a->a!=null&&!a.isEmpty()&&a.get()==animation);
     }
     private static NativeActionCoverage.Clip nativeClip(AssetAccessor<? extends StaticAnimation> accessor,boolean keepChannels){
         try {
@@ -209,7 +221,7 @@ public final class RuntimeAnimationRegistry {
     private static List<AssetAccessor<? extends StaticAnimation>> reviewedGuardAccessors(){
         // EF 20.15.5/21.18.0 declarations: all three use the plain
         // LongHitAnimation constructor with no added per-Mob callbacks.
-        return Arrays.asList(Animations.BIPED_COMMON_NEUTRALIZED,Animations.ENDERMAN_NEUTRALIZED,Animations.VEX_NEUTRALIZED);
+        return Arrays.asList(Animations.BIPED_COMMON_NEUTRALIZED,Animations.ENDERMAN_NEUTRALIZED,Animations.VEX_NEUTRALIZED,GolemAnimations.GOLEM_NEUTRALIZED);
     }
 
     private static NativeActionCoverage.Clip reviewedGuardClip(AssetAccessor<? extends StaticAnimation> accessor){
@@ -243,8 +255,10 @@ public final class RuntimeAnimationRegistry {
      * selects before stun; clients recognize the actual EF-synchronized
      * playback, never independently replace the server's animation choice. */
     public static synchronized AssetAccessor<? extends StaticAnimation> autoHumanoidGuard(LivingEntityPatch<?> patch){
-        var fallback=Animations.BIPED_COMMON_NEUTRALIZED;
+        AssetAccessor<? extends StaticAnimation> fallback=Animations.BIPED_COMMON_NEUTRALIZED;
         try{
+            if(patch!=null&&exactGolemRig(patch.getArmature())&&GolemAnimations.GOLEM_NEUTRALIZED!=null)
+                fallback=GolemAnimations.GOLEM_NEUTRALIZED;
             if(patch==null||patch.getOriginal()==null||patch.getArmature()==null||fallback==null)return fallback;
             if(patch.getOriginal().level().isClientSide()){
                 var player=patch.getAnimator()==null?null:patch.getAnimator().getPlayerFor(null);
@@ -259,7 +273,9 @@ public final class RuntimeAnimationRegistry {
                 }
                 if(!known.containsKey(real)){
                     var candidate=reviewedGuardClip(real);
-                    known.put(real,NativeActionCoverage.guardCompatible(candidate,EpicFightSkeletonReader.inspect(rig)));
+                    var shape=EpicFightSkeletonReader.inspect(rig);
+                    known.put(real,(real!=GolemAnimations.GOLEM_NEUTRALIZED||exactGolemRig(rig))
+                            &&NativeActionCoverage.guardCompatible(candidate,shape));
                 }
                 return Boolean.TRUE.equals(known.get(real))?real:fallback;
             }
@@ -340,6 +356,61 @@ public final class RuntimeAnimationRegistry {
             nativeCoverage.put(key,result);
         }
         return result;
+    }
+
+    /** Geometry, not a Java Armature subclass or Mob ID, qualifies this exact owned family.
+     * No proportion or contact extrapolation is authorized by the existing Golem pair. */
+    public static synchronized boolean exactGolemRig(Armature rig){
+        try{
+            if(rig==null||Armatures.IRON_GOLEM==null||Armatures.IRON_GOLEM.isEmpty())return false;
+            var shape=profile(rig);
+            return shape.fingerprint().equals(profile(Armatures.IRON_GOLEM.get()).fingerprint())
+                    &&SkeletonFeatures.of(shape).geometryValid();
+        }catch(RuntimeException|LinkageError unavailable){return false;}
+    }
+
+    /** Client-side prediction only; server still decides coverage and actual assignment. */
+    public static synchronized boolean hasExactGolemAssets(Armature rig){
+        if(!exactGolemRig(rig))return false;
+        try{
+            return Arrays.asList(GolemAnimations.GOLEM_NEUTRALIZED,GolemAnimations.GOLEM_EXECUTED_FULL,
+                    GolemAnimations.GOLEM_EXECUTED_FULL2,GolemAnimations.GOLEM_ASSASSINATION).stream()
+                    .allMatch(a->a!=null&&!a.isEmpty()&&a.registryName()!=null
+                            &&AnimationManager.byKey(a.registryName().toString())==a&&!a.get().isInvalid());
+        }catch(RuntimeException|LinkageError unavailable){return false;}
+    }
+
+    public record ResolvedAutoPair(ExecutionTypeManager.Type type,boolean accepted,boolean ownedAlternative) {}
+
+    /** Select only from the actual native weapon contract and its reviewed EFPI-owned variant.
+     * The resulting Type is passed to CE before position/start event/task creation. */
+    public static synchronized ResolvedAutoPair selectResolvedAutoPair(AnimationAssetRegistry.Action action,
+            LivingEntityPatch<?> executor,LivingEntityPatch<?> target,ExecutionTypeManager.Type type){
+        if(active&&nativeInventoryReady&&type!=null){
+            try{
+                if(serverPatch(executor)&&serverPatch(target)){
+                    var candidate=ownedVariants.get(type);
+                    var rig=profile(target.getArmature());
+                    if(candidate!=null&&exactGolemRig(target.getArmature())
+                            &&NativeActionCoverage.allowsExtendedPair(action,candidate,rig,profile(executor.getArmature()))){
+                        var guard=target.getHitAnimation(StunType.NEUTRALIZE);
+                        var plan=preferredAssignment(target,rig);
+                        if(guard==GolemAnimations.GOLEM_NEUTRALIZED&&reviewedGuards.get(guard.registryName().toString())==guard
+                                &&nativeCoverageDecision(rig,guard.registryName().toString()).supported()
+                                &&type.getDeathAnimation(target.getArmature())==null){
+                            var selected=GolemExecutionSupport.reviewedVariant(type);
+                            if(selected!=type&&selected.executionAnimation()==type.executionAnimation()
+                                    &&selected.executedAnimation().registryName().toString().equals(candidate.victim().id())
+                                    &&nativeVisualBinding(selected)!=null){
+                                noteResolvedPair(action,target,selected,"OWNED_EXACT_VARIANT",true,plan.coverage());
+                                return new ResolvedAutoPair(selected,true,true);
+                            }
+                        }
+                    }
+                }
+            }catch(RuntimeException|LinkageError unavailable){/* fall back to existing actual-type check */}
+        }
+        return new ResolvedAutoPair(type,allowsResolvedAutoPair(action,executor,target,type),false);
     }
 
     /** Do not widen the old automatic path to an unreviewed actual weapon

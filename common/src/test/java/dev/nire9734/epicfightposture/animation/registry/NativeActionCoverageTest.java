@@ -97,6 +97,24 @@ class NativeActionCoverageTest {
         assertEquals("guard",incomplete.coverage().selected().get(GUARD_BREAK));
         assertFalse(incomplete.coverage().legacyPair(ASSASSINATION));
     }
+    @Test void ownedAlternativeIsExactRigOnlyAndNeverLegacyPassthrough(){
+        var other=rig(1,false,"Leg");
+        var otherClip=new NativeActionCoverage.Clip("owned",other,Set.of("Root","Leg"),null,true);
+        var ownedGuard=new NativeActionCoverage.Candidate(GUARD_BREAK,"owned",null,otherClip,true);
+        var ownedNormal=new NativeActionCoverage.Candidate(EXECUTION,"ownedNormal",clip("player",biped),otherClip,true);
+        var ownedRear=new NativeActionCoverage.Candidate(ASSASSINATION,"ownedRear",clip("player",biped),otherClip,true);
+        var candidates=List.of(guard,execution,rear,ownedGuard,ownedNormal,ownedRear);
+        var plan=NativeActionCoverage.assign(other,biped,"guard",candidates,null);
+        assertEquals("owned",plan.guard());
+        assertTrue(plan.coverage().supported());
+        assertFalse(plan.coverage().legacyPair(EXECUTION));
+        assertFalse(plan.coverage().legacyPair(ASSASSINATION));
+        assertTrue(NativeActionCoverage.allowsExtendedPair(EXECUTION,ownedNormal,other,biped));
+        assertFalse(NativeActionCoverage.allowsExtendedPair(ASSASSINATION,ownedNormal,other,biped));
+        assertFalse(NativeActionCoverage.allowsExtendedPair(EXECUTION,ownedNormal,rig(1.1f,false,"Leg"),biped));
+        assertFalse(NativeActionCoverage.assign(rig(1.1f,false,"Leg"),biped,"guard",candidates,null).coverage().supported());
+        assertFalse(NativeActionCoverage.assign(other,biped,"guard",List.of(guard,ownedGuard,ownedNormal),null).coverage().supported());
+    }
     @Test void unsupportedGuardNeverReplacesLegacy(){
         var wrong=new NativeActionCoverage.Candidate(GUARD_BREAK,"wrong",null,clip("wrong",rig(1.7f,true,"Arm")));
         var distant=new NativeActionCoverage.Candidate(GUARD_BREAK,"distant",null,clip("distant",rig(10,false,"Arm")));

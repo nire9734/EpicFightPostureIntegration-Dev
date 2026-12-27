@@ -78,7 +78,12 @@ public final class PostureExecutionEligibility {
     public static Result evaluate(LivingEntityPatch<?> patch, boolean initialized,
                                   boolean customExecution, Reason baseExclusion,
                                   boolean spiderCompatible, boolean automaticHumanoid) {
-        var legacy=evaluate(patch,initialized,customExecution,baseExclusion,spiderCompatible);
+        boolean exactOwnedFamily=false;
+        if(automaticHumanoid&&patch!=null&&initialized&&baseExclusion==null&&spiderCompatible){
+            try{exactOwnedFamily=RuntimeAnimationRegistry.exactGolemRig(patch.getArmature());}
+            catch(RuntimeException|LinkageError unavailable){/* existing eligibility decides */}
+        }
+        var legacy=evaluate(patch,initialized,customExecution||exactOwnedFamily,baseExclusion,spiderCompatible);
         if(!legacy.supported()||!automaticHumanoid)return legacy;
         return switch(RuntimeAnimationRegistry.nativeAutoHumanoidCoverage(patch)){
             case READY -> READY;

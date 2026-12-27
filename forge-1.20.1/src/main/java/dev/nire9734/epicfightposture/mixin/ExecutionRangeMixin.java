@@ -104,6 +104,12 @@ public abstract class ExecutionRangeMixin {
                 && (targetPatch.getOriginal() == null
                     || !VanillaHumanoidCompat.isCompatibilityEnabled(targetPatch.getOriginal().getType()))) {
             cir.setReturnValue(false);
+        } else if(targetPatch instanceof LightweightHumanoidPatch
+                && RuntimeAnimationRegistry.exactGolemRig(targetPatch.getArmature())){
+            // Client only predicts a known geometry; the server owns admission.
+            cir.setReturnValue(targetPatch.getOriginal().level().isClientSide()
+                    ? RuntimeAnimationRegistry.hasExactGolemAssets(targetPatch.getArmature())
+                    : RuntimeAnimationRegistry.nativeAutoHumanoidCoverage(targetPatch)==RuntimeAnimationRegistry.NativeStatus.READY);
         }
     }
 
@@ -358,12 +364,13 @@ public abstract class ExecutionRangeMixin {
     }
 
     // Observe the actual native resolver result and gate newly admitted bind mismatches.
-    // Never replace a Type or invoke a resolver an additional time.
+    // Only an EFPI-owned, exact-rig variant of the actual stock type may replace it.
     @WrapOperation(method = "tryExecute", at = @At(value = "INVOKE",
             target = "Lnet/shelmarow/combat_evolution/execution/ExecutionHandler;getExecutionType(Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;)Lnet/shelmarow/combat_evolution/execution/ExecutionTypeManager$Type;"), require = 0)
     private static ExecutionTypeManager.Type efpi$observeNormalPair(LivingEntityPatch<?> executor, LivingEntityPatch<?> target,
             Operation<ExecutionTypeManager.Type> original,
-            @Share("efpiPairRejected") LocalBooleanRef pairRejected) {
+            @Share("efpiPairRejected") LocalBooleanRef pairRejected,
+            @Share("efpiPairAlternative") LocalBooleanRef pairAlternative) {
         var type = original.call(executor, target);
         try {
             RuntimeAnimationRegistry.observeResolvedPair(AnimationAssetRegistry.Action.EXECUTION, executor, target, type);
@@ -371,8 +378,11 @@ public abstract class ExecutionRangeMixin {
             // Optional observation must never change CE's selected result.
         }
         if (target instanceof LightweightHumanoidPatch) {
-            pairRejected.set(!RuntimeAnimationRegistry.allowsResolvedAutoPair(
-                    AnimationAssetRegistry.Action.EXECUTION, executor, target, type));
+            var assignment=RuntimeAnimationRegistry.selectResolvedAutoPair(
+                    AnimationAssetRegistry.Action.EXECUTION,executor,target,type);
+            pairRejected.set(!assignment.accepted());
+            pairAlternative.set(assignment.ownedAlternative());
+            return assignment.type();
         }
         return type;
     }
@@ -381,7 +391,8 @@ public abstract class ExecutionRangeMixin {
             target = "Lnet/shelmarow/combat_evolution/execution/ExecutionTypeManager;getAssassinationType(Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;Lyesman/epicfight/world/capabilities/entitypatch/LivingEntityPatch;)Lnet/shelmarow/combat_evolution/execution/ExecutionTypeManager$Type;"), require = 0)
     private static ExecutionTypeManager.Type efpi$observeRearPair(LivingEntityPatch<?> executor, LivingEntityPatch<?> target,
             Operation<ExecutionTypeManager.Type> original,
-            @Share("efpiPairRejected") LocalBooleanRef pairRejected) {
+            @Share("efpiPairRejected") LocalBooleanRef pairRejected,
+            @Share("efpiPairAlternative") LocalBooleanRef pairAlternative) {
         var type = original.call(executor, target);
         try {
             RuntimeAnimationRegistry.observeResolvedPair(AnimationAssetRegistry.Action.ASSASSINATION, executor, target, type);
@@ -389,8 +400,11 @@ public abstract class ExecutionRangeMixin {
             // Optional observation must never change CE's selected result.
         }
         if (target instanceof LightweightHumanoidPatch) {
-            pairRejected.set(!RuntimeAnimationRegistry.allowsResolvedAutoPair(
-                    AnimationAssetRegistry.Action.ASSASSINATION, executor, target, type));
+            var assignment=RuntimeAnimationRegistry.selectResolvedAutoPair(
+                    AnimationAssetRegistry.Action.ASSASSINATION,executor,target,type);
+            pairRejected.set(!assignment.accepted());
+            pairAlternative.set(assignment.ownedAlternative());
+            return assignment.type();
         }
         return type;
     }
@@ -423,7 +437,8 @@ public abstract class ExecutionRangeMixin {
             LivingEntity target, Vec3 offset, Operation<ExecutionHandler.ExecutionTransform> original,
             @Local ExecutionTypeManager.Type type,
             @Share("efpiGolemVictimRejected") LocalBooleanRef victimRejected,
-            @Share("efpiPairRejected") LocalBooleanRef pairRejected) {
+            @Share("efpiPairRejected") LocalBooleanRef pairRejected,
+            @Share("efpiPairAlternative") LocalBooleanRef pairAlternative) {
         if(pairRejected.get()){
             victimRejected.set(true);
             return null;
@@ -436,7 +451,7 @@ public abstract class ExecutionRangeMixin {
         boolean generic=ExecutionRange.usesGenericPlacement(executor,target,type);
         Vec3 actualOffset=generic?ExecutionRange.executionOffset(target,offset):offset;
         var nativeTransform=original.call(level,executor,target,actualOffset);
-        var transform=nativeTransform!=null&&(!generic||ExecutionRange.executionDestinationAllowed(executor,nativeTransform.position()))?nativeTransform:null;
+        var transform=nativeTransform!=null&&(!(generic||pairAlternative.get())||ExecutionRange.executionDestinationAllowed(executor,nativeTransform.position()))?nativeTransform:null;
         GolemExecutionDiagnostics.placement(executor,target,
                 transform==null?(nativeTransform==null?"CE_POSITION_NULL":"TRAVEL_REJECTED")
                         :"POSITION_OK",type);

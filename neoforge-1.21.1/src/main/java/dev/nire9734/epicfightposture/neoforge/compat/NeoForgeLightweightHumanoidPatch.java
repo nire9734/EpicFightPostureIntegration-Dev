@@ -47,8 +47,9 @@ public final class NeoForgeLightweightHumanoidPatch<T extends LivingEntity> exte
     @Override
     protected void initAnimator(Animator animator) {
         super.initAnimator(animator);
-        animator.addLivingAnimation(LivingMotions.IDLE, Animations.BIPED_IDLE);
-        animator.addLivingAnimation(LivingMotions.DEATH, Animations.BIPED_DEATH);
+        boolean golem=RuntimeAnimationRegistry.exactGolemRig(getArmature());
+        animator.addLivingAnimation(LivingMotions.IDLE,golem?Animations.GOLEM_IDLE:Animations.BIPED_IDLE);
+        animator.addLivingAnimation(LivingMotions.DEATH,golem?Animations.GOLEM_DEATH:Animations.BIPED_DEATH);
     }
 
     @Override

@@ -15,7 +15,9 @@ final class NativeActionCoverage {
         Clip(String id,SkeletonProfile rig,Set<String> tracks,PoseRetargeter.Clip channels){this(id,rig,tracks,channels,false);}
         Clip { tracks = Set.copyOf(tracks); }
     }
-    record Candidate(Action action, String id, Clip actor, Clip victim) {
+    record Candidate(Action action, String id, Clip actor, Clip victim, boolean exactVictim) {
+        Candidate(Action action,String id,Clip actor,Clip victim){this(action,id,actor,victim,false);}
+        boolean matchesScope(SkeletonProfile target){return !exactVictim||target!=null&&victim.rig().fingerprint().equals(target.fingerprint());}
         Candidate {
             Objects.requireNonNull(action);
             Objects.requireNonNull(id);
@@ -56,11 +58,12 @@ final class NativeActionCoverage {
             var order=Comparator.<Candidate>comparingInt(c->c.victim().rig().fingerprint()
                     .equals(target.fingerprint())?0:1).thenComparing(Candidate::id);
             for(var c:available){
+                if(!c.matchesScope(target))continue;
                 boolean applicable;
                 if(c.actor()!=null){
                     if(!compatible(c.actor(),actorRig))continue;
                     boolean legacy=compatible(c.victim(),target);
-                    if(legacy)legacyPairs.add(action);
+                    if(legacy&&!c.exactVictim())legacyPairs.add(action);
                     applicable=legacy||pairCompatible(c.victim(),target);
                 }else applicable=guardCompatible(c.victim(),target);
                 if(applicable&&(best==null||order.compare(c,best)<0))best=c;
@@ -83,7 +86,7 @@ final class NativeActionCoverage {
         Candidate best=null;
         double bestScore=-1;
         for(var candidate:candidates){
-            if(candidate.action()!=Action.GUARD_BREAK)continue;
+            if(candidate.action()!=Action.GUARD_BREAK||!candidate.matchesScope(target))continue;
             var source=candidate.victim().rig();
             SkeletonMatcher.Match match;
             if(compatible(candidate.victim(),target))match=SkeletonMatcher.compare(SkeletonFeatures.of(source),features);
@@ -130,7 +133,7 @@ final class NativeActionCoverage {
     }
     static boolean allowsExtendedPair(Action action,Candidate candidate,SkeletonProfile target,SkeletonProfile actorRig){
         return candidate!=null&&candidate.action()==action&&candidate.actor()!=null&&candidate.victim().reviewedPair()
-                &&compatible(candidate.actor(),actorRig)&&pairCompatible(candidate.victim(),target);
+                &&candidate.matchesScope(target)&&compatible(candidate.actor(),actorRig)&&pairCompatible(candidate.victim(),target);
     }
     static boolean pairCompatible(Clip clip,SkeletonProfile target){
         if(compatible(clip,target))return true;
