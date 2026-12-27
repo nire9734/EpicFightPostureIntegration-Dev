@@ -142,4 +142,74 @@ class RigMatcherTest {
         assertTrue(tie.rows().get(0).unmatched());assertTrue(tie.rows().get(1).unmatched());
         assertFalse(tie.targetUnmatched().get(0));
     }
+
+    @Test void independentHandCalculatedComponents(){
+        var a=model("a",j("r",null,0,0,0),j("a","r",1,0,0),j("b","r",0,2,0));
+        var b=model("b",j("q",null,0,0,0),j("x","q",2,0,0),j("y","q",0,2,0));
+        var m=RigMatcher.compare(a,b);double sa=Math.sqrt(5),sb=Math.sqrt(8);
+        double p=(1+1/(1+Math.abs(1/sa-2/sb))+1/(1+Math.abs(2/sa-2/sb)))/3;
+        double r=((1/sa)/(2/sb)+(2/sb)/(2/sa))/2;
+        assertEquals(p,m.position().value().orElseThrow(),1e-10);
+        assertEquals(r,m.ratio().value().orElseThrow(),1e-10);
+        assertEquals((2+p+r)/4,m.total().orElseThrow(),1e-10);
+    }
+    static ModelSnapshot shaped(String id,boolean swap){
+        var c=new SnapshotCapture("fixture",id,Evidence.Observation.absent(E),0,CoordinateFrame.CANONICAL,E);
+        c.joint("root","root",null,AffineTransform.IDENTITY,E);
+        String a=swap?"x":"a",b=swap?"y":"b";
+        c.joint(a,"same","root",AffineTransform.translation(new Vec3(1,0,0)),E);
+        c.joint(b,"same","root",AffineTransform.translation(new Vec3(1,0,0)),E);
+        shape(c,a,swap?2:1);shape(c,b,swap?1:2);
+        return c.finish();
+    }
+    static void shape(SnapshotCapture c,String owner,double width){
+        var corners=List.of(new Vec3(1,0,0),new Vec3(1+width,0,0),new Vec3(1,1,0)).stream()
+                .map(p->new SnapshotCapture.Corner(p,Evidence.Observation.<Vec3>unknown(U),Evidence.Observation.<List<Mesh.Uv>>unknown(U))).toList();
+        c.face(owner,corners,Evidence.Observation.unknown(U),Evidence.Observation.unknown(U),E);
+    }
+    @Test void actualOwnedShapeBreaksGeometricTieAndRankModesAreSeparate(){
+        var a=shaped("a",false);var b=shaped("b",true);var m=RigMatcher.compare(a,b);
+        assertEquals("y",mapping(m).get("a"));assertEquals("x",mapping(m).get("b"));
+        assertEquals(ScaleKind.MESH_AABB,m.scale().kind());
+        assertTrue(m.mapping().stream().flatMap(p->p.evidence().stream()).anyMatch(x->x.contains("owned geometry")));
+        var noMesh=new ModelSnapshot(a.provider(),a.modelId(),a.variant(),a.generation(),a.sourceFrame(),a.rig(),Evidence.Observation.absent(E),E);
+        var ranks=RigRanker.rank(b,List.of(new RigRanker.Candidate("mesh",a),new RigRanker.Candidate("rig",noMesh)));
+        assertEquals(2,ranks.size());assertTrue(ranks.stream().anyMatch(t->t.scaleKind()==ScaleKind.MESH_AABB));
+        assertTrue(ranks.stream().anyMatch(t->t.scaleKind()==ScaleKind.RIG_AABB));
+    }
+    @Test void namesCannotSwapOppositeSides(){
+        var a=model("a",j("r",null,0,0,0),j("a","left","r",-1,0,0,Rig.Role.JOINT,E),
+                j("b","right","r",1,0,0,Rig.Role.JOINT,E));
+        var b=model("b",j("q",null,0,0,0),j("x","right","q",-1,0,0,Rig.Role.JOINT,E),
+                j("y","left","q",1,0,0,Rig.Role.JOINT,E));
+        var m=RigMatcher.compare(a,b);assertEquals("x",mapping(m).get("a"));assertEquals("y",mapping(m).get("b"));
+    }
+    @Test void finiteAssignmentOracleAgreesWithAllOptimalAlternatives(){
+        Random random=new Random(548903);
+        for(int sample=0;sample<100;sample++){
+            double[][] w=new double[3][3];
+            for(int i=0;i<3;i++)for(int k=0;k<3;k++)w[i][k]=random.nextInt(4)*.25;
+            List<int[]> all=new ArrayList<>();enumerate(w,0,new int[3],new boolean[3],all);
+            double max=all.stream().mapToDouble(x->sum(w,x)).max().orElseThrow();
+            var optimal=all.stream().filter(x->Math.abs(sum(w,x)-max)<1e-9).toList();
+            var result=BranchAssignment.solve(w,3,new BranchAssignment.Budget());
+            for(int i=0;i<3;i++){
+                final int ii=i;
+                var real=optimal.stream().map(x->x[ii]).filter(x->x>=0).distinct().sorted().toList();
+                assertEquals(real,result.rows().get(i).targets());
+                assertEquals(optimal.stream().anyMatch(x->x[ii]<0),result.rows().get(i).unmatched());
+            }
+            for(int j=0;j<3;j++){final int jj=j;
+                assertEquals(optimal.stream().anyMatch(x->Arrays.stream(x).noneMatch(k->k==jj)),result.targetUnmatched().get(j));
+            }
+        }
+    }
+    static void enumerate(double[][] w,int i,int[] a,boolean[] used,List<int[]> out){
+        if(i==a.length){out.add(a.clone());return;}
+        a[i]=-1;enumerate(w,i+1,a,used,out);
+        for(int j=0;j<used.length;j++)if(!used[j]&&w[i][j]>0){
+            used[j]=true;a[i]=j;enumerate(w,i+1,a,used,out);used[j]=false;
+        }
+    }
+    static double sum(double[][] w,int[] a){double sum=0;for(int i=0;i<a.length;i++)if(a[i]>=0)sum+=w[i][a[i]];return sum;}
 }

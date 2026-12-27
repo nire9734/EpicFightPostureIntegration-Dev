@@ -30,6 +30,7 @@ class RigMatchInputTest {
         assertEquals(RigMatch.ScaleKind.MESH_AABB,result.scale().kind());
         assertEquals(1,result.total().orElseThrow(),1e-10);
         assertEquals(before,SnapshotFingerprint.of(a));assertEquals(result,RigMatcher.compare(a,b));
+        report("spider/self",result);
     }
     @Test void actualEndermanAndBipedAreIndependentInputs(){
         var a=enderman();var b=biped();var fa=SnapshotFingerprint.of(a);var fb=SnapshotFingerprint.of(b);
@@ -37,6 +38,7 @@ class RigMatchInputTest {
         assertNotEquals(fa.rig(),fb.rig());assertFalse(m.exactRig());assertEquals(RigMatch.ScaleKind.MESH_AABB,m.scale().kind());
         assertTrue(m.mapping().stream().anyMatch(RigMatch.Pair::root));
         assertEquals(m,RigMatcher.compare(a,b));assertEquals(fa,SnapshotFingerprint.of(a));assertEquals(fb,SnapshotFingerprint.of(b));
+        assertTrue(m.mapping().size()>1);report("enderman/biped",m);
         // An unresolved authored accessory or joint is not a fabricated full score.
         if(m.sourceNodes().stream().anyMatch(n->n.state()==RigMatch.State.AMBIGUOUS||n.state()==RigMatch.State.UNKNOWN)
                 ||m.targetNodes().stream().anyMatch(n->n.state()==RigMatch.State.AMBIGUOUS||n.state()==RigMatch.State.UNKNOWN))
@@ -48,6 +50,14 @@ class RigMatchInputTest {
         assertTrue(m.mapping().stream().anyMatch(RigMatch.Pair::root));
         assertEquals(a.rig().joints().size(),m.sourceNodes().size());
         assertEquals(b.rig().joints().size(),m.targetNodes().size());
-        assertEquals(m,RigMatcher.compare(a,b));
+        assertEquals(m,RigMatcher.compare(a,b));report("spider/biped",m);
+    }
+    static void report(String label,RigMatch m){
+        System.out.println("F3_ACTUAL "+label+" pairs="+m.mapping().size()
+                +" source="+m.sourceNodes().size()+" target="+m.targetNodes().size()
+                +" hierarchy="+m.hierarchy().value()+" position="+m.position().value()
+                +" ratio="+m.ratio().value()+" coverage="+m.coverage().value()+" total="+m.total()
+                +" sourceAmbiguous="+m.sourceNodes().stream().filter(n->n.state()==RigMatch.State.AMBIGUOUS).count()
+                +" targetAmbiguous="+m.targetNodes().stream().filter(n->n.state()==RigMatch.State.AMBIGUOUS).count());
     }
 }

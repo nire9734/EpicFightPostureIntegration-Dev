@@ -4,7 +4,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.nire9734.epicfightposture.animation.core."
-MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 14, "RigMatchInputTest": 3}
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3}
 
 def verify(directory):
     reports = list(Path(directory).glob("TEST-*.xml"))
@@ -30,6 +30,10 @@ def verify(directory):
             ):
                 raise ValueError(f"unverified test cases: {name}")
             suites[name] = stats
+            if name == PACKAGE + "RigMatchInputTest":
+                for line in (root.findtext("system-out") or "").splitlines():
+                    if line.startswith("F3_ACTUAL "):
+                        print(line)
     for short, minimum in MINIMUM.items():
         name = PACKAGE + short
         stats = suites.get(name)
