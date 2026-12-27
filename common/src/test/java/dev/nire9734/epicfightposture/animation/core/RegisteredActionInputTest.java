@@ -60,6 +60,54 @@ class RegisteredActionInputTest {
                 +" observed pending timings="+Arrays.stream(Action.values()).flatMap(a->index.pending(a).stream()).filter(p->p.timing().isPresent()).count()
                 +" complete="+index.complete()+" issues="+index.issues());
     }
+    @Test void preparationInventoryUsesActualRegistryWithoutTargetOrResolver(){
+        var before=efKeys();var normal=ceKeys(false);var rear=ceKeys(true);
+        var index=RegisteredActionReader.captureForPreparation(29);
+        assertEquals(29,index.generation());
+        if(before!=null){assertEquals(before,efKeys());assertTrue(index.assets().keySet().stream().allMatch(k->before.contains(k.id())));}
+        if(normal!=null)assertEquals(normal,ceKeys(false));
+        if(rear!=null)assertEquals(rear,ceKeys(true));
+        assertTrue(index.assets().values().stream().noneMatch(a->a.canonical().isPresent()));
+        assertTrue(index.assets().values().stream().filter(a->a.rawClip().isPresent()).count()<=128);
+        for(Action action:Action.values())for(var choice:index.choices(action)){
+            assertTrue(choice.missing().contains(Fact.SELECTION));
+            assertTrue(choice.missing().contains(Fact.REUSE));
+            assertEquals(Evidence.Observation.State.UNKNOWN,choice.fact(Fact.SOURCE_DEATH).state());
+        }
+        if(normal!=null&&rear!=null){
+            var n=new HashSet<>(normal);n.removeAll(rear);
+            for(Action action:List.of(Action.EXECUTION,Action.ASSASSINATION)){
+                var actual=new HashSet<String>();
+                for(var choice:index.choices(action))assertTrue(actual.add(choice.key().id()));
+                for(var pending:index.pending(action))assertTrue(actual.add(pending.key().id()));
+                assertEquals(action==Action.EXECUTION?n:rear,actual);
+            }
+        }
+        var lines=RegisteredActionReader.preparationSummary(index);
+        assertEquals(4,lines.size());assertTrue(lines.get(0).contains("publication=NOT_AUTHORIZED"));
+        assertTrue(lines.stream().skip(1).allMatch(l->l.contains("runtimeSelection=NOT_EVALUATED")));
+        assertEquals(lines,RegisteredActionReader.preparationSummary(index));
+        System.out.println("I1_PREP "+lines);
+    }
+    @Test void preparationReportSeparatesTechnicalCandidateFromRuntimeSelection(){
+        var target=MeshSkinnerTest.box(0,2);
+        var index=CommonActionPlannerTest.index(target,CommonActionPlannerTest.choices());
+        var lines=RegisteredActionReader.preparationSummary(index);
+        assertEquals(4,lines.size());assertTrue(lines.get(0).contains("publication=NOT_AUTHORIZED"));
+        for(var l:lines.subList(1,4)){
+            assertTrue(l.contains("canonicalVictims=1"));
+            assertTrue(l.contains("completeFacts=1"));
+            assertTrue(l.contains("runtimeSelection=NOT_EVALUATED"));
+        }
+    }
+    @Test void actualAuditCommandExposesPatchFreeInventoryAndPreservesTargetBranch(){
+        var dispatcher=new com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>();
+        dev.nire9734.epicfightposture.animation.registry.AnimationAuditCommand.register(dispatcher);
+        var audit=dispatcher.getRoot().getChild("efpi_animation_audit");
+        assertNotNull(audit);
+        assertNotNull(audit.getChild("inventory").getCommand());
+        assertNotNull(audit.getChild("target").getCommand());
+    }
     private static String count(Set<String> s){return s==null?"UNAVAILABLE":Integer.toString(s.size());}
     private static Set<String> efKeys(){
         try{return AnimationManager.getInstance().getAnimations(a->true).keySet().stream().map(Object::toString).collect(java.util.stream.Collectors.toSet());}

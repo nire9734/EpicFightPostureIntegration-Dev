@@ -15,6 +15,18 @@ public final class AnimationAuditCommand {
     private AnimationAuditCommand(){}
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher){
         dispatcher.register(Commands.literal("efpi_animation_audit").requires(s->s.hasPermission(2))
+                .then(Commands.literal("inventory").executes(c->{
+                    var source=c.getSource();
+                    if(!source.getServer().isSameThread()){
+                        source.sendFailure(Component.literal("Run the inventory audit on the owning server thread."));
+                        return 0;
+                    }
+                    var lines=RuntimeAnimationRegistry.auditPrepublication();
+                    for(String line:lines)LogUtils.getLogger().info("[EFPI-ANIM-AUDIT] {}",line);
+                    source.sendSuccess(()->Component.literal("[EFPI] Pre-publication inventory: "+lines.size()
+                            +" lines in latest.log. No Patch registration or runtime eligibility."),false);
+                    return 1;
+                }))
                 .then(Commands.argument("target",EntityArgument.entity()).executes(c->{
                     var source=c.getSource();
                     var player=source.getPlayerOrException();

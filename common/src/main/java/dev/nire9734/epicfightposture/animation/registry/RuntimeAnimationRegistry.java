@@ -59,6 +59,17 @@ public final class RuntimeAnimationRegistry {
 
     public static synchronized AnimationAssetRegistry.Snapshot snapshot() { return registry.snapshot(); }
 
+    /** Explicit OP audit only, on the owning Minecraft server thread after rebuild.
+     * No retained generic catalogue, resolver access, patch lookup or admission. */
+    public static synchronized List<String> auditPrepublication(){
+        if(!active)return List.of("PREPUBLICATION server inventory unavailable; publication=NOT_AUTHORIZED");
+        try{return RegisteredActionReader.preparationSummary(RegisteredActionReader.captureForPreparation(generation));}
+        catch(RuntimeException|LinkageError unavailable){
+            return List.of("PREPUBLICATION capture unavailable: "+unavailable.getClass().getSimpleName()
+                    +"; publication=NOT_AUTHORIZED");
+        }
+    }
+
     public static synchronized void clear() {
         active = false;
         registry = new AnimationAssetRegistry(++generation);

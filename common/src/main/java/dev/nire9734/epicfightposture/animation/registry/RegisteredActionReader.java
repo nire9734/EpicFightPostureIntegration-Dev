@@ -17,6 +17,7 @@ import static dev.nire9734.epicfightposture.animation.core.RigAugmenter.Action;
 public final class RegisteredActionReader {
     private RegisteredActionReader(){}
     private static final int MAX_ASSETS=4096,MAX_PAIRS=1024;
+    private static final int MAX_PREPARATION_CLIPS=128;
     /** Explicit, independently witnessed source-frame and time contract, pinned to
      * the current raw digest. None is synthesized from a resource name. */
     public record Binding(String rawRig,String rawClip,ModelSnapshot model,Map<String,String> nativeToCore,PoseClip.TimeContract time){
@@ -31,6 +32,16 @@ public final class RegisteredActionReader {
         return capture(generation,bindings,List.of());
     }
     public static ActionAssetIndex capture(long generation,Map<Key,Binding> bindings,List<ObservedGuard> observedGuards){
+        return captureInternal(generation,bindings,observedGuards,false);
+    }
+    /** Explicit pre-publication inventory: only declared/registered action participants
+     * are inspected, with a separate count cap. No target Patch or resolver required.
+     * No bindings or execution contracts are synthesized from registrations. */
+    public static ActionAssetIndex captureForPreparation(long generation){
+        return captureInternal(generation,Map.of(),List.of(),true);
+    }
+    private static ActionAssetIndex captureInternal(long generation,Map<Key,Binding> bindings,
+            List<ObservedGuard> observedGuards,boolean preparation){
         var assets=new TreeMap<Key,Asset>();var choices=new ArrayList<Choice>();var pending=new ArrayList<PendingChoice>();var issues=new ArrayList<String>();boolean complete=true;
         var refs=new TreeMap<Key,AssetAccessor<? extends StaticAnimation>>();
         try{
@@ -42,7 +53,7 @@ public final class RegisteredActionReader {
                     if(!e.getKey().equals(a.registryName())||refs.putIfAbsent(k,a)!=null)throw new IllegalArgumentException("registry identity mismatch");
                 }catch(RuntimeException|LinkageError e1){issues.add("EF entry: "+e.getKey()+": "+e1.getClass().getSimpleName());complete=false;}
             }
-            for(var e:refs.entrySet())assets.put(e.getKey(),inspect(e.getKey(),e.getValue(),bindings.get(e.getKey())));
+            if(!preparation)for(var e:refs.entrySet())assets.put(e.getKey(),inspect(e.getKey(),e.getValue(),bindings.get(e.getKey())));
         }catch(RuntimeException|LinkageError ex){issues.add("EF inventory: "+ex.getClass().getSimpleName()+": "+ex.getMessage());complete=false;}
         try{
             for(var a:Arrays.<AssetAccessor<? extends StaticAnimation>>asList(Animations.BIPED_COMMON_NEUTRALIZED,Animations.ENDERMAN_NEUTRALIZED,
@@ -64,16 +75,30 @@ public final class RegisteredActionReader {
             if((long)assassination.size()+execution.size()>MAX_PAIRS)throw new IllegalArgumentException("CE pair inventory budget");
             for(var id:assassination.stream().sorted(Comparator.comparing(Object::toString)).toList()){
                 ExecutionTypeManager.Type type=null;
-                try{type=ExecutionTypeManager.getAssassinationType(id);choices.add(pair(id,Action.ASSASSINATION,type,refs));}
+                try{type=ExecutionTypeManager.getAssassinationType(id);choices.add(pair(id,Action.ASSASSINATION,type,refs,!preparation));}
                 catch(RuntimeException|LinkageError e){pending.add(unresolved(id,Action.ASSASSINATION,type,e));issues.add("CE assassination "+id+": "+e.getMessage());}
             }
             for(var id:execution.stream().sorted(Comparator.comparing(Object::toString)).toList()){
                 if(assassination.contains(id))continue;
                 ExecutionTypeManager.Type type=null;
-                try{type=ExecutionTypeManager.getExecutionType(id);choices.add(pair(id,Action.EXECUTION,type,refs));}
+                try{type=ExecutionTypeManager.getExecutionType(id);choices.add(pair(id,Action.EXECUTION,type,refs,!preparation));}
                 catch(RuntimeException|LinkageError e){pending.add(unresolved(id,Action.EXECUTION,type,e));issues.add("CE execution "+id+": "+e.getMessage());}
             }
         }catch(RuntimeException|LinkageError ex){issues.add("CE inventory: "+ex.getClass().getSimpleName()+": "+ex.getMessage());complete=false;}
+        if(preparation){
+            var participants=new TreeSet<Key>();
+            for(var choice:choices){participants.add(choice.victim());choice.actor().ifPresent(participants::add);}
+            if(participants.size()>MAX_PREPARATION_CLIPS){
+                complete=false;issues.add("preparation participant clip budget: "+participants.size());
+            }
+            for(var e:refs.entrySet()){
+                var k=e.getKey();
+                if(participants.size()<=MAX_PREPARATION_CLIPS&&participants.contains(k))
+                    assets.put(k,inspect(k,e.getValue(),null));
+                else assets.put(k,new Asset(k,Optional.empty(),Optional.empty(),Optional.empty(),
+                        "EF registration identity; clip inspection deferred"));
+            }
+        }
         // An uninitialized registry is not evidence of a complete empty asset set.
         if(refs.isEmpty()){issues.add("no registered EF entries observed");complete=false;}
         return new ActionAssetIndex(generation,assets.values(),choices,pending,issues,complete);
@@ -114,6 +139,10 @@ public final class RegisteredActionReader {
     }
     static Choice pair(ResourceLocation id,Action action,ExecutionTypeManager.Type type,
                        Map<Key,AssetAccessor<? extends StaticAnimation>> refs){
+        return pair(id,action,type,refs,true);
+    }
+    private static Choice pair(ResourceLocation id,Action action,ExecutionTypeManager.Type type,
+                       Map<Key,AssetAccessor<? extends StaticAnimation>> refs,boolean inspectDeath){
         if(type==null)throw new IllegalArgumentException("unresolved pair");
         var actor=known(type.executionAnimation(),refs);var victim=known(type.executedAnimation(),refs);
         var k=key(id);var facts=new EnumMap<Fact,Evidence.Observation<String>>(Fact.class);
@@ -127,7 +156,7 @@ public final class RegisteredActionReader {
                 timing=Optional.of(t);facts.put(Fact.REGISTERED_TIMING,observed(k.provider(),"CE type getters",t.toString()));
             }
         }catch(RuntimeException|LinkageError ignored){/* unknown */}
-        try{
+        if(inspectDeath)try{
             var a=type.executedAnimation().get().getArmature();
             if(a!=null&&!a.isEmpty()){
                 var death=type.getDeathAnimation(a.get());
@@ -140,6 +169,32 @@ public final class RegisteredActionReader {
         // Resolver/weapon selection, reuse, effects, direction and complete time/death
         // contract are NOT implied by registration or the original armature lookup.
         return new Choice(k,action,victim,Optional.of(actor),Role.CE_REGISTERED_PAIR,facts,timing,List.of(),Set.of());
+    }
+    /** Bounded scalar report, independent of target ownership or actual selection.
+     * A registration inventory does not authorize any candidate for execution. */
+    public static List<String> preparationSummary(ActionAssetIndex index){
+        var lines=new ArrayList<String>();
+        lines.add("PREPUBLICATION generation="+index.generation()+" inventoryComplete="+index.complete()
+                +" assets="+index.assets().size()+" issues="+index.issues().size()+" publication=NOT_AUTHORIZED");
+        for(Action action:Action.values()){
+            var choices=index.choices(action);
+            int raw=0,canonical=0,contracts=0;
+            var missing=EnumSet.noneOf(Fact.class);
+            for(var choice:choices){
+                var victim=index.assets().get(choice.victim());
+                var actor=choice.actor().map(index.assets()::get).orElse(null);
+                if(hasRaw(victim)&&(action==Action.GUARD_BREAK||hasRaw(actor)))raw++;
+                if(victim!=null&&victim.canonical().filter(x->x.clip().supported()).isPresent())canonical++;
+                var facts=choice.missing();missing.addAll(facts);if(facts.isEmpty())contracts++;
+            }
+            lines.add(action+" resolved="+choices.size()+" unresolved="+index.pending(action).size()
+                    +" rawParticipants="+raw+" canonicalVictims="+canonical+" completeFacts="+contracts
+                    +" missingFacts="+missing+" runtimeSelection=NOT_EVALUATED");
+        }
+        return List.copyOf(lines);
+    }
+    private static boolean hasRaw(Asset asset){
+        return asset!=null&&asset.rawRig().isPresent()&&asset.rawClip().isPresent();
     }
     /** Typed read-only metadata boundary, also usable before any resolver execution. */
     public static PairTiming timing(ExecutionTypeManager.Type type){
