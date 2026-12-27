@@ -1,0 +1,18 @@
+# FOUNDATION.2 — generic raw model capture / snapshot / fingerprint
+開始 49861e110300de7ba07d80b19365f117838fccbd（承認済みF1）、固定コードHEAD 73d8a1e3297bfe1342204eb7e44c329efe0cfa66。正式CI 52074093792（固定HEAD全3成功）：Forge 664/664、NeoForge 639/639、新規各11/11、既存F1各27/27、失敗/エラー/skip 0。詳細はHANDOFF。DESIGN.0–8d変更なし。
+## 実装と入口（通常runtime・renderer接続なし）
+- C=common/src/main/java/dev/nire9734/epicfightposture/。C animation/core/SnapshotCapture.java：parent-first source model affine/pivot・全cornerをCoordinateFrameで正準化、model→parent local・FK/inverseのF1検査、面順・UV seam・ownerを保全。座標系反転時のみindex順反転。rigid unit weightは所有関係からのINFERRED、観測値と区別。色・material/texture layerのrenderer情報は不明。破損/未対応は例外で拒否、部分的mesh成功を返さない。
+- C compat/humanoid/client/ModelPartSnapshotAdapter.java：HierarchicalModel.root または ModelPart。initial PartPose、全child map（空関節含む）、実Cube polygon/vertex/normal/UVを取得。現行pose/visibleを変更しない。mapのキー順を決定的にソートし、名前と長さ付きpathを保存（元のunordered mapに意味のある子順を仮定しない）。list root/child/cube/face順は維持。root名は不明なら空。
+- C compat/humanoid/client/LionfishSnapshotAdapter.java：AdvancedEntityModel.getAllParts、root/childModels、既存bindValuesのdefault pose、ModelBoxの実quad、所有・名前・index path。scaleChildren=trueまたは末端の有効scaleを保持。default poseなし、非零defaultOffset、scaleChildren=falseの非単位親、未知BasicModelPartは未認定として拒否。元のpose/visibilityは変更しない。
+- C compat/humanoid/client/GeckoBindPoseCore.captureSnapshot と両loader GeckoBindPoseTransforms.captureSnapshot：既存Platform.initialSnapshotとcube transform、applyInitialBoneの非変更経路を利用。bone pivot中心のmodel affine、実GeoQuad/GeoVertex、全bone/全cube/順序、同名可。初期snapshotなし・armor context・親不整合は拒否。既存reset/renderer/bakeの挙動は変更しない。
+- C compat/humanoid/client/RawCubeGeometry：ModelPartの一意な型構造・Lionfishの実フィールド名でcube schemaを取得。名前が確定しないUVはunknown（float宣言順の推測を禁止）。normalなし/ゼロはunknown、null側面は未使用sideとして保持しない。曖昧schema・null geometry・循環・非有限・非可逆は拒否。材質/texture layerはmodel-only経路で確定不能、別renderer layerは未取得。
+## 座標と指紋
+- ModelPart/Lionfish source pixels、B=diag(-1,-1,+1)/16、sourceOrigin=(0,24,0)。既存canonicalModelStackのbasisと一致。ModelPart initial PartPoseにないlive非単位scaleはbindと混同せず拒否。Lionfish local rotation ZYX・default scale、上記未確認条件を除外。Gecko baked vertices blocks、既存bind math（offset/pivotは/16、X offset符号反転、ZYX）、source frame canonical。source globalを親のinverseでlocalへ変換し、必要inverseの成立を確認。normalはinverse transpose。
+- C animation/core/SnapshotFingerprint.java：versioned SHA-256/length-prefixed UTF-8、明示数値big-endian、-0を0へ正準化。rig（順序、ID、name、親、role、local bind、pivot、根拠）、mesh（観測状態、ordered vertices/faces、UV/normal/color、owner/material/layer、weights/evidence）、model（provider/id/variant/frame/rig/mesh/evidence）、instance（model+generation）を分離。weight並びのみID順。model/variant/generationはcaller供給、未知は観測上の同一keyに過ぎず、未知の真の材質やrender variantの同一性・サーバー認証を証明しない。hashはcache identity用、matching scoreではない。
+## テスト
+- common animation/core/SnapshotCaptureTest 7：非対称・実寸・座標・handedness・不正graph・指紋再現性、generation/variant/geometry/順序/unknown区別。
+- ModelPartSnapshotInputTest 2：Minecraft実SpiderModel.createSpiderBodyLayer().bakeRoot（全part/面、独立bakeでfingerprint一致）、実CubeListBuilder入力（6面24頂点、UV、空child、寸法/初期pose、live pose/visible非変更）。
+- ProviderSnapshotInputTest 2：実Lionfish AdvancedEntityModel/AdvancedModelBoxでcubeと階層を生成、実Gecko GeoBone/BakedGeoModel/GeoCube/GeoQuadで面・pivot・初期snapshot/pose非変更。実ライブラリAPIを使う合成fixtureであり、外部Mob資産/実機rendererを実証したものではない。両loaderでGecko/LionfishはtestImplementationのみ追加（既存compileOnly版の再利用、公開必須依存変更なし）。NeoForgeの既存animation/core/**/compat/humanoid/client/** includeで対象を確認。既存CIゲートを3suite/11件追加しXMLで実行確認。
+## 限定事項
+- renderer scale、baby/armor/追加layer/texture/material/UV mapping未確定環境、任意モデルAPI・EF Armature入力は未認定。取得不能属性はunknown、必要なbind/geometryが確定不能なら拒否。実Mod Mob資産（Gecko/Lionfish）は未確認。ModelPartの生のmap順やrenderer stateはgeneric rigの意味順として使わない。
+- 実際の描画・再生、matching/仮想関節/clip生成・GPU・EF/CE統合・server fingerprint同期は未着手。旧3.5.0 runtime・公開repoは変更せず、既存処理はF1と同様に維持。F3開始は承認後。
