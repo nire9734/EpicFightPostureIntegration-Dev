@@ -1,10 +1,10 @@
-"""Require actual JUnit XML results for the shared FOUNDATION.1/2/3/4 tests on both loaders."""
+"""Require actual JUnit XML results for the shared FOUNDATION.1/2/3/4/5 tests on both loaders."""
 import sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.nire9734.epicfightposture.animation.core."
-MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2}
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 18, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 17, "PoseRetargetInputTest": 2}
 
 def verify(directory):
     reports = list(Path(directory).glob("TEST-*.xml"))
@@ -30,9 +30,9 @@ def verify(directory):
             ):
                 raise ValueError(f"unverified test cases: {name}")
             suites[name] = stats
-            if name in (PACKAGE + "RigMatchInputTest", PACKAGE + "RigAugmentInputTest"):
+            if name in (PACKAGE + "RigMatchInputTest", PACKAGE + "RigAugmentInputTest", PACKAGE + "PoseRetargeterTest", PACKAGE + "PoseRetargetInputTest"):
                 for line in (root.findtext("system-out") or "").splitlines():
-                    if line.startswith(("F3_ACTUAL ", "F4_ACTUAL ")):
+                    if line.startswith(("F3_ACTUAL ", "F4_ACTUAL ", "F5_ACTUAL ", "F5_NUMERIC ")):
                         print(line)
     for short, minimum in MINIMUM.items():
         name = PACKAGE + short
