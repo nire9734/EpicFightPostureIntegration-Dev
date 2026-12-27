@@ -64,10 +64,12 @@
 ## INTEGRATION.1 中間成果（完了保留）
 - 固定候補 `4e19f68124d8371214278c1951781b96cb36125f`（F9から2 commits・15 files：追加4/変更11/削除0）、[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。[正式FULL CI 52178714378](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52178714378) 同SHA、Forge 793/793、NeoForge 768/768、新規10/10、Windows 成功。両JAR検査/artifact upload成功。初回CI 52178356409全3成功。
 - 両loaderのrenderer discovery→Snapshot Adapter（旧人型gate前）、独立汎用EF Armature/管理Root/Joint map・bind/inverse・F5/F6 nativePose・世代/所有者の有限検証。実Minecraft Spider/Enderman/Golem/Humanoidと合成非対称/virtual witnessのbind/inverse誤差0、6行一致。F2 Gecko/Lionfish実API合成テスト維持。初回CI時点では実Mod資産/実rendererイベント到達未確認（後続Forge限定観測は下記）。
-- I1a/I1b台帳更新。Static MODELおよびopt-in実Entity/attached native armature LIVE診断を追加、**Forge実ゲームで静的event・4実Entity LIVE到達を観測済（詳細はI1追記）**。汎用Patchの本番登録・初期化・反映は未実装。EFの型単位Armature map・Animator/属性/Tick契約、client/server/variant/世代の一致が阻害条件。Native/外部/専用既存資産・3動作未成立HUDは保護。進捗13/41維持、I2へ進まない。
+- I1a/I1b台帳更新。Static MODELおよびopt-in実Entity/attached native armature LIVE診断を追加、**Forge実ゲームで静的event・5実Entity LIVE/model snapshot到達を観測済（詳細はI1追記）**。汎用Patchの本番登録・初期化・反映は未実装。EFの型単位Armature map・Animator/属性/Tick契約、client/server/variant/世代の一致が阻害条件。Native/外部/専用既存資産・3動作未成立HUDは保護。進捗13/41維持、I2へ進まない。
 
 ## 次の作業
-- **INTEGRATION.1継続**。限定実機ログ1を受領・解析済。次は修正CI成功後のForgeでSpider/Zombieとcataclysm:coral_golem（またはender_golem）を観測し、ModelPart schema再確認とUNOWNED実Entity/attached有無・静的fingerprint比較を取得する。Neo実機は結果後判断。具体手順と阻害契約[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。技術安全を根拠に最小新規Patch接続・実反映を確定、必要な工程順変更は別承認。未成立の3動作はHUD不可、実Clip/描画/sync全体を先取りしない。I1完了までI2未着手。
+- **INTEGRATION.1継続**。限定実機ログ2を受領・解析済、ModelPart schema障害解消（116→0、5/5 LIVE取得）。Coral Golemは静的UNOWNED→旧EFPI登録→LIVE LEGACY_EFPI、Ender Golemも旧登録TRACEあり。次は修正CI成功後のForgeでZombie・Blaze・Silverfishを観測し、native inverse取得とUNOWNED LIVE/attached有無・静的fingerprint比較を確認。Neo実機は結果後判断。具体手順と阻害契約[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。技術安全を根拠に最小新規Patch接続・実反映を確定、必要な工程順変更は別承認。未成立の3動作はHUD不可、実Clip/描画/sync全体を先取りしない。I1完了までI2未着手。
 - 必要ファイル：工程文書、F9接続台帳I1a/I1b、SOURCE_MAPのI1追記、owner hook/各loader Patch初期化関係のみ。旧JAR/全ソース調査を繰り返さない。
 
 - I1継続候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`：7ファイル更新、実EF mapping根拠付きModelPart schema修正とLIVE診断強化、FULL CI 52181275396 Forge 793/793・NeoForge 768/768・Windows 全成功。Forge観測1は静的497対象/47 UNOWNED PREPARED（投射物含む）、4 LIVEすべてPROTECTED、3 native rig観測・4 ModelPart PENDING。新規Patch未登録/未反映。詳細・設計境界は[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。13/41維持。
+
+- I1継続候補 `347d8b0220f8704e6f252116775bd227f5591707`：2ファイル更新、実機観測2のnative inverse row m33=0.99999994対応（1 ULP限定、perspective/残差/finite検証維持、元行列変更なし）、FULL CI 52182610711 NeoForge 768/768成功・Forge/Windows結果待ち。静的497/131 PREPARED/87376 vertices、5/5 LIVE snapshot・同世代static digest一致、4 PROTECTED+1 LEGACY_EFPI、新規Patch未接続。新規UNOWNED LIVE未確認、13/41。詳細[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。

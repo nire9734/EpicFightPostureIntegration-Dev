@@ -56,3 +56,23 @@ LIVE実Entity到達4件、全PROTECTED。新規UNOWNED LIVEなし、renderer/mod
 
 ### 継続候補 正式FULL CI結果
 Run 52181275396、対象 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`。Forge 125 suites/793 tests、NeoForge 121 suites/768 tests、失敗/error/skip各0、I1各10/10、Windows Gradle 8.8/9.2.1 bootstrap成功。両JAR検査・upload成功、I1_ACTUAL 6行は両loader・前候補一致。Forge artifact 18005001451、NeoForge 18005195273。継続開始から1 commit/7 modified files、削除・追加なし。3.5.0 HEAD 8fb94a73a2a5b9a8898790f4edda5962a3fa1a0a unchanged確認。公開repo/外部原資産は書込みなし。修正のゲーム内到達は再観測待ちでありI1完了ではない。
+
+
+## 限定実機観測2（Forge、ModelPart修正後）
+提出 latest(20261227-223805).log、SHA256 4f26e34cb203e6057f5d83e17251017107236501099ed1f3e0fcc85417083643（原本非保存、JAR SHAログ未確認、c3fb7cbdの診断形式と一致）。世代1/497対象、87376 vertices、PREPARED131（全UNOWNED、投射物含む）、PROTECTED71、PENDING295、budget omission0。PREPARED bind max 7.152557381928659e-7、inverse max 1.4952363034520716e-6。ModelPart schema PENDING116→0、PREPARED47→131、vertex25456→87376。PENDING内訳：renderer非対応243、ModelPart rootなし41、Lionfish default pose未確定7、null/duplicate2、native inverse row2。実ゲームのModelPart修正成立を確認（全対象/variant保証ではない）。
+
+| 実Entity | renderer modelClass | owner | snapshot joints/vertices | static match | attached native rig |
+|---|---|---|---|---|---|
+| Iron Golem | IronGolemModel | PROTECTED | 7/192 | SAME_STATIC_CAPTURE | 15 joints、前回digest一致 |
+| Enderman | EndermanModel | PROTECTED | 7/168 | SAME_STATIC_CAPTURE | 21 joints、前回digest一致 |
+| Spider | SpiderModel | PROTECTED | 12/264 | SAME_STATIC_CAPTURE | 11 joints、前回digest一致 |
+| Zombie | ZombieModel | PROTECTED | 7/168 | SAME_STATIC_CAPTURE | PENDING ef:18 inverse |
+| Coral Golem | Coral_Golem_Model (Cataclysm) | LEGACY_EFPI | 18/672 | SAME_STATIC_CAPTURE | PENDING ef:13 inverse |
+
+5/5 LIVE snapshot取得、全5同世代static digest一致。実ゲームで選択されたrenderer/modelClass実名の証拠（Vanilla標準、CoralはCataclysm Coral_Golem_Renderer）。Coral instance d9951fbed6b07db1cc31f9ffa8785d1c283f8241be4599d2dc59b154c73b744d、静的UNOWNED PREPARED→PATCH TRACE REGISTERED EXTENDED_HUMANOID→実Entity LEGACY_EFPI LightweightHumanoidPatch。Ender Golemも同じ登録TRACEあり。静的ownerを実登録の根拠にできないことが実証された。新規UNOWNED LIVEなし、既存Patchを変更しない。Native inverse拒否の実値はZombie、Coral、登録BIPED/piglin全て row=[-0.0,0.0,-0.0,0.99999994]、余分なperspective成分なし。JARのgetToOrigin()は内部行列参照を返す（両EF版bytecode確認）。
+
+### 継続候補 347d8b0220f8704e6f252116775bd227f5591707
+GenericArmatureAdapter.captureNativeの既存Native inverse検証に限定し、m33の1との差がMath.ulp(1.0f)以下、perspective成分3つが厳密0、finiteのときだけ3×4係数を読取（外部行列の変更なし）。モデル空間bind独立逆算との既存残差checkは必須。local/FK/pose/新規Armature読取の厳密な行列条件は変更なし。GenericArmatureIntegrationTest既存10件内に実EF joint matrixの観測値、非改変、過大誤差、非ゼロperspective、inverse残差、不正数値の否定例を追加。実機再検証前の有限修正。正式FULL CI [52182610711](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52182610711) NeoForge 768/768成功・Forge/Windows結果待ち。差分1 commit/2 modified files、Patch/Renderer/HUD登録変更なし。
+
+### 次の限定証拠・接続判断
+最新ログのPATCH TRACE登録53件に含まれず、静的UNOWNED PREPAREDの実戦闘Mob候補：minecraft:blaze（15 EF joints、bind/inverse 5.9604644775390625e-8、rig 4acca2b88cee3c8a37ac3768cea73d806661861b837abc94769bd8f951fe9b7e）、minecraft:silverfish（12 EF joints、両誤差0、rig 7554f765136c9fa92b1eedd7ece5da805c78853da7c834d0a8e550b1b1188e83）。TRACEにないことは未所有の証明ではない。新JARでZombie（inverse読取）、BlazeとSilverfish（LIVE owner/attached/同世代static照合）を限定観測、戦闘不要。Native/legacy/external/unknownなら保護、未所有でも両論理側の同一rig・型variant・初期化/登録/rollback契約が未証明なら登録保留。Neo実機未実施。I1未完、I2未着手、13/41。現在の阻害は実Entity取得ではなく、新規Patch所有・初期化・反映および両論理側の構成契約。
