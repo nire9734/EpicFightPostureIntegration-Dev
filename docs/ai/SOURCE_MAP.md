@@ -1,5 +1,5 @@
 # ソース索引 — 4.0.0移行
-FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付け・FOUNDATION.4の骨格補完・FOUNDATION.5の単一Pose変換・FOUNDATION.6の純粋clip生成基盤は実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
+FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付け・FOUNDATION.4の骨格補完・FOUNDATION.5の単一Pose変換・FOUNDATION.6の純粋clip生成・FOUNDATION.7の対象固有mesh/CPU skinning基盤は実装済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
 
 ## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）
 C/F/N/Rは後述。全ソース再取得不要。対象変更時に本文・caller・テストを読む。
@@ -45,6 +45,11 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 - R `EpicFightCoreClipReader.java`：実EF標準Joint/AnimationClip/TransformSheet→canonical PoseClip、明示source frame/ID/時間契約とnative階層・delta/bound matrixを照合。native inverse quaternion/NLERP・bind後delta適用。既存R `EpicFightClipAdapter.plain` のaux-entry拒否のみ再利用。raw-only・実登録/modifyPose/link/event完全性未認定。
 - common test `animation/core/{PoseClipTest,PoseClipInputTest,EpicFightCoreClipReaderTest}.java`（13+2+2）、実Minecraft rig＋合成clip、実EF class合成track。両loader既存main/test include・JUnit XML gateを使用。30/60/120Hz比較、実JAR内JSON原本の限定読み取り照合、数値と残存契約：[FOUNDATION.6](FOUNDATION.6.md)。
 - F7はF1 Mesh/Rig/Pose、F2 SnapshotCapture・実geometry/所有関係、F4 RigAugmenter.Result（元/拡張rig/virtual/形状witness）を入口にし、F5/F6 canonical transformed poseを検証入力にする。実描画/GPU/EF登録、外部実Mobや特殊scaleの認定を先取りしない。
+
+## FOUNDATION.7 確認済み新規入口 (2d059fa5)
+- C + `animation/core/{MeshSkinner,CpuSkinner}.java`：F2 original snapshot/mesh＋同一原本F4 SUCCESS→検証済み拡張Rig接続、元owner/weights・witness閉凸component・virtual chain再照合、局所transition/split/edge UV・normal・color補間、元face/vertex lineage・bind再現・source/generation/rig digest・budget/安全停止。CPU LBS（正準Pose、bind inverse、weight blend、normal逆転置）、元shape・表面属性保持。renderer/GPU/EF登録未接続。
+- common test `animation/core/{MeshSkinnerTest,MeshSkinnerInputTest}.java`（14+2）、合成非対称・複数virtual・既分割不要・F5/F6生成pose/clip・実Minecraft Spider/実baked ModelPart geometry。既存NeoForge明示include、XML gate拡張。契約・数値・限定範囲：[FOUNDATION.7](FOUNDATION.7.md)。
+- F8はF2 source model/rig/mesh/generation、F3 RigMatcher/RigMatch/RigRanker、F4共通Rig、F5 Plan、F6 PoseClip/ClipRetargeter/EpicFightCoreClipReader、F7 MeshSkinner/CpuSkinnerを入口に、既存資産索引・3動作探索を限定確認。実登録/CE task/renderer/GPUは後続、previewをadmission証拠としない。
 
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
