@@ -30,3 +30,6 @@
 8. ownership/OP失効/世代、same-name別accessor認証、task/HP確定exactly once、yaw/travel/地形拒否、死亡・切断解除、PoseStack復元、PvP EF stamina、背後暗殺角度/距離/hysteresis、ガード中再ブレイク禁止、旧MIN.3接地範囲・採用補正非退行。3.4.1と3.5.0の既存回帰を確認。
 
 提出資料は必要なもののみ: latest.log、coverage TSV、短い比較動画、該当版の依存JAR（必要な根・目的を示す）。第三者JAR/モデル/アニメーションデータ、ユーザー個人ログ、認証情報はGitHubに保存しない。ユーザーの環境ファイルはローカル解析のみ。
+
+## INTEGRATION.1 限定確認
+- [工程文書](INTEGRATION.1.md)：両loaderのbaked実モデルとactual EF Armatureテスト成功はイベント/attached patchの到達証拠ではない。新規Patch未登録のためI1完了保留。診断flagで `EFPI I1 MODEL`（静的モデルproof）と `EFPI I1 LIVE`（実Entity選択・既存attached native armature）を別記録。実機で必要最小限の観測を先行し、未登録/未反映を成功にしない。4.0.0候補 `4e19f68124d8371214278c1951781b96cb36125f` / CI 52178714378。

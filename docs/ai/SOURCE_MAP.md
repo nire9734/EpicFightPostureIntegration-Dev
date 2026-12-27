@@ -60,7 +60,7 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 ## FOUNDATION.9 確認済み新規入口 (8fb99449)
 - C + `animation/core/FoundationDiagnostics.java`、`CommonActionPlanner.inspect`：同一search経路のopt-in immutable Report/Entry（schema efpi.foundation.v1、9 section・stage/attempt/key/scalar fields・詳細cap/omitted）。通常Result/Failureは維持、実行時ログ接続なし。部分Rig/Mesh/Clipをdiagnosticに公開しない。結果TECHNICAL_SUCCESS≠runtime admission。
 - common test `animation/core/{FoundationIntegrationTest,FoundationIntegrationInputTest}.java`（11+2）、実Minecraft Spider＋合成3clip、実registered inventory PENDING（合成置換なし）、異rig/競合、明示合成anchorの3clip/virtual/mesh CPU、F3自動不足PENDING、異常/予算/世代/不変性。既存NeoForge main/test include、XML gate追加。
-- **[FOUNDATION.9接続台帳](FOUNDATION.9.md)**：I1a–I9の本番接続先・到達/反映/実機証拠。すべて新規本番未接続、INTEGRATION.1でI1a/I1bから更新。既存調査入口は上のPREPARE表・下の旧索引を限定利用し実ソースを確認。CI/純処理成功を実動作成功としない。
+- **[FOUNDATION.9接続台帳](FOUNDATION.9.md)**：I1a–I9の本番接続先・到達/反映/実機証拠。F9時点はすべて新規本番未接続。I1a/I1bの現状は台帳とINTEGRATION.1参照。既存調査入口は上のPREPARE表・下の旧索引を限定利用し実ソースを確認。CI/純処理成功を実動作成功としない。
 
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
@@ -95,3 +95,8 @@ rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETI
 テストは `common/src/test/java/dev/nire9734/epicfightposture/` と各loaderのtest。animation/registryの同名Test優先。NeoForgeは明示includeのため追加クラス/テストがコンパイル対象か確認。既存テストの削除・回避は禁止。
 
 ログが添付された場合は対象時間帯・entityId・実行者/被実行者clip・診断接頭辞で絞る。依存JARのバイナリ確認は対象APIを限定してjavap等を使用し、既取得の版と同じ根の再調査は不要。
+
+## INTEGRATION.1 限定実装（4e19f681、完了保留）
+- C animation/registry/GenericArmatureAdapter.java、animation/core/SnapshotCapture.java（raw予算）、compat/humanoid/client/{GenericModelPreparation,GenericLiveObservation,ModelPartSnapshotAdapter}.java。独立EF Armature、native capture、Bind・inverse・nativePose、静的snapshot/世代/owner、診断。汎用Patch登録は未実装。
+- F compat/humanoid/client/{VanillaHumanoidClientCompat,SourceModelPreparation}.java、compat/humanoid/VanillaHumanoidCompat.java、client/ClientPostureEvents.java；N neoforge/client/{NeoForgeHumanoidRendererRegistration,NeoForgePostureClientEvents}.java、neoforge/compat/models/NeoForgeSourceModelPreparation.java、neoforge/compat/NeoForgeAutoCompatibility.java。旧人型gate前とopt-in実Entity選択、既存ownership probe読取のみ。実Event到達未確認。
+- C test animation/core/GenericArmatureIntegrationTest.java 10 tests、tools/verify_foundation_core_tests.py。既存NeoForge includeで対象、実Minecraft baked class/実EF Armature・FK・negative。I1_ACTUAL 6行両loader一致。実機/本番Patch未認定。[INTEGRATION.1](INTEGRATION.1.md)、[接続台帳](FOUNDATION.9.md)。

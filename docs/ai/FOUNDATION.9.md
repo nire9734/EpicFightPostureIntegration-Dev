@@ -40,12 +40,12 @@
 UNKNOWNは取得根拠の不足を示す詳細状態、PENDINGは探索保留、REJECTEDは技術拒否、BUDGETは資源上限。PROTECTEDは既存経路の保護。PASSは当該純処理段階のみ。例（合成箱）: MESH BUILD PASS attempt=1 vertices=27 sourceVertices=27 splitFaces=0 maxInfluences=1 weightError=0 bindPositionError=0; ADMISSION FINAL TECHNICAL_SUCCESS compositionPublished=true runtimeEligibility=false。自動欠落chain: AUGMENT RIG PENDING missing or ambiguous distal anchor for mid。実機成功を装わない。
 
 ## INTEGRATION接続台帳（必須引継ぎ、管理起点F9）
-状態は独立5列。純処理証拠 V=有限検証済、L=限定（実登録/自動補完等未確定）、—=未対象。以下の本番接続/到達/結果反映/実機は**新規4.0.0経路のみ**、全項目未接続/未確認。旧3.5.0本番経路の実績を移し替えない。各行の既存ソースはSOURCE_MAP/PREPAREで確認済み調査入口（実装前にcallerとloader別差異を確認；新規接続を意味しない）。更新時は対象SHA、loader、テスト/実ログ、実データID/digest/世代、否定例を行に付す。コード存在やCIだけで達成にしない。
+状態は独立5列。純処理証拠 V=有限検証済、L=限定（実登録/自動補完等未確定）、—=未対象。以下の本番接続/到達/結果反映/実機は**新規4.0.0経路のみ**。F9固定時点は全項目未接続/未確認、I1a/I1bを下記の限定結果へ更新。旧3.5.0本番経路の実績を移し替えない。各行の既存ソースはSOURCE_MAP/PREPAREで確認済み調査入口（実装前にcallerとloader別差異を確認；新規接続を意味しない）。更新時は対象SHA、loader、テスト/実ログ、実データID/digest/世代、否定例を行に付す。コード存在やCIだけで達成にしない。
 
 | ID / 工程 | 純処理または本番責務 → 接続候補入口 | 純処理 | 本番接続 | 実行到達 | 結果反映 | 実機 | 成立証拠/ゲート |
 |---|---|---|---|---|---|---|---|
-| I1a / INTEGRATION.1 | ModelSnapshot/ModelPartSnapshotAdapter/Gecko/Lionfish → 各loader SourceModelPreparation・renderer discovery | V | 未接続 | 未確認 | 未確認 | 未確認 | 実Mobを旧人型必須入口なしでcapture、実モデルID/rig/mesh fingerprint/世代と取得根拠、未知属性安全拒否 |
-| I1b / INTEGRATION.1 | Rig/RigAugmenter/PoseRetargeter → HumanoidArmatureFactoryの置換入口・LightweightHumanoidPatch/NeoForgeLightweightHumanoidPatch・所有権 | L | 未接続 | 未確認 | 未確認 | 未確認 | 実generic Armatureに元/追加graphとbind反映、非人型、補完anchor根拠、native/他Mod patch保護・所有権。F3不足ならpending |
+| I1a / INTEGRATION.1 | ModelSnapshot/ModelPartSnapshotAdapter/Gecko/Lionfish → 各loader SourceModelPreparation・renderer discovery | V（実baked class） | 接続済（静的取得・LIVE診断入口） | 実Event/Entity未確認 | 静的取得→immutable snapshotの実APIテスト成功、実ゲーム未確認 | 未確認 | 4e19f681 / [I1](INTEGRATION.1.md)：Spider/Enderman/Golem/Humanoid、optional合成fixture維持。実renderer・variant不明、限定LIVE log待ち |
+| I1b / INTEGRATION.1 | Rig/RigAugmenter/PoseRetargeter → GenericArmatureAdapter・EFPI汎用Patch/所有権 | L（実EF Armature/FK/Bind/virtual有限検証） | 独立生成は接続済、実Patch未接続 | 実Entity Patch登録/初期化未確認 | 独立Armature反映はテスト成功、EFPI所有実Patch未反映 | 未確認 | 4e19f681 / [I1](INTEGRATION.1.md)：両loader数値一致、native/legacy/unknown owner保護・世代拒否。型mapperとclient/server/variant証明が阻害、I1保留 |
 | I2 / INTEGRATION.2 | MeshSkinner/CpuSkinner → RuntimeMeshOwnership・両RuntimeAnimationRendererMixin・prepared model | V | 未接続 | 未確認 | 未確認 | 未確認 | 実SkinnedMesh/Renderer bind・weight・GPU制約と実変形描画、通常表示/lease復元、旧採用接地非退行 |
 | I3 / INTEGRATION.3 | RegisteredActionReader/PoseClip/ClipRetargeter guard → RuntimeAnimationRegistry・NEUTRALIZE実割当/patch | L | 未接続 | 未確認 | 未確認 | 未確認 | EF登録完了後に実Clipを取得、raw→canonical正準化、実選択accessorの同一性/実NEUTRALIZE再生到達・時間/停止/解除 |
 | I4a / INTEGRATION.4 | ActionAssetIndex/ClipRetargeter 通常処刑 → ExecutionRangeMixin/NeoForgeExecutionRangeMixin、CE実Type/resolver、ExecutionTaskStartMixin | L | 未接続 | 未確認 | 未確認 | 未確認 | 実登録asset・武器別resolver・native Type/actor/victim identity、通常Task開始とclip同期、event/damage/death/方向/地形契約 |
@@ -62,4 +62,4 @@ I3/I4の実登録clip検証は必須。実機のみ可能な阻害契約は限�
 ## 残存
 - 実登録済みEF Clip 0（headless）；CE Type 6通常/2暗殺のタイミング取得済、resolver/武器/条件/イベント/死亡/物理rootは未確定。実game登録後の取得・正準化をI3/I4で確認。
 - F3中間関節の自動端点確定不足、F4の閉凸witness制限、F5/F6特殊scale/補間/clock、F7複雑geometry/weight・描画品質を安全停止で維持。自動補完成功の根拠なし。実Mobの形状・実行契約を観測後に必要最小の欠陥修正、品質/性能は承認済み担当工程。
-- 専用server/sync/GPU/描画/実再生/体幹HUD未接続、ユーザー実機要求なし。INTEGRATION.1開始は別承認待ち。
+- 専用server/sync/GPU/描画/実再生/体幹HUD未接続、ユーザー実機要求なし。INTEGRATION.1開始承認後の限定結果は上記更新行およびINTEGRATION.1参照。
