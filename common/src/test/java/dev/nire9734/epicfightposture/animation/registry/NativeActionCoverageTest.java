@@ -78,6 +78,25 @@ class NativeActionCoverageTest {
         assertEquals("other",NativeActionCoverage.selectGuard(rig(1.7f,false,"Arm"),"guard",List.of(guard,alternate)));
         assertEquals("other",NativeActionCoverage.selectGuard(rig(1.7f,false,"Arm"),"guard",List.of(alternate,guard)));
     }
+    @Test void assignmentSharesActualGuardAndIndependentCoverage(){
+        var target=rig(1.8f,false,"Arm");
+        var other=new NativeActionCoverage.Candidate(GUARD_BREAK,"other",null,clip("other",target));
+        var alternatives=List.of(guard,other,execution,rear);
+        var plan=NativeActionCoverage.assign(target,biped,"guard",alternatives,null);
+        assertEquals("other",plan.rankedGuard());
+        assertEquals("other",plan.guard());
+        assertEquals("other",plan.coverage().selected().get(GUARD_BREAK));
+        assertTrue(plan.coverage().supported());
+        assertTrue(plan.coverage().legacyPair(EXECUTION));
+        assertTrue(plan.coverage().legacyPair(ASSASSINATION));
+        assertFalse(plan.coverage().legacyPair(GUARD_BREAK));
+        var incomplete=NativeActionCoverage.assign(target,biped,"guard",List.of(guard,other,execution),null);
+        assertEquals("other",incomplete.rankedGuard());
+        assertEquals("guard",incomplete.guard());
+        assertFalse(incomplete.coverage().supported());
+        assertEquals("guard",incomplete.coverage().selected().get(GUARD_BREAK));
+        assertFalse(incomplete.coverage().legacyPair(ASSASSINATION));
+    }
     @Test void unsupportedGuardNeverReplacesLegacy(){
         var wrong=new NativeActionCoverage.Candidate(GUARD_BREAK,"wrong",null,clip("wrong",rig(1.7f,true,"Arm")));
         var distant=new NativeActionCoverage.Candidate(GUARD_BREAK,"distant",null,clip("distant",rig(10,false,"Arm")));

@@ -97,7 +97,7 @@ class GuardRetargetPlanTest {
         var rear=new NativeActionCoverage.Candidate(ASSASSINATION,"rear",actor,approved);
         assertTrue(NativeActionCoverage.evaluate(target,target,"guard",List.of(guard,normal,rear)).supported());
         assertFalse(NativeActionCoverage.evaluate(target,victimRig,"guard",List.of(guard,normal,rear)).supported());
-        assertFalse(NativeActionCoverage.legacyPairCompatible(EXECUTION,target,target,List.of(guard,normal,rear)));
+        assertFalse(NativeActionCoverage.evaluate(target,target,guard.victim().id(),List.of(guard,normal,rear)).legacyPair(EXECUTION));
         assertTrue(NativeActionCoverage.allowsExtendedPair(EXECUTION,normal,target,target));
         assertFalse(NativeActionCoverage.allowsExtendedPair(EXECUTION,rear,target,target));
         assertFalse(NativeActionCoverage.allowsExtendedPair(EXECUTION,null,target,target));

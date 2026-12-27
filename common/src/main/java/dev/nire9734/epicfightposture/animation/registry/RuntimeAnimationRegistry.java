@@ -45,7 +45,7 @@ public final class RuntimeAnimationRegistry {
     // Only explicitly reviewed EF LongHitAnimation declarations, not guessed
     // foreign callbacks. Native CE playback sync is the authority on the client.
     private static final Map<String,AssetAccessor<? extends StaticAnimation>> reviewedGuards=new LinkedHashMap<>();
-    private static final Map<String,String> selectedGuards=new LinkedHashMap<>(16,.75f,true);
+    private static final Map<String,NativeActionCoverage.Assignment> assignments=new LinkedHashMap<>(16,.75f,true);
     private static final Map<Armature,Map<AssetAccessor<? extends StaticAnimation>,Boolean>> clientGuardChecks=new WeakHashMap<>();
     private static SkeletonProfile nativeActorRig;
     private static boolean nativeInventoryReady;
@@ -61,7 +61,7 @@ public final class RuntimeAnimationRegistry {
         active = false;
         registry = new AnimationAssetRegistry(++generation);
         skeletonCache.clear();
-        nativeCandidates.clear(); nativePairClips.clear(); nativeStockPairs.clear(); nativeStockSeen.clear(); nativeCoverage.clear(); reviewedGuards.clear();selectedGuards.clear();clientGuardChecks.clear(); nativeDecisionLogs=0;pairDecisionLogs=0;guardProbeLogs=0; nativeActorRig=null; nativeInventoryReady=false;
+        nativeCandidates.clear(); nativePairClips.clear(); nativeStockPairs.clear(); nativeStockSeen.clear(); nativeCoverage.clear(); reviewedGuards.clear();assignments.clear();clientGuardChecks.clear(); nativeDecisionLogs=0;pairDecisionLogs=0;guardProbeLogs=0; nativeActorRig=null; nativeInventoryReady=false;
         observed.clear();
         candidateIndex = null;
         indexRevision = -1;
@@ -73,6 +73,7 @@ public final class RuntimeAnimationRegistry {
         clear();
         active = true;
         boolean complete = true;
+        var declaredGuards=new HashSet<String>();
         try {
             for (var entry : AnimationManager.getInstance().getAnimations(a -> true).entrySet()) {
                 try {
@@ -86,6 +87,7 @@ public final class RuntimeAnimationRegistry {
                 try {
                     if (!collect(guard) || !registry.addGuardBreak(guard.registryName().toString(),
                             AnimationAssetRegistry.Evidence.EF_DECLARED, null)) registry.reject();
+                    else declaredGuards.add(guard.registryName().toString());
                 } catch (RuntimeException | LinkageError failure) { registry.reject(); }
             }
             var golem = GolemAnimations.GOLEM_NEUTRALIZED;
@@ -119,6 +121,8 @@ public final class RuntimeAnimationRegistry {
         try {
             nativeActorRig=profile(Armatures.BIPED.get());
             for(var accessor:reviewedGuardAccessors()){
+                if(accessor==null||accessor.registryName()==null
+                        ||!declaredGuards.contains(accessor.registryName().toString()))continue;
                 var guard=reviewedGuardClip(accessor);
                 if(guard!=null){
                     reviewedGuards.put(guard.id(),accessor);
@@ -261,20 +265,7 @@ public final class RuntimeAnimationRegistry {
             }
             if(!active||!nativeInventoryReady)return fallback;
             var target=profile(patch.getArmature());
-            String id=selectedGuards.get(target.fingerprint());
-            if(id==null){
-                String legacy=fallback.registryName().toString();
-                boolean probe=RUNTIME_DIAGNOSTICS&&guardProbeLogs<64;
-                if(probe)guardProbeLogs++;
-                id=NativeActionCoverage.selectGuard(target,legacy,nativeCandidates,probe?(clip,reason)->
-                        guardProbe(patch,target,clip,reason):null);
-                String ranked=id;
-                // No new admission without the other two independent native witnesses.
-                if(!id.equals(legacy)&&!NativeActionCoverage.evaluate(target,nativeActorRig,id,nativeCandidates).supported())id=legacy;
-                if(probe)guardProbe(patch,target,ranked,"ASSIGNED:"+id);
-                if(selectedGuards.size()>=512)selectedGuards.remove(selectedGuards.keySet().iterator().next());
-                selectedGuards.put(target.fingerprint(),id);
-            }
+            String id=preferredAssignment(patch,target).guard();
             // Keep the active reviewed guard identity across a registry reload
             // when the same registered asset and current bind remain valid.
             var player=patch.getAnimator()==null?null:patch.getAnimator().getPlayerFor(null);
@@ -286,6 +277,32 @@ public final class RuntimeAnimationRegistry {
             var selected=reviewedGuards.get(id);
             return selected!=null&&AnimationManager.byKey(id)==selected?selected:fallback;
         }catch(RuntimeException|LinkageError unavailable){return fallback;}
+    }
+
+    private static NativeActionCoverage.Assignment preferredAssignment(LivingEntityPatch<?> patch,SkeletonProfile target){
+        var plan=assignments.get(target.fingerprint());
+        if(plan!=null)return plan;
+        String legacy=Animations.BIPED_COMMON_NEUTRALIZED.registryName().toString();
+        boolean probe=RUNTIME_DIAGNOSTICS&&guardProbeLogs<64;
+        if(probe)guardProbeLogs++;
+        plan=NativeActionCoverage.assign(target,nativeActorRig,legacy,nativeCandidates,probe?(clip,reason)->
+                guardProbe(patch,target,clip,reason):null);
+        if(probe)guardProbe(patch,target,plan.rankedGuard(),"ASSIGNED:"+plan.guard());
+        if(assignments.size()>=512)assignments.remove(assignments.keySet().iterator().next());
+        assignments.put(target.fingerprint(),plan);
+        noteCoverage(patch,target,plan.guard(),plan.coverage());
+        return plan;
+    }
+
+    private static void noteCoverage(LivingEntityPatch<?> patch,SkeletonProfile target,String guard,NativeActionCoverage.Decision result){
+        if(!RUNTIME_DIAGNOSTICS||nativeDecisionLogs>=256)return;
+        nativeDecisionLogs++;
+        try{
+            org.slf4j.LoggerFactory.getLogger("EFPI Native Animation Coverage").info(
+                    "[EFPI-RUNTIME-ELIGIBILITY] generation={} target={} rig={} guard={} supported={} witnesses={} missing={} legacyPairs={}",
+                    generation,patch.getOriginal().getType(),target.fingerprint(),guard,result.supported(),
+                    result.selected(),result.missing(),result.legacyPairs());
+        }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
     }
 
     private static void guardProbe(LivingEntityPatch<?> patch,SkeletonProfile target,String clip,String reason){
@@ -313,6 +330,8 @@ public final class RuntimeAnimationRegistry {
     }
 
     private static NativeActionCoverage.Decision nativeCoverageDecision(SkeletonProfile target,String guard){
+        var preferred=assignments.get(target.fingerprint());
+        if(preferred!=null&&preferred.guard().equals(guard))return preferred.coverage();
         var key=new NativeKey(target.fingerprint(),guard);
         var result=nativeCoverage.get(key);
         if(result==null){
@@ -332,7 +351,21 @@ public final class RuntimeAnimationRegistry {
         try{
             if(!serverPatch(executor)||!serverPatch(target))return true;
             var targetRig=profile(target.getArmature());
-            if(NativeActionCoverage.legacyPairCompatible(action,targetRig,nativeActorRig,nativeCandidates))return true;
+            var plan=preferredAssignment(target,targetRig);
+            if(plan.coverage().legacyPair(action)){
+                noteResolvedPair(action,target,type,"LEGACY_NATIVE_PASSTHROUGH",true,plan.coverage());
+                return true;
+            }
+            // A new bind admission must still have all three roles with the
+            // actual currently assigned guard, not just a pair witness.
+            var guard=target.getHitAnimation(StunType.NEUTRALIZE);
+            if(guard==null||guard.registryName()==null
+                    ||reviewedGuards.get(guard.registryName().toString())!=guard
+                    ||AnimationManager.byKey(guard.registryName().toString())!=guard
+                    ||!nativeCoverageDecision(targetRig,guard.registryName().toString()).supported()){
+                noteResolvedPair(action,target,type,"INCOMPLETE_COVERAGE",false,plan.coverage());
+                return false;
+            }
             // A foreign type is not a reusable inventory witness. It can only
             // be checked here as the actual native resolver result for these
             // participants, with registered identity and the same task proof
@@ -348,16 +381,27 @@ public final class RuntimeAnimationRegistry {
                     candidate=new NativeActionCoverage.Candidate(action,verified.id(),actor,verified);
                 }
             }
-            var victim=candidate==null?null:candidate.victim();
             boolean allowed=NativeActionCoverage.allowsExtendedPair(action,candidate,targetRig,actorRig);
-            if(RUNTIME_DIAGNOSTICS&&pairDecisionLogs<128){
-                pairDecisionLogs++;
-                org.slf4j.LoggerFactory.getLogger("EFPI Native Pair Assignment").info(
-                        "[EFPI-RUNTIME-PAIR] resolved entity={} entityId={} action={} victim={} accepted={}",
-                        target.getOriginal().getType(),target.getOriginal().getId(),action,victim==null?"unreviewed":victim.id(),allowed);
-            }
+            noteResolvedPair(action,target,type,candidate==null?"UNREVIEWED_NATIVE":
+                    nativeStockPairs.containsKey(type)?"REVIEWED_STOCK":"PROVIDER_NATIVE",allowed,plan.coverage());
             return allowed;
         }catch(RuntimeException|LinkageError unavailable){return false;}
+    }
+
+    /** A resolver return is a selection, not proof of playback. The latter
+     * remains the confirmed task + client draw diagnostics. */
+    private static void noteResolvedPair(AnimationAssetRegistry.Action action,LivingEntityPatch<?> target,
+            ExecutionTypeManager.Type type,String route,boolean allowed,NativeActionCoverage.Decision coverage){
+        if(!RUNTIME_DIAGNOSTICS||pairDecisionLogs>=128)return;
+        pairDecisionLogs++;
+        try{
+            org.slf4j.LoggerFactory.getLogger("EFPI Native Pair Assignment").info(
+                    "[EFPI-RUNTIME-PAIR] resolved entity={} entityId={} action={} actor={} victim={} route={} accepted={} witness={}",
+                    target.getOriginal().getType(),target.getOriginal().getId(),action,
+                    type==null||type.executionAnimation()==null?"none":type.executionAnimation().registryName(),
+                    type==null||type.executedAnimation()==null?"none":type.executedAnimation().registryName(),
+                    route,allowed,coverage.selected().get(action));
+        }catch(RuntimeException|LinkageError ignored){/* diagnostic only */}
     }
 
     /** Bounded startup/reload diagnostics, no per-entity logging. */
@@ -378,18 +422,12 @@ public final class RuntimeAnimationRegistry {
                     ||AnimationManager.byKey(guard.registryName().toString())!=guard)
                 return NativeStatus.GUARD_BREAK_UNAVAILABLE;
             var target=profile(patch.getArmature());
-            var key=new NativeKey(target.fingerprint(),guard.registryName().toString());
-            var result=nativeCoverage.get(key);
-            if(result==null){
-                result=nativeCoverageDecision(target,key.guard());
-                if(RUNTIME_DIAGNOSTICS&&nativeDecisionLogs<256){
-                    nativeDecisionLogs++;
-                    org.slf4j.LoggerFactory.getLogger("EFPI Native Animation Coverage").info(
-                            "[EFPI-RUNTIME-ELIGIBILITY] generation={} target={} rig={} supported={} selected={} missing={}",
-                            generation,patch.getOriginal().getType(),key.skeleton(),result.supported(),
-                            result.selected(),result.missing());
-                }
-            }
+            var preferred=preferredAssignment(patch,target);
+            String id=guard.registryName().toString();
+            var key=new NativeKey(target.fingerprint(),id);
+            boolean newActive=!preferred.guard().equals(id)&&!nativeCoverage.containsKey(key);
+            var result=nativeCoverageDecision(target,id);
+            if(newActive)noteCoverage(patch,target,id,result);
             if(result.supported())return NativeStatus.READY;
             for(var action:AnimationAssetRegistry.Action.values()){
                 var failure=result.missing().get(action);
@@ -618,9 +656,11 @@ public final class RuntimeAnimationRegistry {
                     context,new AnimationEligibility.Catalogue(0,Map.of()),search,RuntimeAnimationRegistry::clipDigest);
             lines.add("newEligibility="+verdict.outcome()+" (full reviewed catalogue unavailable; separate from native baseline)");
             var assignedGuard=target.getHitAnimation(StunType.NEUTRALIZE);
-            var nativeDecision=assignedGuard==null||assignedGuard.registryName()==null?null:
-                    nativeCoverage.get(new NativeKey(t.fingerprint(),assignedGuard.registryName().toString()));
-            if(nativeDecision!=null)lines.add("nativeAutoHumanoidCached selected="+nativeDecision.selected()
+            var preferred=assignments.get(t.fingerprint());
+            String assignedId=assignedGuard==null||assignedGuard.registryName()==null?null:assignedGuard.registryName().toString();
+            var nativeDecision=assignedId==null?null:preferred!=null&&preferred.guard().equals(assignedId)?
+                    preferred.coverage():nativeCoverage.get(new NativeKey(t.fingerprint(),assignedId));
+            if(nativeDecision!=null)lines.add("nativeAutoHumanoidCached witnesses="+nativeDecision.selected()
                     +" missing="+nativeDecision.missing());
             for(var action:AnimationAssetRegistry.Action.values()){
                 var candidates=search.byAction().getOrDefault(action,List.of());

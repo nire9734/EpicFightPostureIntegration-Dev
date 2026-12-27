@@ -5,7 +5,8 @@ import dev.nire9734.epicfightposture.animation.registry.AnimationAssetRegistry.A
 
 /**
  * Conservative admission for the already-supported native auto-humanoid path.
- * No new asset assignment, provider callbacks, playback, or terrain decisions.
+ * Resolves reviewed guard assignment and independent native pair witnesses.
+ * No provider callbacks, playback mutation, or terrain decisions.
  * A compatible registered native pair is not a full physical playback proof.
  */
 final class NativeActionCoverage {
@@ -24,26 +25,50 @@ final class NativeActionCoverage {
         }
     }
     enum Failure { NO_REGISTERED_ASSET, INCOMPATIBLE_BIND }
-    record Decision(Map<Action,String> selected, Map<Action,Failure> missing) {
-        Decision { selected=Map.copyOf(selected); missing=Map.copyOf(missing); }
+    /** Per-rig coverage witnesses, not the actual CE pair assignment. */
+    record Decision(Map<Action,String> selected, Map<Action,Failure> missing, Set<Action> legacyPairs) {
+        Decision { selected=Map.copyOf(selected); missing=Map.copyOf(missing); legacyPairs=Set.copyOf(legacyPairs); }
         boolean supported(){return missing.isEmpty() && selected.size()==Action.values().length;}
+        boolean legacyPair(Action action){return legacyPairs.contains(action);}
+    }
+    record Assignment(String rankedGuard,String guard,Decision coverage) {}
+
+    /** Select and admit in one operation. An alternate guard is only assigned
+     * if the complete independent three-action coverage is available. */
+    static Assignment assign(SkeletonProfile target,SkeletonProfile actorRig,String legacy,
+                             List<Candidate> candidates,java.util.function.BiConsumer<String,String> diagnostic){
+        String ranked=selectGuard(target,legacy,candidates,diagnostic);
+        var coverage=evaluate(target,actorRig,ranked,candidates);
+        if(!ranked.equals(legacy)&&!coverage.supported())
+            return new Assignment(ranked,legacy,evaluate(target,actorRig,legacy,candidates));
+        return new Assignment(ranked,ranked,coverage);
     }
 
     static Decision evaluate(SkeletonProfile target, SkeletonProfile actorRig, String guard,
                              List<Candidate> candidates) {
         var selected=new EnumMap<Action,String>(Action.class);
         var missing=new EnumMap<Action,Failure>(Action.class);
+        var legacyPairs=EnumSet.noneOf(Action.class);
         for(var action:Action.values()){
             var available=candidates.stream().filter(c->c.action()==action)
                     .filter(c->action!=Action.GUARD_BREAK || c.victim().id().equals(guard)).toList();
-            var best=available.stream().filter(c->(action==Action.GUARD_BREAK?guardCompatible(c.victim(),target):pairCompatible(c.victim(),target))
-                            && (c.actor()==null || compatible(c.actor(),actorRig)))
-                    .min(Comparator.<Candidate>comparingInt(c->c.victim().rig().fingerprint()
-                            .equals(target.fingerprint())?0:1).thenComparing(Candidate::id));
-            if(best.isPresent())selected.put(action,best.get().id());
+            Candidate best=null;
+            var order=Comparator.<Candidate>comparingInt(c->c.victim().rig().fingerprint()
+                    .equals(target.fingerprint())?0:1).thenComparing(Candidate::id);
+            for(var c:available){
+                boolean applicable;
+                if(c.actor()!=null){
+                    if(!compatible(c.actor(),actorRig))continue;
+                    boolean legacy=compatible(c.victim(),target);
+                    if(legacy)legacyPairs.add(action);
+                    applicable=legacy||pairCompatible(c.victim(),target);
+                }else applicable=guardCompatible(c.victim(),target);
+                if(applicable&&(best==null||order.compare(c,best)<0))best=c;
+            }
+            if(best!=null)selected.put(action,best.id());
             else missing.put(action,available.isEmpty()?Failure.NO_REGISTERED_ASSET:Failure.INCOMPATIBLE_BIND);
         }
-        return new Decision(selected,missing);
+        return new Decision(selected,missing,legacyPairs);
     }
 
     /** Rank only already reviewed guard resources; keep the legacy guard on ties
@@ -102,10 +127,6 @@ final class NativeActionCoverage {
     }
     static boolean guardCompatible(Clip clip,SkeletonProfile target){
         return compatible(clip,target)||guardConversion(clip,target)!=null;
-    }
-    static boolean legacyPairCompatible(Action action,SkeletonProfile target,SkeletonProfile actorRig,List<Candidate> candidates){
-        return candidates.stream().anyMatch(c->c.action()==action&&c.actor()!=null
-                &&compatible(c.victim(),target)&&compatible(c.actor(),actorRig));
     }
     static boolean allowsExtendedPair(Action action,Candidate candidate,SkeletonProfile target,SkeletonProfile actorRig){
         return candidate!=null&&candidate.action()==action&&candidate.actor()!=null&&candidate.victim().reviewedPair()
