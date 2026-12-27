@@ -375,7 +375,7 @@ public final class RuntimeAnimationRegistry {
     public static synchronized boolean hasExactGolemAssets(Armature rig){
         if(!exactGolemRig(rig))return false;
         try{
-            return Arrays.asList(GolemAnimations.GOLEM_NEUTRALIZED,GolemAnimations.GOLEM_EXECUTED_FULL,
+            return Arrays.<AssetAccessor<? extends StaticAnimation>>asList(GolemAnimations.GOLEM_NEUTRALIZED,GolemAnimations.GOLEM_EXECUTED_FULL,
                     GolemAnimations.GOLEM_EXECUTED_FULL2,GolemAnimations.GOLEM_ASSASSINATION).stream()
                     .allMatch(a->a!=null&&!a.isEmpty()&&a.registryName()!=null
                             &&AnimationManager.byKey(a.registryName().toString())==a&&!a.get().isInvalid());
