@@ -1,6 +1,6 @@
 # HANDOFF — EFPI 4.0.0（2026-12-27 JST）
 ## 現在地
-- Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード枝 `4.0.0`。**PREPARE.0–3・FOUNDATION.1–4完了（8/41）、FOUNDATION.5開始承認待ち。** DESIGN.0–8dは承認済み。純粋core・独立raw capture・比較・対象rig補完基盤のみ実装済み。3.5.0・公開repo変更禁止、公開/統合/タグ/CurseForgeは別承認。
+- Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード枝 `4.0.0`。**PREPARE.0–3・FOUNDATION.1–5完了（9/41）、FOUNDATION.6開始承認待ち。** DESIGN.0–8dは承認済み。純粋core・独立raw capture・比較・対象rig補完・単一Pose変換基盤のみ実装済み。3.5.0・公開repo変更禁止、公開/統合/タグ/CurseForgeは別承認。
 - 3.5.0固定比較元 `8fb94a73a2a5b9a8898790f4edda5962a3fa1a0a`（限定RUNTIME.7d）。[CI 52040831504](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52040831504) の同SHA・Forge Java17/NeoForge Java21/Windows全3成功。実機未検証。
 - **4.0.0固定PREPARE HEAD `bcbf0d20327cc420111f95ce4437087b95e5b7d8`**。比較元からahead 2/behind 0、両loader gradle.propertiesのmod_versionだけ4.0.0へ更新。本番Java・テスト・依存変更なし。[CI 52070439294](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52070439294) head_sha一致、全3成功、両build/test・release jar verification・互換report比較・両JAR artifact upload成功。実機未検証。
 - 3.4.1継承基準 `1dc486f53a14292dfb1801abdad904df3c7ceab1`、採用MIN.3 `15a9f8be003c771b04b3f313ca55d44d0a8be91d`、CLEANUP.2 `4656e0f62d7af62a3693d8f84ee987a25260f4e8`。旧実機/CI/詳細は[旧固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §1–4。7c認証修正 `cc8b4b3e1c113f9aedbd47f99f0d99afb27f8f3b` Forge実機限定確認あり。NeoForge/新規異骨格対応は未認定。7dのrenderer入口制限・Endersent stretch拒否を解決済みにしない。
@@ -30,10 +30,16 @@
 - [CI 52103896345](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52103896345) head_sha一致、Forge Java17 / NeoForge Java21 / Windows 全3成功。Forge 113 suites/700 tests、NeoForge 109 suites/675 tests、failure/error/skip各0。新規各15/15（13+2）、累積74/74実JUnit XML。両JAR成果物・検査・回帰比較成功。
 - 実Vanilla Spider自己比較→12 joint維持・36 bindings、実ModelPart baked合成箱＋明示合成anchor→virtual1個、(-0.5,1.5,0)・6面。F3が非零欠落chain両端を自動確定する一般契約、外部実Mob/clip、非凸/open geometry、既存関節一致時の再対応、回転basis/作用は未認定。暫定basisは元target親の線形部分、F5で方向/basis根拠を検証し未解決なら拒否。実行/mesh変形/資産探索は後続。
 
+## FOUNDATION.5成果
+- **固定コードHEAD `0a4cbd1d2d54f649a3cac2750e7656c7c36299c9`**（F4から1 commit・4 files：追加3、変更1、削除0）。[契約・数値・限定事項](docs/ai/FOUNDATION.5.md) / [SOURCE_MAP](docs/ai/SOURCE_MAP.md)。`PoseRetargeter` F4共通Rig・確定Mapping→不変Plan→単一canonical absolute-local Pose。source FK・bind相対回転・最短swing方向・target寸法・未対応追従、virtual geometry-supported basis/祖先相対transport、数値評価。clip/時間/EF・CE実行/mesh/依存/資産変更なし。
+- [CI 52106498739](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52106498739) head_sha一致、Forge Java17 / NeoForge Java21 / Windows全3成功。Forge115 suites/719件、NeoForge111 suites/694件、failure/error/skip各0、新規各19/19（17+2）、累積各93/93。両JAR検査・成果物・互換report比較成功。
+- 両loaderログ一致：Spider自己11方向/11位置、raw/transport方向差0、正規化位置RMS 0、最大segment変化1.1102230246251565e-16 blocks。Enderman→BIPED 4方向/7位置、raw方向差2.080284043325714 rad、transport目標差0、正規化位置RMS 0.3035106346749247、最大segment変化1.1102230246251565e-16 blocks。大きなraw残差は体格・bind方向/対応差を示し、全身シルエット自然さの認定ではない。合成virtual 2方向/2位置、両方向差/位置RMS/長さ変化0。隣接サンプル0.30→0.31radの最大位置差0.019999916666771318 blocks、model/local回転差0.010000000000000323 rad。
+- 初期範囲：positive uniform static scale、未知軸/相互矛盾・不明passive作用・非uniform/shear/反射/animated scaleは安全に停止。分岐は最長target chordの一つのswing、その他残差を計測。非root移動は方向へ反映、radial stretchは持込なし。実clip/slot要求・軸規約、全身見た目/接触最適化、外部実Mob/GPU/serverは未検証。
+
 ## 継続する承認済み方針
 - 対象骨格と取得可能geometryを正とし、最小仮想関節、3動作共通rig、モデル空間全身pose。人型必須判定を外し、技術安全と視覚品質を分ける。native/専用patch、ダメージ/方向/地形/同期/解除、3.4.1回帰と採用3.5.0補正を保護。
 - 3動作個別の登録資産と安全な再利用契約。同一rigで全3動作成立した場合のみ新規体幹/HUD。C（native Type/task＋Mob側pose）優先、必要時のみ安全なB。基盤完成後に品質範囲と専用Golem資産の扱いを別承認。高度IK/接触最適化を先行させない。
 
 ## 次の作業
-- 承認後 **FOUNDATION.5**：bind相対およびモデル空間FK pose変換、遠目姿勢指標・identity。F4の拡張Rig/原本/要求別binding、F3確定Mapping、F1 affine/TRS/Poseを入口にする。仮想basis/親差異/未対応枝・対象寸法維持を根拠付きで扱い、未知軸・不明なclip作用を捏造しない。F6以降のclip生成・mesh・EF/CE実行を先取りしない。4.0.0 HEAD照合から開始。
-- 読む範囲：[ROADMAP](docs/ai/ROADMAP.md) F5、[DESIGN](docs/ai/DESIGN.md) RETARGETING DESIGN.3c–d、VALIDATION該当節、[FOUNDATION.1](docs/ai/FOUNDATION.1.md)、[FOUNDATION.3](docs/ai/FOUNDATION.3.md)、[FOUNDATION.4](docs/ai/FOUNDATION.4.md)、[SOURCE_MAP](docs/ai/SOURCE_MAP.md)、[VERIFICATION](docs/ai/VERIFICATION.md)該当節。必要ソース/テストのみ取得、既取得API/JARを再調査しない。
+- 承認後 **FOUNDATION.6**：clip生成・時間サンプリング、キー/補間意味・duration/event時刻・連続性の保全。F5 `PoseRetargeter.Plan` / `transform` / `continuity`、F1 Pose/TRS、旧clip readerの確認済み入口を使用。実source clip作用・bind相対/絶対・掛け順/軸/単位の証拠を確認し、未知を捏造しない。物理root motion/イベント時計を変更せず、F7 mesh・F8資産探索・EF/CE実行統合を先取りしない。4.0.0 HEAD照合から開始。
+- 読む範囲：[ROADMAP](docs/ai/ROADMAP.md) F6、[DESIGN](docs/ai/DESIGN.md) RETARGETING DESIGN.3e、VALIDATION該当節、[FOUNDATION.5](docs/ai/FOUNDATION.5.md)、[FOUNDATION.4](docs/ai/FOUNDATION.4.md)、[SOURCE_MAP](docs/ai/SOURCE_MAP.md)、[VERIFICATION](docs/ai/VERIFICATION.md)該当節。必要ソース/テストのみ取得、既取得API/JARを再調査しない。

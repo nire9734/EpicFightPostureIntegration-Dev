@@ -35,6 +35,11 @@ PREPARE台帳に実在テスト名・KEEP/ADAPT/EXTRACT/REPLACE/REMOVE条件あ�
 - common test `animation/core/{RigAugmenterTest,RigAugmentInputTest}.java`（13+2）、実Vanilla Spiderと実Minecraft baked合成箱。NeoForge既存main/test include対象、XML gate追加、既存実行/描画/依存/資産未変更。
 - [FOUNDATION.4](FOUNDATION.4.md)に固定HEAD/CI/数値契約/残存事項。F5は `RigAugmenter.Result.rig()` / `original()` / `bindings()` / `virtuals()`、F1 Pose/Rig/AffineTransform/TRS、F3 RigMatchを入口にする。非零欠落chainの自動anchor確定・実clip要求はF8で検証、未知軸を恣意的に固定しない。
 
+## FOUNDATION.5 確認済み新規入口 (0a4cbd1d)
+- C + `animation/core/PoseRetargeter.java`：`prepare(request,common,passiveIds)`→immutable Plan（F4確定根拠、virtual basis、元/対象Rig、mapping）。`transform(plan,sourcePose)`→target absolute-local Pose＋Metricsまたは安全停止、`continuity(previous,next)`→同一rigの隣接pose差。F1 Pose/FK/TRS/AffineTransform、F3 RigMatch、F4 RigAugmenter/SegmentGeometry再利用。物理root/EF規約/clip時間なし。
+- common test `animation/core/{PoseRetargeterTest,PoseRetargetInputTest}.java`（17+2件）。実Minecraft Spider/Enderman/BIPED出典のrig＋合成Pose。既存main/test include・JUnit XML gateを使用、旧実行コード/依存/資産未変更。
+- [FOUNDATION.5](FOUNDATION.5.md)に固定HEAD/CI/式・数値残差・限定事項。F6はこの単一Pose変換と旧clip reader入口を使う。F5は実clip作用/時間/EF再生認証ではない。raw方向/位置残差を品質合格にしない。
+
 ## 7dの入口ボトルネック（旧HANDOFF §3gで確認）
 - commonの `compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java` はBIPED基準の命名/階層/軸、`HumanoidSkeletonResolver` / `ConservativeHumanoidSemanticAnalyzer` は人型アンカー要求。
 - `RendererDiscoveryRuntime.Kind` はVANILLA_HUMANOID/EXTENDED_HUMANOID/VANILLA_SPIDER。入口: `HumanoidClientDiscovery` / `NeoForgeSourceModelPreparation` / 各backend、`SourceRigSnapshot`、renderer/所有権/専用server report。実パス/呼出しを変更前に確認。
