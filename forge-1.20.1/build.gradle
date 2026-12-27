@@ -65,7 +65,9 @@ dependencies {
     // Optional client compatibility. These libraries are not required at runtime;
     // their classes are only loaded when the corresponding mod is actually present.
     compileOnly fg.deobf("curse.maven:geckolib-388172:8285794")
+    testImplementation fg.deobf("curse.maven:geckolib-388172:8285794")
     compileOnly fg.deobf("curse.maven:lionfish-api-1001614:8095554")
+    testImplementation fg.deobf("curse.maven:lionfish-api-1001614:8095554")
 
     testImplementation platform('org.junit:junit-bom:5.10.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -203,3 +205,4 @@ tasks.named('check').configure {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+

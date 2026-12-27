@@ -36,9 +36,11 @@ public final class LionfishSnapshotAdapter {
         if(p.defaultscaleX==0&&p.defaultscaleY==0&&p.defaultscaleZ==0)
             throw new IllegalArgumentException("Lionfish default pose not established");
         var b=LionfishSourceRigAdapter.bindValues(p);
+        if(p.defaultOffsetX!=0||p.defaultOffsetY!=0||p.defaultOffsetZ!=0)
+            throw new IllegalArgumentException("Lionfish nonzero default offset requires verified provider transform");
         // Existing source/bake adapters use a shared child-scale convention; non-unit
-        // parent scaling needs actual provider render semantics before certification.
-        if((b.scaleX()!=1||b.scaleY()!=1||b.scaleZ()!=1)&&p.childModels!=null&&!p.childModels.isEmpty())
+        // scale not inherited by children requires the provider-specific compensation contract.
+        if((b.scaleX()!=1||b.scaleY()!=1||b.scaleZ()!=1)&&p.childModels!=null&&!p.childModels.isEmpty()&&!p.scaleChildren)
             throw new IllegalArgumentException("Lionfish scaled parent requires verified child-scale contract");
         Matrix4f m=new Matrix4f(parentMatrix).translate(b.positionX()/16,b.positionY()/16,b.positionZ()/16)
                 .rotate(new Quaternionf().rotationZYX(b.rotationZ(),b.rotationY(),b.rotationX()))

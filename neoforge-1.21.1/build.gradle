@@ -259,7 +259,9 @@ dependencies {
     compileOnly "curse.maven:epic-fight-mod-${epic_fight_project}:${epic_fight_file}"
     compileOnly "curse.maven:combat-evolution-${combat_evolution_project}:${combat_evolution_file}"
     compileOnly "curse.maven:geckolib-${geckolib_project}:${geckolib_file}"
+    testImplementation "curse.maven:geckolib-${geckolib_project}:${geckolib_file}"
     compileOnly "curse.maven:lionfish-api-${lionfish_project}:${lionfish_file}"
+    testImplementation "curse.maven:lionfish-api-${lionfish_project}:${lionfish_file}"
     localRuntime "curse.maven:epic-fight-mod-${epic_fight_project}:${epic_fight_file}"
     localRuntime "curse.maven:combat-evolution-${combat_evolution_project}:${combat_evolution_file}"
 
@@ -296,5 +298,6 @@ tasks.named('processResources', ProcessResources).configure {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
 
 

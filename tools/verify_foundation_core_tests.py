@@ -4,7 +4,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.nire9734.epicfightposture.animation.core."
-MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2}
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2}
 
 def verify(directory):
     reports = list(Path(directory).glob("TEST-*.xml"))
