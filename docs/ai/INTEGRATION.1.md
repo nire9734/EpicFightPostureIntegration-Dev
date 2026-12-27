@@ -133,3 +133,32 @@ PREPAREで取得済のEF Forge20.15.5/NeoForge21.18.0 JARから、今回の阻�
 
 ### 正式FULL CI
 [Run 52186031589](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52186031589) push対象 a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530。Forge Java17 126 suites/803 tests、NeoForge Java21 122 suites/778 tests、新規各10/10、failure/error/skip 0（実jobログ）。Windows Gradle bootstrap成功、両loader JAR検査/成果物upload成功。全3ジョブ成功。CIは純処理境界および有限実APIテストの証拠であり、実Patch未登録のまま。I1/I6-pre完了保留。3.5.0固定・公開repo変更なし。
+
+## Patch非介入・初期化境界の追加監査（I1継続、完了保留）
+開始 a0080ac3d3d7e7b1a9e8c50fceeceb9379d80530、候補 c591ccfdb9a7b56a4c04bedaf4124561f460669e（2 commit/4 files、新規test 3・検証script変更1・削除0）。Silverfish以外の対象探索、追加実機、runtime登録、I2/full I6先行なし。LocalRigAdmissionと既存戦闘/Renderer/HUD本番コードは無変更。Forge EF20.15.5 / Neo EF21.18.0 の既取得JARから今回の限局根のみを確認（原JAR/逆アセンブル非保存）。
+
+### 実API比較・否定証拠
+| 契約 | Forge | NeoForge | 判定 |
+|---|---|---|---|
+| 被ダメージ | EntityEvents.attackEvent: Patchがnullならsuccess(amount)、存在すればtryHurt→dealtDamage；既定状態はsuccess、EntityStateで拒否可能 | VanillaEntityEventHooks.onDamageIncomes: 同様。tryHurtはさらにTAKE_DAMAGE_INCOMEをlocal/global listenerへpost、cancelでMISSED | 同額でもイベント/状態の差。tryHurtだけpass-throughにしても非介入でない |
+| 加害側base damage | getModifiedBaseDamageは入力値を返す | MODIFY_ATTACK_DAMAGEをpost、計算結果を返す | Neoではイベント副作用を別検証 |
+| Stun | EntityEventsのhurt処理；HurtableEntityPatchの存在による分岐 | onCalculateDamagePreの同種処理 | 条件付音/particle、setStunReductionOnHit（stunReductionDecreases/stunTimeReduction書込）がapplyStunより先。applyStun自体も元Entityの位置関連fieldを書込。override falseだけでは戻せない |
+| 死亡 | LivingEntityPatch.onDeath→Animator.playDeathAnimation | 同様 | 描画override=falseでも死亡再生命令。既定fallback BIPED_DEATHは汎用Rigへ無条件適用禁止 |
+| 属性/Tick | onJoinWorldのWEIGHT=0時書込、tick・Animator・Stun・死亡処理 | 同様、preTickおよび実Entity constructorのExpandedSyncedData登録 | HP/AI/移動を含む実Entityの非介入は未証明。fixtureのno-opで代替しない |
+| 初期化 | CapabilityEvents.attachEntityCapabilityでfactory catch外のonConstructed→addCapability | AttachmentEntityPatchProvider constructorがentitypatchを保持、その後onConstruct hookがonConstructed | Forge例外の伝播とNeo半初期化保持を区別。どちらも公開前の原子性を保証しない |
+| 型Mapper/provider | registerEntityTypeArmatureはput、getArmatureForはdeepCopy。CUSTOM_CAPABILITIES優先 | 同様、datapackCapabilities優先 | 空確認だけでは登録競合/失敗/撤去の原子性を保証しない |
+
+A案（限定inactive LivingEntityPatchの早期登録）：直接tryHurtの戻り値を揃えること・detached Animator初期化には有限成立範囲があるが、EFイベントがPatch存在自体で分岐するため、非介入方式として**不採用**。B案（遅延接続）：未公開のRig/Armature/契約検証は採用可能、実Entity公開後の差を解消する機構は未成立。既存Entity再Attach、広域getEntityPatch改変、無条件mapper removeは採用しない。現在はBの未公開準備までとする。
+
+### 実装（test sourceのみ）
+- 両loaderの `DetachedGenericPatchFixture` が実EF LivingEntityPatch/ClientAnimator/ServerAnimatorを使用。Silverfish実bake→GenericArmatureAdapter 12 joint、独立Armatureを供給。EF実super.initAnimatorと明示EMPTY_ANIMATIONのIDLE/DEATH、実postInitを呼ぶ。NeoはEF preview相当のfake entity/null constructor。実onConstructed/onJoinWorld・実Entity/Tick/死亡再生/registry書込みは行わない。fixtureのno-opやrecording Animatorは本番安全性の証明ではない。
+- common `GenericPatchContractTest` 10件：正常有限amountとBLOCKED/MISSED、passthroughの境界float、client/server Animator、継承死亡要求（BIPED_DEATHを発行することのみ捕捉）、実EF bytecodeの被ダメージ/Stun/属性-Tick-死亡/初期化とmapper/provider検査4件。DamageSourceに依存しないstateのみの有限比較（source=null・実registry未起動、実戦イベント同等性は未認定）。Neo既存animation/core/** test対象とCI verifier必須10件を登録。
+- 初回CI 52187596786：両loaderの4件失敗（DamageTypeのRegistry bootstrap未実施による3件、Stun監査1件は実setStunReductionOnHitにないgetStunArmor呼出を誤要求）。修正commit c591ccfdb9a7b56a4c04bedaf4124561f460669e でsource非依存テストにスコープ限定、実際の2 field書込を検査。許容値緩和や失敗テスト削除なし。ただし実DamageSource/実worldの検証は後続必須。
+- 正式FULL CI [Run 52187939879](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52187939879) 対象 c591ccfdb9a7b56a4c04bedaf4124561f460669e、Forge 127 suites/813 tests・NeoForge 123 suites/788 tests、新規各10/10、failure/error/skip各0、両JAR検査・artifact upload成功（実jobログ）、Windows 実行中、FULL CI最終結果未確認。初回Run 52187596786はForge/Neo各4件失敗、Windows成功。
+
+### 次の接続判断（未実装・要安全条件）
+- Bを延長して、本来の3動作の技術的成立とserver権威・登録境界が満たされるまでPatchは非公開。接続後の非介入は別契約。必要ならEFの対象イベント呼出箇所に限り、EFPI自身の所有・世代・active契約で判定しinactiveの場合は元のnull/fallbackと同じ経路を通すAdapter/Mixinを設計する。全体のcapability lookupを隠すのは不可。Native/外部/専用は元経路のまま。被ダメージ/加害側/属性/Tick/死亡/Join/同期・global stun fallbackを列挙し、実Entity対照で正常・失敗・解除を検証する。未証明の全域変更は別承認。3動作成立を早期登録の前提に変える場合、I1→I2–5依存の設計変更も別承認。
+- 初期化前に型mapper/provider双方を所有確認し、自己identityと世代を保持。原子境界が証明できなければ登録しない。失敗/競合時は自身が書いた値と一致する場合だけ撤去（第三者後発値を戻さない）。既存private mapに対し外部writerも含む原子性・ライフサイクルが未確認のため、擬似Mapテストだけで実復元を認定しない。Forge/Neoそれぞれ例外後に半初期化が公開されないことの実証が必要。
+- Server独立sourceは未成立。LocalRigAdmissionは維持。共通のserver-safe定義から両側が独立Rigを再構築し、client実Rendererのvariant/geometryと照合する案を優先（client Renderer/ModelPartをserverにロードしない）。実Renderer同一とserver信頼根拠は別。既存の2回bakeは同一性だけを示す。
+- LAN公開前の失効・既存Entity/mapper/provider撤去、または試験session公開不可の確実な境界は未成立。新規登録全環境停止中であり実隔離機能の検証と混同しない。
+- 優先判断：これ以上detached成功のみを積み重ねても登録後のイベント差・atomicityを解消しない。次に局所event境界＋loader別公開/rollback境界の成立を有限検証するか、早期Patch登録を前提とする設計の再検討を行う。実行可能なJARを作れるまでは追加実機を依頼しない。I1b実Patch未接続/実行到達なし/反映なし、I1/I6-pre完了保留13/41、I2禁止。
