@@ -70,4 +70,4 @@
 - **INTEGRATION.1継続**。限定実機ログ1を受領・解析済。次は修正CI成功後のForgeでSpider/Zombieとcataclysm:coral_golem（またはender_golem）を観測し、ModelPart schema再確認とUNOWNED実Entity/attached有無・静的fingerprint比較を取得する。Neo実機は結果後判断。具体手順と阻害契約[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。技術安全を根拠に最小新規Patch接続・実反映を確定、必要な工程順変更は別承認。未成立の3動作はHUD不可、実Clip/描画/sync全体を先取りしない。I1完了までI2未着手。
 - 必要ファイル：工程文書、F9接続台帳I1a/I1b、SOURCE_MAPのI1追記、owner hook/各loader Patch初期化関係のみ。旧JAR/全ソース調査を繰り返さない。
 
-- I1継続候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`：7ファイル更新、実EF mapping根拠付きModelPart schema修正とLIVE診断強化、FULL CI 52181275396 NeoForge 768/768成功・Forge/Windows結果待ち。Forge観測1は静的497対象/47 UNOWNED PREPARED（投射物含む）、4 LIVEすべてPROTECTED、3 native rig観測・4 ModelPart PENDING。新規Patch未登録/未反映。詳細・設計境界は[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。13/41維持。
+- I1継続候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`：7ファイル更新、実EF mapping根拠付きModelPart schema修正とLIVE診断強化、FULL CI 52181275396 Forge 793/793・NeoForge 768/768・Windows 全成功。Forge観測1は静的497対象/47 UNOWNED PREPARED（投射物含む）、4 LIVEすべてPROTECTED、3 native rig観測・4 ModelPart PENDING。新規Patch未登録/未反映。詳細・設計境界は[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。13/41維持。

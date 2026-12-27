@@ -34,4 +34,4 @@
 ## INTEGRATION.1 限定確認
 - [工程文書](INTEGRATION.1.md)：両loaderのbaked実モデルとactual EF Armatureテスト成功はイベント/attached patchの到達証拠ではない。新規Patch未登録のためI1完了保留。診断flagで `EFPI I1 MODEL`（静的モデルproof）と `EFPI I1 LIVE`（実Entity選択・既存attached native armature）を別記録。実機で必要最小限の観測を先行し、未登録/未反映を成功にしない。4.0.0候補 `4e19f68124d8371214278c1951781b96cb36125f` / CI 52178714378。
 
-- Forge限定実機観測1：世代1の静的497対象/47 UNOWNED PREPARED、4 LIVE全PROTECTED、3 native rig digest一致、4 ModelPart取得失敗。原ログはrepo非保存。静的PREPAREDは戦闘Mob適格・実Entity新規Patch反映ではない。候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694` で実EF mapped schema根拠付き修正、診断強化。CI 52181275396 NeoForge 768/768成功・Forge/Windows結果待ち。次はForge新JARでSpider/Zombie/Coral Golem（またはEnder Golem）、UNOWNED選択・実クラス・同世代静的比較・native rowを観測。詳細[I1](INTEGRATION.1.md)。
+- Forge限定実機観測1：世代1の静的497対象/47 UNOWNED PREPARED、4 LIVE全PROTECTED、3 native rig digest一致、4 ModelPart取得失敗。原ログはrepo非保存。静的PREPAREDは戦闘Mob適格・実Entity新規Patch反映ではない。候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694` で実EF mapped schema根拠付き修正、診断強化。CI 52181275396 Forge 793/793・NeoForge 768/768・Windows 全成功。次はForge新JARでSpider/Zombie/Coral Golem（またはEnder Golem）、UNOWNED選択・実クラス・同世代静的比較・native rowを観測。詳細[I1](INTEGRATION.1.md)。
