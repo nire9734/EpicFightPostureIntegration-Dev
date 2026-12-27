@@ -32,3 +32,23 @@ GenericArmatureIntegrationTest: 10件、実Minecraftクラス（Vanilla Spider/E
 | 合成virtual witness | 4 | 5 | — | 0 | 0 |
 
 差分2 commits/15 files（追加4、変更11、削除0）；詳細は[SOURCE_MAP](SOURCE_MAP.md)。JAR artifact Forge 18002818425、NeoForge 18002434424。CIはゲーム内新規Patchの到達・描画・実再生を証明しない。
+
+
+## 限定実機観測1（Forge、承認済み継続・完了保留）
+提出ログ latest(20261227-222506).log（SHA256 f286fada20d7d81105d13e4f675bb6d3466392bdb0b9ad614a29ace62cfd1c36、原本はrepo非保存）。MC1.20.1/Forge47.4.32、EF20.15.5、CE2.3.8.1、Gecko4.8.6、Lionfish3.0、EFPI 4.0.0 JAR名。JAR SHAはログで未確認、前候補の診断形式と一致。世代1、静的497対象（native asset含む）、25456頂点、PREPARED 47、PROTECTED 39、PENDING 411、予算省略0。PREPAREDは全UNOWNED、bind max 3.638599950894865e-7、inverse max 5.469425528633543e-7、detachedのみ。投射物等も含むため47体の戦闘Mob認定ではない。PROTECTED PENDING 54、UNOWNED PENDING 357。主要PENDING内訳：静的renderer非対応243、ModelPart schema116、rootなし41、Lionfish default pose未確定7、null/duplicate2、EF非affine2。実ゲームの新静的発見event到達・一部実rendererからSnapshot→独立Armature数値検証の到達証拠。
+
+| 実Entity | owner・attached EF Patch | ModelPart | native Armature |
+|---|---|---|---|
+| minecraft:zombie | PROTECTED ZombiePatch | PENDING schema | PENDING non-affine |
+| minecraft:iron_golem | PROTECTED IronGolemPatch | PENDING schema | OBSERVED 15 joints、native asset rig digest一致 |
+| minecraft:spider | PROTECTED SpiderPatch | PENDING schema | OBSERVED 11 joints、同一致 |
+| minecraft:enderman | PROTECTED EndermanPatch | PENDING schema | OBSERVED 21 joints、同一致 |
+
+LIVE実Entity到達4件、全PROTECTED。新規UNOWNED LIVEなし、renderer/modelの実クラス名は旧診断では未出力。静的準備は実Entity側variant/owner一致・Patch付与を証明しない。例：cataclysm:coral_golem PREPARED 19 EF joints、bind 5.9604644775390625e-8、inverse 1.2644054553268208e-7、rig f35588947244de254372663d80e5b35dee26c0fac02ca98e9ab235c3abd4c50c。cataclysm:ender_golem 14 EF joints、両誤差0。4主体の既存Patchを観測しただけで新規Patch反映なし。
+
+### 限定修正候補 c3fb7cbdc92ea7f60f12ae257ceb75741f852694
+既取得EF20.15.5/21.18.0 JARのMETA-INF/accesstransformer.cfgおよびVanillaModelTransformer$SimpleTransformer/$AnimatedVertex bytecodeを局所照合。ModelPart cubes/f_104212_、children/f_104213_、Cube polygons/f_104341_、Polygon vertices/f_104359_・normal/f_104360_、Vertex pos/f_104371_・u/f_104372_・v/f_104373_の実参照を確認。RawCubeGeometry/ModelPartSnapshotAdapterを型だけによる曖昧探索から名称＋型検証へ変更（alias競合/欠落は拒否、UV不明の既存扱い維持）。追加field混入・SRG・双方alias競合fixtureとbaked ModelPart UVを既存I1検証に追記。実ログのschema例外の直接原因は旧メッセージから特定不能、修正後実機再検証必須。GenericArmatureAdapterのnative非affine拒否を緩和せず、joint/phaseと実行列第4行を出力。LIVEにdispatcher renderer class、LivingEntityRenderer model class、同世代静的fingerprint比較を追加。Geckoのper-entity model/variantは依然UNKNOWN。両loader tick呼出しの診断のみ変更、Patch/Renderer/戦闘/HUD変更なし。正式FULL CI [Run 52181275396](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52181275396) はNeoForge 768/768成功（6行 I1_ACTUAL 前候補と一致）、Forge/Windows結果待ち（完了認定しない）。
+
+### 接続設計の境界と次の限定観測
+両loaderの既存genericCaptureOwnerは静的type providerと外部/datapack/EFPI識別を確認するが実Entityのattached有無/生成世代の証明ではない。既存登録は型単位Armatures.registerEntityTypeArmatureとprovider factoryの組合せ（Forge supplier/Neo factory）。新規経路は、実LivingEntity・既存安全除外・Native/既存EFPI/外部/datapack不在を登録直前とfactory内で再確認し、同一typeの全対象variantに等価なRigが根拠付きで確定した場合のみ、型単位で固定fingerprintと世代を両論理側で共有して初期化する案を優先。異なるRigのvariantを型mapperで切替えない。事前のArmature/providerの既存所有権と登録/失敗時の復元、initializer/Animator・属性変更・tickの非侵襲性、既存Entity再attachをしないことが未証明。現状static client captureはserver初期化前の同一データ根拠を満たさないため登録保留（I6全同期は先取りしない）。登録を強行せず実Entityの観測証拠を取得して次の最小案を判定する。
+次のForge限定確認は新CI成功後のJAR、同JVM flag、同テストワールドでSpider/Zombieと、静的PREPAREDだったcataclysm:coral_golem（またはender_golem）を近傍配置。旧Native保護とschema/非affine診断、UNOWNEDのLIVE owner/attached Patch/renderer/model/静的digestを照合する。戦闘不要。旧legacy/外部所有へ変化していれば上書きせず別の実LivingEntityを選ぶ。新ログを取得しても3動作適格/HUD/実Patch接続を認定しない。Neo実機の要否はこの結果後に判断。I1未完・I2禁止。
