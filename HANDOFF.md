@@ -66,10 +66,8 @@
 - 両loaderのrenderer discovery→Snapshot Adapter（旧人型gate前）、独立汎用EF Armature/管理Root/Joint map・bind/inverse・F5/F6 nativePose・世代/所有者の有限検証。実Minecraft Spider/Enderman/Golem/Humanoidと合成非対称/virtual witnessのbind/inverse誤差0、6行一致。F2 Gecko/Lionfish実API合成テスト維持。初回CI時点では実Mod資産/実rendererイベント到達未確認（後続Forge限定観測は下記）。
 - I1a/I1b台帳更新。Static MODELおよびopt-in実Entity/attached native armature LIVE診断を追加、**Forge実ゲームで静的event・5実Entity LIVE/model snapshot到達を観測済（詳細はI1追記）**。汎用Patchの本番登録・初期化・反映は未実装。EFの型単位Armature map・Animator/属性/Tick契約、client/server/variant/世代の一致が阻害条件。Native/外部/専用既存資産・3動作未成立HUDは保護。進捗13/41維持、I2へ進まない。
 
-## 次の作業
-- **INTEGRATION.1継続**。限定実機ログ2を受領・解析済、ModelPart schema障害解消（116→0、5/5 LIVE取得）。Coral Golemは静的UNOWNED→旧EFPI登録→LIVE LEGACY_EFPI、Ender Golemも旧登録TRACEあり。次は修正CI成功後のForgeでZombie・Blaze・Silverfishを観測し、native inverse取得とUNOWNED LIVE/attached有無・静的fingerprint比較を確認。Neo実機は結果後判断。具体手順と阻害契約[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。技術安全を根拠に最小新規Patch接続・実反映を確定、必要な工程順変更は別承認。未成立の3動作はHUD不可、実Clip/描画/sync全体を先取りしない。I1完了までI2未着手。
-- 必要ファイル：工程文書、F9接続台帳I1a/I1b、SOURCE_MAPのI1追記、owner hook/各loader Patch初期化関係のみ。旧JAR/全ソース調査を繰り返さない。
-
-- I1継続候補 `c3fb7cbdc92ea7f60f12ae257ceb75741f852694`：7ファイル更新、実EF mapping根拠付きModelPart schema修正とLIVE診断強化、FULL CI 52181275396 Forge 793/793・NeoForge 768/768・Windows 全成功。Forge観測1は静的497対象/47 UNOWNED PREPARED（投射物含む）、4 LIVEすべてPROTECTED、3 native rig観測・4 ModelPart PENDING。新規Patch未登録/未反映。詳細・設計境界は[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。13/41維持。
-
-- I1継続候補 `347d8b0220f8704e6f252116775bd227f5591707`：2ファイル更新、実機観測2のnative inverse row m33=0.99999994対応（1 ULP限定、perspective/残差/finite検証維持、元行列変更なし）、FULL CI 52182610711 Forge 793/793・NeoForge 768/768・Windows全3成功。静的497/131 PREPARED/87376 vertices、5/5 LIVE snapshot・同世代static digest一致、4 PROTECTED+1 LEGACY_EFPI、新規Patch未接続。新規UNOWNED LIVE未確認、13/41。詳細[INTEGRATION.1](docs/ai/INTEGRATION.1.md)。
+## 次の作業（I1継続、完了保留）
+- **対象探索終了**。Forge限定実機観測3でSilverfish・Blazeの実EntityがUNOWNED/attached none/native ABSENT、同世代static digest一致を確認。Silverfishを第一候補、Blazeを既観測予備とする。Zombie/Coral native inverse取得成功。静的497/131 PREPARED/73 PROTECTED/293 PENDING、87376 vertices。全497取得は不要。[実機証拠と接続案](docs/ai/INTEGRATION.1.md)参照。
+- 最新コードHEAD `347d8b0220f8704e6f252116775bd227f5591707`：[FULL CI 52182610711](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52182610711) Forge 793/793・NeoForge 768/768・Windows全3成功。前候補 c3fb7cbdでModelPart schema障害116→0、次候補347d8b02でnative inverse 1 ULP修正。今回観測3はコード変更なし。
+- EF実APIの型mapper・provider・Animator・属性/Tick・初期化/失敗・fallback契約を限定照合済。新規Patch登録は未実装。**I6-pre案（同一Rig descriptor/世代のserver commit gate、初回ローカル統合serverに限定）の承認待ち**。full I6は後続。安全な初期化・公開境界とrollbackの実EFテスト後、次の実機確認を新規Patch適用後にまとめる。追加対象探索・無関係な取得失敗修正・I2は禁止。進捗13/41維持。
+- 読込は[I1](docs/ai/INTEGRATION.1.md)末尾・[SOURCE_MAP](docs/ai/SOURCE_MAP.md) I1追記・接続台帳I1a/b・必要な各loaderの実Patch hooksのみ。既提供EF依存JARの今回照合根を再調査しない。3.5.0/公開repo/原資産は変更しない。

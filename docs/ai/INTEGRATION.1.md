@@ -79,3 +79,38 @@ GenericArmatureAdapter.captureNativeの既存Native inverse検証に限定し、
 
 ### 正式CI完了
 Run 52182610711、head 347d8b0220f8704e6f252116775bd227f5591707、Forge 125 suites/793 tests、NeoForge 121 suites/768 tests、各failure/error/skip 0、I1既存10/10、I1_ACTUAL6行同一、Windows Gradle8.8/9.2.1成功、JAR検査/成果物成功。Forge artifact 18005082010、NeoForge 18005660267。3.5.0 HEAD unchanged照合、公開repo/外部資産変更なし。I1実機新規Patch反映未達のため正式完了保留。
+
+
+## 限定実機観測3（Forge）— 対象探索終了
+提出 latest(20261227-225132).log SHA256 4c1ca43719bd5443317686756726dbbd57089857b9cb76a5b25ef68ee36e0b54（原本はrepo非保存、JAR SHAはログ未記録、347d8b02の診断形式と整合）。世代1、497対象/87376 vertices、PREPARED131、PROTECTED73、PENDING293、budget omission0。全4 LIVEのmodel digestは同世代静的取得と一致。
+
+| Entity | 実Model | owner / attached | Source joints/vertices | 独立EF joints / bind・inverse最大誤差 |
+|---|---|---|---|---|
+| Silverfish | SilverfishModel | UNOWNED / none、native ABSENT | 11/240 | 12 / 0・0 |
+| Blaze | BlazeModel | UNOWNED / none、native ABSENT | 14/312 | 15 / 5.9604644775390625e-8・同値 |
+| Zombie | ZombieModel | PROTECTED / ZombiePatch | 7/168 | attached native 20、取得成功 |
+| Coral Golem | Coral_Golem_Model | LEGACY_EFPI / LightweightHumanoidPatch | 18/672 | attached native 20、取得成功 |
+
+Silverfish model digest e08388fe820687aa33c93728bc737741df9d50d800fbc5e8d8e000850e47e692、detached rig 7554f765136c9fa92b1eedd7ece5da805c78853da7c834d0a8e550b1b1188e83。Blaze model digest 4e1b673d6168df80487299f7d7b016f3bbc917ae497c44a9a39e8de37a2dc70d、detached rig 4acca2b88cee3c8a37ac3768cea73d806661861b837abc94769bd8f951fe9b7e。登録BIPED/piglin native captureも成功（20/22 joints）。前回inverse拒否解消の実機証拠。新規実Entityは未所有であることを client LIVE観測で確定したが、server ownership/新規Patch適用は未確認。ユーザー指示により追加対象探索を終了。Silverfishを第一検証対象（小骨格、残差0）、Blazeを既観測予備とする。IDは検証対象の選択であって製品の固定対応表ではない。497件全成功・その他のモデル取得拡張はI1のゲートにしない。
+
+## 最小Patch接続案（I1継続、実装前）
+PREPAREで取得済のEF Forge20.15.5/NeoForge21.18.0 JARから、今回の阻害契約に限り以下のクラスを照合。外部JAR/逆アセンブル本文はrepo非保存。
+
+| 契約 | 照合した実API・必要条件 |
+|---|---|
+| Armature | Armatures.getArmatureFor は型単位mapperのAssetAccessor.get→deepCopy。registerEntityTypeArmatureはputで、公開removeなし。型mapper・Patch provider双方の所有権を別に検査。既存owner/不明を拒否し、元Armatureは変更しない。 |
+| Forge | EntityPatchProviderはCUSTOM_CAPABILITIESをCAPABILITIESより優先。CapabilityEvents.attachEntityCapabilityはprovider選択後のonConstructedをfactory例外処理の外で実行してからaddCapabilityする。factory内部だけのtry/catchでは初期化失敗を処理できない。 |
+| NeoForge | CommonEntityPatchProviderはdatapackCapabilities優先。AttachmentEntityPatchProviderがPatchを保持しVanillaEntityEventHooks.onConstructが後で初期化する。Forgeと同じ時点でfactoryから初期化してよいと仮定しない。 |
+| Animator | LivingEntityPatch.onConstructed→型Armature取得→Animator生成→initAnimator→postInit。ClientAnimator.postInitは既定motion/layerを使用するため空mapを安全とみなさない。Animations.EMPTY_ANIMATIONは実APIの空Clip候補だがIDLE/DEATH・postInit・外部イベントとの互換性は自動検証必須。BIPED Clip流用禁止。 |
+| 属性・Tick | onJoinWorldはWEIGHTが0なら書込。Forge tick、Neo preTickはstun/death/Animator処理を含む。通常AI・HP・weight・位置・攻撃・death等を変えない検証用の独立inactive LivingEntityPatchを選ぶ。MobPatchのAI追加なし、描画overrideなし、stun/通常再生なし。初期化済状態・必要属性・damage hook/EFイベントの実契約を否定例含め検証し、単にsuperを省略して安全扱いしない。 |
+| 既存fallback | EF global-stun fallbackをprovider追加が抑止する可能性あり。既存gamerule・外部providerを保護。安全なfallback維持または非適用条件を検証できないなら登録しない。 |
+
+選択案：既存Native/専用/他Mod provider・mapperを変更しない、独立inactive bridge（後続のアニメーション実行はまだ行わない）。事前検証済不変descriptorから独立Armatureを組み立て、型単位で単一Rigを取り扱える対象だけを許可。型内variant不明/複数矛盾は保留。登録は生成開始前の安全な境界で、両mapが空であることを再確認→自分のArmature accessor→自分のproviderを登録→双方identity照合→生成許可。登録失敗・例外・世代変更時は自分のidentityのみ比較撤去、第三者の後発登録に触れない。既存Entityを付け替えず、稼働中世代を無条件で交換しない。Forge/NeoそれぞれEF実初期化境界で、失敗しても半初期化Patchを公開/保持しない仕組みが必要（実際の安全なhook選定・テストは未完）。通常イベントがinactive Patchを戦闘対応と誤認する場合には入口で防止し、回帰を検証するまで適用しない。3動作適格、体幹/HUD、Clip/CE/Rendererは未接続。
+
+## 承認依頼：I6-pre（I1に必要な同一Rig前提のみ）
+現行GenericModelPreparationは物理client専用、RendererDiscoveryReportProcessorの既存OP報告は主に型集合・環境hashであり、同一Rig内容のserver証明ではない。片側だけの型登録は安全でないため、次の最小前提の先行を提案する（**まだ実装・承認されていない**）。
+- Java17 commonの不変Rig descriptor（型、座標・joint階層/Bind、Rig fingerprint、model fingerprint、世代、検証結果、session identity）。serverが受入/凍結/commitを管理、client側は同じdescriptorと生成済EF joint/bind/identityを照合。双方不一致・世代不明・使用中variant不明なら不成立。
+- 初回は明示opt-inのローカル統合serverの単一対象、同一JVM内でsession限定の受渡し・server権威のcommit gateを使用する案。クライアントだけの成功をserver認証と扱わず、別論理側の生成結果を独立観測。world start、reload、切断/終了のepoch失効、既存Entity/mapperの撤去条件を先に確定。安全な事前同期/生成境界が確立できない場合は適用しない。LAN公開やremote/dedicatedでこの試験経路が動かないことも必須、隔離できなければ実装を停止し再提案する。診断flagだけで登録を発動させない。
+- full I6（remote transport、OP/tracking認証、clip証明、実再生同期）およびI2以降の機能は先取りしない。I6完了やロードマップ変更にしない。承認後のみ実装する。
+
+次：I6-pre承認後に最小bridge・両loader登録/失敗境界を実装、実EFクラス自動テストで同一rig・独立armature・所有権優先・属性/Tick/死亡/描画/HUD非介入・初期化失敗/競合/古い世代/再登録/終了/remote拒否等を確認。正式FULL CI後にユーザー実機をまとめて1回依頼する方針（Silverfishのserver/client attached Patch、同一rig/世代、Animator、AI、HUD非表示、Native/legacy対照、終了復元）。実装で阻害契約が判明したら無理に登録せず報告。今回の観測3は新規Patch未接続・未反映、I1完了保留13/41、I2禁止。現行実装HEAD 347d8b0220f8704e6f252116775bd227f5591707/CI 52182610711 のまま、今回コード変更・新規CIなし。
