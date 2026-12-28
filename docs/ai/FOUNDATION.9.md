@@ -71,3 +71,6 @@ I1自動Minecraft更新（`2de686ed6cc51c84916ca879869ab87e4f2a6207` / FULL CI 5
 I1限定復旧・raw監査更新（`f53e8c02459e82a3b84aa5622129a915b0b8f548` / FULL CI 52196304045 / Minecraft CI 52196304056）：Forge/Neo両実GameTestServerで本番read-only監査到達、350/363登録・SOURCE15行一致。I3/I4実Clipのraw geometry15/15、独立resource14/15、完全runtime Clip0（unsupported；時間/event/death/reuse/scope未知）。I1既存Neo Yaw Mixin実変換到達、実packet未確認。I5 Silverfish PENDING（実planner未実施）。I1a/b本番汎用Patch未公開、I2/I6–9状態変更なし。判定条件変更なし。[I1詳細](INTEGRATION.1.md)。
 
 I1限定実Client更新（d9f38d6c719960fe1208ef4b205214a8fe849113 / Client CI 52200280534, GameTest CI 52198368714）：I1a **両物理Clientの既存renderer scan実起動到達**、Silverfishの11関節・240頂点60面実baked layerをtest-only取得（live renderer/variant/server proofなし）。I3/I4 Client実登録raw15/15、CE8 identity、全身5 actor・dagger有限等価、runtime Clip/実配信/Taskは未接続。I5実入力によるplanner PENDING/組合せなし、14 F4 PENDING/Spider F5 REJECTED、F7 Bind再現のみ確認、実CPU pose変形なし。I1b汎用Patch未公開、I2/I6–9本番状態変更なし。完了条件維持。[I1詳細](INTEGRATION.1.md)。
+
+
+I1実入力限定診断 56e39cfa175ad24704428df1e4a0d670b2d7b064 / Client 52232493866：I1a static model/owner観測 Pillager/Vindicator PROTECTED、Illusioner UNOWNED/PREPARED、live variant/server権威未確認。I3/I4 raw Track動作観測・元Root strict TRS拒否（単一castで説明不能）、I5 3動作PENDING/許可集合空、実CPU動作未到達。I1b/I2/I6–9本番接続・実機・反映は変更なし。Silverfish否定例、Illusioner優先調査候補、既存Patch解除なし。完了保留。[I1](INTEGRATION.1.md)。
