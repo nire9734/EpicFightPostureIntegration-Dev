@@ -1,7 +1,8 @@
 package dev.nire9734.epicfightposture.integration;
 
 import dev.nire9734.epicfightposture.animation.core.*;
-import dev.nire9734.epicfightposture.animation.registry.*;
+import dev.nire9734.epicfightposture.animation.registry.RegisteredActionReader;
+import dev.nire9734.epicfightposture.animation.registry.EpicFightCoreClipReader;
 import yesman.epicfight.api.animation.AnimationManager;
 import java.util.*;
 
