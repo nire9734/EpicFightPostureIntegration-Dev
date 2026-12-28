@@ -1,1 +1,1 @@
-I1 client lifecycle readiness independent of onboarding v3
+I1 client geometric-only real key witness v4

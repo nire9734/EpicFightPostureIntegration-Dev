@@ -38,12 +38,14 @@ final class ClientAssetsProbe {
                 var src=capture.sources().get(choice.victim());if(src==null)continue;
                 var match=RigMatcher.compare(src.model(),target);
                 log("MATCH "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+                GeometricProbe.run(capture,target,choice,match);
             }
             for(var action:java.util.List.of(RigAugmenter.Action.EXECUTION,RigAugmenter.Action.ASSASSINATION)){
                 for(var choice:capture.index().choices(action)){
                     var src=capture.sources().get(choice.victim());if(src==null)continue;
                     var match=RigMatcher.compare(src.model(),target);
                     log("MATCH "+action+" "+choice.key().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+                    GeometricProbe.run(capture,target,choice,match);
                 }
             }
             var result=capture.assessWithoutAuthority(target,false);
