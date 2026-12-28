@@ -111,10 +111,37 @@ class PoseRetargeterTest {
     }
     @Test void rootVisualTranslationScalesAndLocalTranslationBecomesDirection(){
         var s=chain("s",1,1);var t=chain("t",2,2);var p=plan(s,t,chainMap(),Set.of());
-        var r=solve(p,translate(s.rig(),"a",new Vec3(1,0,0)));vector(new Vec3(2,0,0),point(r.pose().orElseThrow(),"a"));metrics(r);
+        var moving=translate(s.rig(),"a",new Vec3(1,0,0));
+        assertEquals(PoseRetargeter.Status.PENDING,PoseRetargeter.transform(p,moving).status());
+        var r=PoseRetargeter.transform(p,moving,PoseRetargeter.RootPolicy.LEGACY_CHORD_DIAGNOSTIC);
+        assertEquals(PoseRetargeter.Status.SUCCESS,r.status());vector(new Vec3(2,0,0),point(r.pose().orElseThrow(),"a"));metrics(r);
         var c=solve(p,translate(s.rig(),"b",new Vec3(-1,1,0)));
         vector(new Vec3(0,2,0),point(c.pose().orElseThrow(),"b"));metrics(c);
         assertEquals(1,c.metrics().orElseThrow().translatedSourceJoints());
+    }
+    @Test void bodyFrameExcludesRootOffsetsAndKeepsUnknownPending(){
+        var s=model("s",j("a",null,0,0,0),j("b","a",1,0,0),j("c","b",2,0,0));
+        var t=model("t",j("a",null,100,0,0),j("b","a",-90,0,0),j("c","b",4,0,0));
+        var p=plan(s,t,chainMap(),Set.of());
+        var cmp=PoseRetargeter.rootComparison(p).orElseThrow();
+        assertEquals(2,cmp.bodyScale(),EPS);
+        assertEquals(94.0/3,cmp.legacyScale(),EPS);
+        var moving=translate(s.rig(),"a",new Vec3(1,0,0));
+        assertEquals(PoseRetargeter.Status.PENDING,PoseRetargeter.transform(p,moving).status());
+        var out=PoseRetargeter.transform(p,moving,PoseRetargeter.RootPolicy.BODY_FRAME_DIAGNOSTIC);
+        assertEquals(PoseRetargeter.Status.SUCCESS,out.status(),out.reason());
+        vector(new Vec3(102,0,0),point(out.pose().orElseThrow(),"a"));
+        metrics(out);
+    }
+    @Test void bodyReferenceTracksRotatedOffsetNotRootOrigin(){
+        var s=chain("s",1,2);var t=chain("t",2,4);var p=plan(s,t,chainMap(),Set.of());
+        var cmp=PoseRetargeter.rootComparison(p).orElseThrow();
+        var src=rotate(s.rig(),"a",new Vec3(0,0,1),.3);
+        var out=PoseRetargeter.transform(p,src,PoseRetargeter.RootPolicy.BODY_FRAME_DIAGNOSTIC);
+        assertEquals(PoseRetargeter.Status.SUCCESS,out.status(),out.reason());
+        var expected=cmp.targetBody().center().add(PoseRetargeter.carriedBodyCenter(src,"a",cmp.sourceBody()).subtract(cmp.sourceBody().center()).scale(cmp.bodyScale()));
+        vector(expected,PoseRetargeter.carriedBodyCenter(out.pose().orElseThrow(),"a",cmp.targetBody()));
+        metrics(out);
     }
     @Test void branchUsesOneOrientationAndReportsResidual(){
         var s=model("s",j("a",null,0,0,0),j("b","a",2,0,0),j("c","a",0,1,0));

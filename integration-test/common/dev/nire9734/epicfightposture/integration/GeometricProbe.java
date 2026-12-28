@@ -98,7 +98,7 @@ final class GeometricProbe {
                 }
                 log(target,choice,"NATIVE_FK rawKnot="+time+" maxFk="+maxNative+" maxInverse="+maxInverse+" maxSkin="+maxSkin);
                 if(Math.max(maxNative,maxSkin)>2e-5)throw new IllegalStateException("native source FK/skin mismatch");
-                var pose=PoseRetargeter.transform(plan.plan().orElseThrow(),sourcePose);
+                var pose=PoseRetargeter.transform(plan.plan().orElseThrow(),sourcePose,PoseRetargeter.RootPolicy.LEGACY_CHORD_DIAGNOSTIC);
                 if(pose.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+pose.status()+" rawKnot="+time+" priorSamples="+count+" reason="+pose.reason());return;}
                 var metrics=pose.metrics().orElseThrow();
                 var deformed=CpuSkinner.deform(mesh.mesh().orElseThrow(),pose.pose().orElseThrow());
@@ -109,7 +109,7 @@ final class GeometricProbe {
                         var d=k.right();
                         noScale.put(joint.id(),joint.localBind().multiply(new Trs(d.translation(),d.rotation(),Vec3.ONE).matrix()));
                     }
-                    var alternative=PoseRetargeter.transform(plan.plan().orElseThrow(),new Pose(clip.rig(),noScale));
+                    var alternative=PoseRetargeter.transform(plan.plan().orElseThrow(),new Pose(clip.rig(),noScale),PoseRetargeter.RootPolicy.LEGACY_CHORD_DIAGNOSTIC);
                     if(alternative.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"MOTION_COMPARE PENDING "+alternative.reason());return;}
                     var comparison=CpuSkinner.deform(mesh.mesh().orElseThrow(),alternative.pose().orElseThrow());
                     for(int j=0;j<comparison.vertices().size();j++){

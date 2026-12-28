@@ -259,12 +259,52 @@ public final class PoseRetargeter {
         return answer;
     }
 
-    public static Output transform(Plan plan,Pose source){
-        try{return solve(plan,source);}
+    /** UNKNOWN is deliberately fail-closed for nonidentity moving roots.
+     * Both comparison policies are geometry witnesses, never movement authority. */
+    public enum RootPolicy { UNKNOWN, LEGACY_CHORD_DIAGNOSTIC, BODY_FRAME_DIAGNOSTIC }
+    public record BodyFrame(Vec3 center,Vec3 extent,double diagonal,int jointCount) {}
+    public record RootComparison(String sourceRoot,String targetRoot,BodyFrame sourceBody,BodyFrame targetBody,
+                                 double legacyScale,double bodyScale) {}
+    /** Canonical non-root pivot envelope, NOT mesh dimensions or evidence of
+     * anatomical equivalence. Management and component root offsets are excluded. */
+    private static BodyFrame bodyFrame(Rig rig){
+        double minX=Double.POSITIVE_INFINITY,minY=minX,minZ=minX,maxX=-minX,maxY=maxX,maxZ=maxX;
+        int count=0;
+        for(var j:rig.joints()){
+            if(j.parentId().isEmpty()||j.role()!=Rig.Role.JOINT)continue;
+            pending(j.evidence().origin()==Evidence.Origin.AUTHORED,"non-authored body pivot");
+            Vec3 v=point(rig,j.id());count++;
+            minX=Math.min(minX,v.x());minY=Math.min(minY,v.y());minZ=Math.min(minZ,v.z());
+            maxX=Math.max(maxX,v.x());maxY=Math.max(maxY,v.y());maxZ=Math.max(maxZ,v.z());
+        }
+        pending(count>=2,"body extent not observed");
+        Vec3 min=new Vec3(minX,minY,minZ),max=new Vec3(maxX,maxY,maxZ),extent=max.subtract(min);
+        pending(extent.length()>EPS,"degenerate body extent");
+        return new BodyFrame(min.add(extent.scale(.5)),extent,extent.length(),count);
+    }
+    public static Optional<RootComparison> rootComparison(Plan p){
+        try{
+            var roots=p.root.entrySet().stream().filter(e->e.getKey().equals(e.getValue())).toList();
+            pending(roots.size()==1&&p.source.roots().size()==1&&p.target.roots().size()==1,"multiple motion components");
+            String s=roots.get(0).getKey(),t=p.mapping.get(s);
+            pending(p.source.roots().contains(s)&&p.target.roots().contains(t),"mapped root is not component root");
+            BodyFrame sb=bodyFrame(p.source),tb=bodyFrame(p.target);
+            double sl=p.sourceSpan.get(s),tl=p.targetSpan.get(s);
+            pending(sl>EPS&&tl>EPS,"legacy chord scale unresolved");
+            return Optional.of(new RootComparison(s,t,sb,tb,Vec3.finite(tl/sl),Vec3.finite(tb.diagonal()/sb.diagonal())));
+        }catch(Stop|IllegalArgumentException|ArithmeticException e){return Optional.empty();}
+    }
+    /** Body reference carried by the full observed root transform; not a center of mass. */
+    public static Vec3 carriedBodyCenter(Pose pose,String root,BodyFrame body){
+        return pose.model().get(root).multiply(pose.rig().inverseModelBind().get(root)).transformPoint(body.center());
+    }
+    public static Output transform(Plan plan,Pose source){return transform(plan,source,RootPolicy.UNKNOWN);}
+    public static Output transform(Plan plan,Pose source,RootPolicy policy){
+        try{return solve(plan,source,Objects.requireNonNull(policy));}
         catch(Stop s){return new Output(s.status,Optional.empty(),Optional.empty(),s.getMessage());}
         catch(IllegalArgumentException|ArithmeticException e){return new Output(Status.REJECTED,Optional.empty(),Optional.empty(),String.valueOf(e.getMessage()));}
     }
-    private static Output solve(Plan p,Pose source){
+    private static Output solve(Plan p,Pose source,RootPolicy policy){
         valid(source.rig()==p.source,"pose is not bound to plan source");
         int translated=0;
         boolean bind=true;
@@ -345,9 +385,19 @@ public final class PoseRetargeter {
                     Vec3 translation=b.translation();
                     if(p.root.get(sid).equals(sid)){
                         Vec3 delta=point(source,sid).subtract(point(p.source,sid));
-                        if(delta.length()>EPS){
+                        if(policy==RootPolicy.BODY_FRAME_DIAGNOSTIC){
+                            var cmp=rootComparison(p).orElseThrow(()->new Stop(Status.PENDING,"body reference unresolved"));
+                            Vec3 bodyDelta=carriedBodyCenter(source,sid,cmp.sourceBody()).subtract(cmp.sourceBody().center());
+                            Vec3 desiredCenter=cmp.targetBody().center().add(bodyDelta.scale(cmp.bodyScale()));
+                            // Preserve target bind dimensions while accounting for the
+                            // rotated offset from its own management origin to body reference.
+                            var localCenter=p.target.inverseModelBind().get(id).transformPoint(cmp.targetBody().center());
+                            var offset=pm.transformDirection(new Trs(Vec3.ZERO,q,b.scale()).matrix().transformDirection(localCenter));
+                            translation=pm.inverse().transformPoint(desiredCenter.subtract(offset));
+                        }else if(delta.length()>EPS){
+                            pending(policy==RootPolicy.LEGACY_CHORD_DIAGNOSTIC,"root motion responsibility unresolved (model/entity/pair)");
                             double sl=p.sourceSpan.get(sid),tl=p.targetSpan.get(sid);
-                            pending(sl>EPS&&tl>EPS,"root translation scale unresolved");
+                            pending(sl>EPS&&tl>EPS,"legacy root translation scale unresolved");
                             translation=pm.inverse().transformPoint(point(p.target,id).add(delta.scale(tl/sl)));
                         }else translation=pm.inverse().transformPoint(point(p.target,id));
                     }
@@ -383,7 +433,7 @@ public final class PoseRetargeter {
         }
         Metrics metrics=new Metrics(dc,pc,dc==0?0:dir/dc,dc==0?0:transported/dc,
                 pc==0?0:Math.sqrt(positions/pc),drift,correction,translated,sourceDrift);
-        return new Output(Status.SUCCESS,Optional.of(target),Optional.of(metrics),"single pose reconstructed; no visual quality admission");
+        return new Output(Status.SUCCESS,Optional.of(target),Optional.of(metrics),policy==RootPolicy.UNKNOWN?"single pose reconstructed; no visual quality admission":"root-motion diagnostic only; no world/pair motion authority");
     }
     private static Quaternion transport(Plan p,String id,Quaternion delta){
         VirtualBasis b=p.bases.get(id);if(b==null)return delta;

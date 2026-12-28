@@ -1,1 +1,1 @@
-I1 global graph constraints, component witnesses and bounded affine motion audit (compile fix, native matrix factor)
+I1 root-motion explicit policy and bounded native body-frame comparison
