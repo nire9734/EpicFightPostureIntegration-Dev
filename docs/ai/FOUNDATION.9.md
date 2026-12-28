@@ -65,3 +65,5 @@ I3/I4の実登録clip検証は必須。実機のみ可能な阻害契約は限�
 - 専用server/sync/GPU/描画/実再生/体幹HUD未接続、ユーザー実機要求なし。INTEGRATION.1開始承認後の限定結果は上記更新行およびINTEGRATION.1参照。
 
 I1限定先行更新（60baecbae119eacf684519c7ff626dd22d83b88f / CI 52191717657）：I3/I4はOP inventory詳細の本番コード接続のみ、実game command到達/実Clip/実割当/Task未確認。I5はテストPENDING、I2設計照合のみ、I6-pre独立server根拠未成立。正式工程完了数・実公開/結果反映は変化なし。[I1詳細](INTEGRATION.1.md)。
+
+I1自動Minecraft更新（`2de686ed6cc51c84916ca879869ab87e4f2a6207` / FULL CI 52194197637 / Minecraft CI 52194197808）：I3/I4 **Forge実GameTestServer read-only生産監査到達**、登録350、guard7/CE通常6/背後2実Identity、15 raw source（正準Bindあり、正準Clipなし）、実割当/Task/描画/実機未確認。Neo起動時既存Mixin不整合により未到達。I5 Silverfish PENDING（本server planner未実行）、I1a/I1bは既存Forge client観測/汎用Patch未公開のまま、I2/I6/I7以降本番接続進捗変更なし。純処理・実資産読み取り・実行結果を区別。接続台帳の既存完了条件維持。詳細[I1](INTEGRATION.1.md)。
