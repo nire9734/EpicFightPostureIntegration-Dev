@@ -41,4 +41,17 @@ class EpicFightCoreClipReaderTest {
         assertTrue(EpicFightCoreClipReader.read(s,j,Map.of("a","a"),"native",c,PoseClipTest.time(1)).clip().isEmpty());
         assertTrue(EpicFightCoreClipReader.read(s,j,Map.of("a","a"),"native",c,PoseClipTest.time(2)).clip().isEmpty());
     }
+    @Test void rawGeometryIsNeverAUsableRuntimeClip(){
+        var s=RigMatcherTest.model("native",RigMatcherTest.j("a",null,2,0,0));
+        var j=new Joint("a",0,OpenMatrix4f.createTranslation(2,0,0));
+        var result=EpicFightCoreClipReader.inspectRawChannels(s,j,Map.of("a","a"),"raw",nativeClip());
+        assertTrue(result.clip().isPresent(),result.reason());
+        var clip=result.clip().orElseThrow();
+        assertEquals(2,clip.tracks().get("a").keys().size());
+        assertFalse(clip.time().established());
+        assertEquals(PoseClip.Missing.UNKNOWN,clip.missing());
+        assertFalse(clip.supported());
+        assertThrows(IllegalArgumentException.class,()->clip.sample(.5,PoseClip.Side.RIGHT));
+        assertTrue(EpicFightCoreClipReader.read(s,j,Map.of("a","a"),"raw",nativeClip(),clip.time()).clip().isEmpty());
+    }
 }

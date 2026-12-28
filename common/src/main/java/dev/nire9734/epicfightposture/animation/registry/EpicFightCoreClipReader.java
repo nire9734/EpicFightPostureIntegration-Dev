@@ -17,8 +17,24 @@ public final class EpicFightCoreClipReader {
     private record Node(Joint joint,String parent){}
     public static Result read(ModelSnapshot snapshot,Joint root,Map<String,String> nativeToCore,
                               String identity,AnimationClip nativeClip,PoseClip.TimeContract time){
+        return readInternal(snapshot,root,nativeToCore,identity,nativeClip,time,false);
+    }
+    /** Geometry-only audit. The returned clip is deliberately unsupported: the
+     * raw key clock is not a runtime timing/event contract and missing tracks
+     * cannot be assumed to follow bind. Never install it into a binding. */
+    public static Result inspectRawChannels(ModelSnapshot snapshot,Joint root,Map<String,String> nativeToCore,
+                                            String identity,AnimationClip nativeClip){
+        if(nativeClip==null)return new Result(Optional.empty(),"missing raw clip");
         try {
-            if(nativeClip.getClass()!=AnimationClip.class||!time.established()||
+            var time=new PoseClip.TimeContract(PoseClip.Clock.SECONDS,nativeClip.getClipTime(),
+                    "EF_RAW_KEY_SECONDS_ONLY","UNKNOWN","UNKNOWN",false,List.of(),false);
+            return readInternal(snapshot,root,nativeToCore,identity,nativeClip,time,true);
+        }catch(RuntimeException|LinkageError e){return new Result(Optional.empty(),"unsupported raw EF clip: "+e.getMessage());}
+    }
+    private static Result readInternal(ModelSnapshot snapshot,Joint root,Map<String,String> nativeToCore,
+                                       String identity,AnimationClip nativeClip,PoseClip.TimeContract time,boolean auditOnly){
+        try {
+            if(nativeClip.getClass()!=AnimationClip.class||(!auditOnly&&!time.established())||
                     time.clock()!=PoseClip.Clock.SECONDS||time.duration()!=(double)nativeClip.getClipTime())
                 throw new IllegalArgumentException("unestablished raw clip/time");
             CoordinateFrame frame=snapshot.sourceFrame().value().orElseThrow();
@@ -63,8 +79,8 @@ public final class EpicFightCoreClipReader {
                 tracks.put(id,new PoseClip.Track(keys));
             }
             if(tracks.isEmpty())throw new IllegalArgumentException("empty native clip");
-            PoseClip clip=new PoseClip(rig,identity,PoseClip.Convention.BIND_POST_DELTA,PoseClip.Missing.BIND,time,tracks);
-            return new Result(Optional.of(clip),"raw plain EF channels; caller time contract only");
+            PoseClip clip=new PoseClip(rig,identity,PoseClip.Convention.BIND_POST_DELTA,auditOnly?PoseClip.Missing.UNKNOWN:PoseClip.Missing.BIND,time,tracks);
+            return new Result(Optional.of(clip),auditOnly?"raw geometry only; runtime contract UNKNOWN":"raw plain EF channels; caller time contract only");
         }catch(RuntimeException|LinkageError e){return new Result(Optional.empty(),"unsupported raw EF clip: "+e.getMessage());}
     }
     private static Trs delta(CoordinateFrame f,JointTransform t){

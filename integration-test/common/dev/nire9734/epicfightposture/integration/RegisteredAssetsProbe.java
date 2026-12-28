@@ -40,6 +40,7 @@ public final class RegisteredAssetsProbe {
                 +" canonical=UNPROVEN silverfish=PENDING providerScope=UNKNOWN publication=NOT_AUTHORIZED");
         if(!ready || !allResolved || !allRaw || sources<=0)
             throw new IllegalStateException("EFPI registered asset audit incomplete; see EFPI-INTEGRATION result");
+        RawChannelProbe.run();
         log("PASS registered-assets raw evidence only");
         helper.succeed();
     }
