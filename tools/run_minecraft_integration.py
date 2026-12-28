@@ -98,6 +98,8 @@ def run(args):
                 with logfile.open("wb") as log:
                     proc = subprocess.Popen(cmd, cwd=project, stdin=subprocess.DEVNULL,
                                             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                    # Live lifecycle milestones are printed by the test, but the full output remains bounded.
+                    cursor = 0
                     while proc.poll() is None:
                         elapsed = time.monotonic()-start
                         avail = shutil.disk_usage(root).free
@@ -110,6 +112,16 @@ def run(args):
                         if logfile.stat().st_size > MAX_LOG:
                             reason = "LOG_LIMIT"
                             break
+                        if args.client:
+                            with logfile.open("rb") as observed:
+                                observed.seek(cursor)
+                                segment = observed.read(65536)
+                                end = segment.rfind(b"\n")
+                                if end >= 0:
+                                    cursor += end + 1
+                                    for line in segment[:end].decode("utf-8", errors="replace").splitlines():
+                                        if "[EFPI-INTEGRATION] CLIENT_WAIT " in line:
+                                            print(line, flush=True)
                         time.sleep(2)
                     else:
                         reason = "PROCESS_EXIT"

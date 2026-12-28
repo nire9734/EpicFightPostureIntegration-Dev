@@ -1,1 +1,1 @@
-I1 client temporal / provider audit v2
+I1 client lifecycle readiness independent of onboarding v3

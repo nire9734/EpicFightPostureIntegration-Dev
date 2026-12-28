@@ -4,20 +4,27 @@ import dev.nire9734.epicfightposture.animation.core.*;
 import dev.nire9734.epicfightposture.animation.registry.RegisteredActionReader;
 import dev.nire9734.epicfightposture.compat.humanoid.client.ModelPartSnapshotAdapter;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.TitleScreen;
+import yesman.epicfight.api.animation.AnimationManager;
 import net.minecraft.client.model.SilverfishModel;
 import net.minecraft.client.model.geom.ModelLayers;
 
 /** Opt-in title-screen client audit; no world creation, network connection or gameplay mutation. */
 final class ClientAssetsProbe {
     private static boolean done;
+    private static String lastStage="";
     private static void log(String line){System.out.println("[EFPI-INTEGRATION] "+line);}
     static void tick(){
         if(done||!Boolean.getBoolean("efpi.integrationClient"))return;
         var mc=Minecraft.getInstance();
-        if(!(mc.screen instanceof TitleScreen)||mc.getOverlay()!=null)return;
+        // Initial screens differ by MC version and fresh-install onboarding. Require the
+        // actual resource/asset boundary, not a particular visual screen class.
+        int registered=AnimationManager.getInstance().getAnimations(a->true).size();
+        String screen=mc.screen==null?"NONE":mc.screen.getClass().getName();
+        String stage="screen="+screen+" overlay="+(mc.getOverlay()!=null)+" registry="+registered+" world="+(mc.level!=null);
+        if(!stage.equals(lastStage)){lastStage=stage;log("CLIENT_WAIT "+stage);}
+        if(mc.screen==null||mc.getOverlay()!=null||mc.level!=null||registered==0)return;
         done=true;
-        log("LIFECYCLE reached=CLIENT titleScreen=true resourceOverlay=false world="+(mc.level!=null));
+        log("LIFECYCLE reached=CLIENT "+stage);
         try{
             // This is an observation epoch, not a server admission generation.
             var capture=RegisteredActionReader.capturePreparationEvidence(1);

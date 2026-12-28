@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: minecraft-client-integration-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   minecraft:
     name: Client ${{ matrix.loader }} (Java ${{ matrix.java }})
@@ -37,7 +37,8 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: 'true'
           GALLIUM_DRIVER: llvmpipe
-        run: python3 tools/run_minecraft_integration.py ${{ matrix.loader }} --client --output integration-evidence --timeout 720
+          ALSOFT_DRIVERS: 'null'
+        run: python3 tools/run_minecraft_integration.py ${{ matrix.loader }} --client --output integration-evidence --timeout 420
       - name: Upload diagnostic evidence (no world or third-party assets)
         if: always()
         uses: actions/upload-artifact@v4
