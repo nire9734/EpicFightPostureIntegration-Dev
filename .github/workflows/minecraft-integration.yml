@@ -1,0 +1,40 @@
+name: Minecraft integration (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: ['4.0.0']
+    paths: ['integration-test/trigger.txt']
+permissions:
+  contents: read
+concurrency:
+  group: minecraft-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  minecraft:
+    name: GameTest ${{ matrix.loader }} (Java ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - loader: forge
+            java: '17'
+          - loader: neoforge
+            java: '21'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Run isolated Minecraft and read-only asset audit
+        run: python3 tools/run_minecraft_integration.py ${{ matrix.loader }} --output integration-evidence --timeout 720
+      - name: Upload diagnostic evidence (no world or third-party assets)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-integration-${{ matrix.loader }}
+          path: integration-evidence/
+          if-no-files-found: warn
+          retention-days: 7

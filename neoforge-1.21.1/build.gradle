@@ -3,6 +3,11 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 
+// Isolate all opt-in build products from normal release output.
+if (project.hasProperty('efpiIntegrationDir')) {
+    layout.buildDirectory.set(new File(project.file(project.property('efpiIntegrationDir')).parentFile, 'build'))
+}
+
 group = project.mod_group_id
 version = project.mod_version
 
@@ -25,6 +30,15 @@ neoForge {
         server {
             server()
             programArgument '--nogui'
+        }
+        if (project.hasProperty('efpiIntegrationDir')) {
+            gameTestServer {
+                type = 'gameTestServer'
+                gameDirectory = project.file(project.property('efpiIntegrationDir'))
+                systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+                jvmArgument '-Xmx2G'
+                jvmArgument '-XX:ActiveProcessorCount=4'
+            }
         }
     }
 
@@ -301,3 +315,14 @@ tasks.withType(JavaCompile).configureEach {
 
 
 
+
+// Opt-in development run only; normal source filters and release artifacts stay unchanged.
+if (project.hasProperty('efpiIntegrationDir')) {
+    sourceSets.main.java.srcDir('../integration-test/common')
+    sourceSets.main.java.srcDir('../integration-test/neoforge')
+    sourceSets.main.java.include('dev/nire9734/epicfightposture/integration/**')
+    sourceSets.main.resources.srcDir(project.file(project.property('efpiIntegrationResources')))
+    tasks.matching { it.name in ['jar', 'publish', 'assemble'] }.configureEach {
+        doFirst { throw new GradleException('Integration-only source set: distribution is disabled') }
+    }
+}

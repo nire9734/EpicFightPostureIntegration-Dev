@@ -6,6 +6,11 @@ plugins {
     id 'org.spongepowered.mixin' version '0.7.+'
 }
 
+// Isolate all opt-in build products from normal release output.
+if (project.hasProperty('efpiIntegrationDir')) {
+    layout.buildDirectory.set(new File(project.file(project.property('efpiIntegrationDir')).parentFile, 'build'))
+}
+
 version = mod_version
 group = mod_group_id
 
@@ -47,6 +52,14 @@ minecraft {
 
         client {}
         server { args '--nogui' }
+        if (project.hasProperty('efpiIntegrationDir')) {
+            gameTestServer {
+                workingDirectory project.file(project.property('efpiIntegrationDir'))
+                property 'forge.enabledGameTestNamespaces', mod_id
+                jvmArg '-Xmx2G'
+                jvmArg '-XX:ActiveProcessorCount=4'
+            }
+        }
     }
 }
 
@@ -206,3 +219,13 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+
+// Opt-in development run only; never add integration tests to ordinary release builds.
+if (project.hasProperty('efpiIntegrationDir')) {
+    sourceSets.main.java.srcDir('../integration-test/common')
+    sourceSets.main.java.srcDir('../integration-test/forge')
+    sourceSets.main.resources.srcDir(project.file(project.property('efpiIntegrationResources')))
+    tasks.matching { it.name in ['jar', 'jarJar', 'publish', 'assemble'] }.configureEach {
+        doFirst { throw new GradleException('Integration-only source set: distribution is disabled') }
+    }
+}
