@@ -9,8 +9,8 @@ import java.util.*;
 /** Finite raw-key geometry witness only. No time interpolation, provider authorization,
  * missing-track guesses, or promotion of an unsupported PoseClip. */
 final class GeometricProbe {
-    private static void log(ActionAssetIndex.Choice c,String line){
-        System.out.println("[EFPI-INTEGRATION] GEOMETRY "+c.action()+" "+c.key().id()+" "+line+" scope=UNKNOWN");
+    private static void log(ModelSnapshot target,ActionAssetIndex.Choice c,String line){
+        System.out.println("[EFPI-INTEGRATION] GEOMETRY "+target.modelId()+" "+c.action()+" "+c.key().id()+" "+line+" scope=UNKNOWN");
     }
     static void run(RegisteredActionReader.PreparationEvidence capture,ModelSnapshot target,ActionAssetIndex.Choice choice,RigMatch match){
         try{
@@ -22,25 +22,27 @@ final class GeometricProbe {
             var map=new TreeMap<String,String>();
             for(var joint:src.model().rig().joints())if(map.put(joint.name(),joint.id())!=null)throw new IllegalArgumentException("duplicate joint name");
             var result=EpicFightCoreClipReader.inspectRawChannels(src.model(),arm.rootJoint,map,choice.victim().stable(),raw);
-            if(result.clip().isEmpty()){log(choice,"RAW PENDING "+result.reason());return;}
+            if(result.clip().isEmpty()){log(target,choice,"RAW PENDING "+result.reason());return;}
             var clip=result.clip().orElseThrow();
+            if(choice.action()!=RigAugmenter.Action.GUARD_BREAK)BindResidualProbe.channels(target.modelId()+" "+choice.key().id(),clip,match);
             if(clip.supported())throw new IllegalStateException("raw audit must not certify temporal contract");
             // Conservative diagnostic demand for every observed raw channel, not a
             // provider's real required-joint contract. One candidate at a time.
             var demands=clip.tracks().keySet().stream().map(id->new RigAugmenter.Required(id,id)).toList();
             var request=new RigAugmenter.Request(choice.action(),choice.key().stable(),src.model(),match,demands);
             var augmentation=RigAugmenter.augment(target,List.of(request));
-            if(augmentation.status()!=RigAugmenter.Status.SUCCESS){log(choice,"AUGMENT "+augmentation.status()+" tracked="+demands.size()+" reason="+augmentation.reason());return;}
+            if(augmentation.status()!=RigAugmenter.Status.SUCCESS){log(target,choice,"AUGMENT "+augmentation.status()+" tracked="+demands.size()+" reason="+augmentation.reason());return;}
             var mesh=MeshSkinner.build(target,augmentation);
-            if(mesh.status()!=MeshSkinner.Status.SUCCESS){log(choice,"MESH "+mesh.status()+" reason="+mesh.reason());return;}
+            if(mesh.status()!=MeshSkinner.Status.SUCCESS){log(target,choice,"MESH "+mesh.status()+" reason="+mesh.reason());return;}
+            if(target.modelId().equals("minecraft:silverfish"))BindResidualProbe.run(target.modelId()+" "+choice.key().id(),src.model().rig(),augmentation.rig().orElseThrow());
             var plan=PoseRetargeter.prepare(request,augmentation,Set.of());
-            if(plan.status()!=PoseRetargeter.Status.SUCCESS){log(choice,"POSE "+plan.status()+" reason="+plan.reason()+" mesh="+mesh.metrics());return;}
-            if(!clip.tracks().keySet().equals(clip.rig().byId().keySet())){log(choice,"RAW PENDING missing complete observed pose");return;}
+            if(plan.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+plan.status()+" reason="+plan.reason()+" mesh="+mesh.metrics());return;}
+            if(!clip.tracks().keySet().equals(clip.rig().byId().keySet())){log(target,choice,"RAW PENDING missing complete observed pose");return;}
             // Exact shared authored/baked raw knots, never PoseClip.sample() or an
             // invented clock/interpolation/missing-track contract.
             SortedSet<Double> shared=new TreeSet<>(clip.tracks().values().iterator().next().keys().stream().map(PoseClip.Key::time).toList());
             for(var track:clip.tracks().values())shared.retainAll(track.keys().stream().map(PoseClip.Key::time).toList());
-            if(shared.isEmpty()){log(choice,"RAW PENDING no complete common raw knot");return;}
+            if(shared.isEmpty()){log(target,choice,"RAW PENDING no complete common raw knot");return;}
             var times=new ArrayList<>(shared);var selected=new TreeSet<>(List.of(times.get(0),times.get(times.size()/2),times.get(times.size()-1)));
             int count=0;double maxDrift=0,maxDirection=0,maxDisplacement=0;
             for(double time:selected){
@@ -56,15 +58,15 @@ final class GeometricProbe {
                     local.put(joint.id(),value);
                 }
                 var pose=PoseRetargeter.transform(plan.plan().orElseThrow(),new Pose(clip.rig(),local));
-                if(pose.status()!=PoseRetargeter.Status.SUCCESS){log(choice,"POSE "+pose.status()+" rawKnot="+time+" priorSamples="+count+" reason="+pose.reason());return;}
+                if(pose.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+pose.status()+" rawKnot="+time+" priorSamples="+count+" reason="+pose.reason());return;}
                 var metrics=pose.metrics().orElseThrow();
                 var deformed=CpuSkinner.deform(mesh.mesh().orElseThrow(),pose.pose().orElseThrow());
                 maxDrift=Math.max(maxDrift,metrics.maxTargetSegmentDrift());
                 maxDirection=Math.max(maxDirection,metrics.meanTransportedDirectionError());
                 maxDisplacement=Math.max(maxDisplacement,deformed.maxDisplacement());count++;
             }
-            log(choice,"RAW_POSE_WITNESS samples="+count+" virtuals="+augmentation.virtuals().size()+" maxTargetSegmentDrift="+maxDrift
+            log(target,choice,"RAW_POSE_WITNESS samples="+count+" virtuals="+augmentation.virtuals().size()+" maxTargetSegmentDrift="+maxDrift
                 +" meanTransportedDirectionErrorMax="+maxDirection+" maxDisplacement="+maxDisplacement+" mesh="+mesh.metrics()+" runtimeClip=NOT_CERTIFIED");
-        }catch(RuntimeException|LinkageError e){log(choice,"PENDING "+e.getClass().getSimpleName()+": "+e.getMessage());}
+        }catch(RuntimeException|LinkageError e){log(target,choice,"PENDING "+e.getClass().getSimpleName()+": "+e.getMessage());}
     }
 }

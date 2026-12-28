@@ -6,6 +6,8 @@ import dev.nire9734.epicfightposture.compat.humanoid.client.ModelPartSnapshotAda
 import net.minecraft.client.Minecraft;
 import yesman.epicfight.api.animation.AnimationManager;
 import net.minecraft.client.model.SilverfishModel;
+import net.minecraft.client.model.IllagerModel;
+import dev.nire9734.epicfightposture.compat.humanoid.client.GenericModelPreparation;
 import net.minecraft.client.model.geom.ModelLayers;
 
 /** Opt-in title-screen client audit; no world creation, network connection or gameplay mutation. */
@@ -32,24 +34,19 @@ final class ClientAssetsProbe {
             for(String line:RegisteredActionReader.preparationDetails(capture,128))log("AUDIT "+line);
             var target=ModelPartSnapshotAdapter.capture(new SilverfishModel<>(mc.getEntityModels().bakeLayer(ModelLayers.SILVERFISH)),
                 "minecraft:silverfish",Evidence.Observation.unknown(new Evidence(Evidence.Origin.UNKNOWN,"client-probe","baked vanilla layer; live renderer variant unverified")),1);
-            var fp=SnapshotFingerprint.of(target);
-            log("MODEL minecraft:silverfish rig="+fp.rig()+" mesh="+fp.mesh()+" joints="+target.rig().joints().size()+" liveRenderer=false");
-            for(var choice:capture.index().choices(RigAugmenter.Action.GUARD_BREAK)){
-                var src=capture.sources().get(choice.victim());if(src==null)continue;
-                var match=RigMatcher.compare(src.model(),target);
-                log("MATCH "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
-                GeometricProbe.run(capture,target,choice,match);
+            var result=inspect(capture,target);
+            // Read the actual existing discovery ownership, not inferred from a mob name.
+            // A baked layer is only geometry evidence and never authorizes attachment.
+            for(String id:java.util.List.of("minecraft:pillager","minecraft:vindicator")){
+                var entry=GenericModelPreparation.entries().get(id);
+                log("CANDIDATE "+id+" staticOwner="+(entry==null?"UNKNOWN":entry.owner())+" state="+(entry==null?"UNKNOWN":entry.state())+" liveOwnership=UNKNOWN");
+                try {
+                    var layer=id.endsWith(":pillager")?ModelLayers.PILLAGER:ModelLayers.VINDICATOR;
+                    var candidate=ModelPartSnapshotAdapter.capture(new IllagerModel<>(mc.getEntityModels().bakeLayer(layer)),id,
+                        GenericModelPreparation.staticVariant("vanilla baked illager layer; live variant unverified"),1);
+                    inspect(capture,candidate);
+                } catch(RuntimeException|LinkageError e){log("CANDIDATE "+id+" PENDING "+e);}
             }
-            for(var action:java.util.List.of(RigAugmenter.Action.EXECUTION,RigAugmenter.Action.ASSASSINATION)){
-                for(var choice:capture.index().choices(action)){
-                    var src=capture.sources().get(choice.victim());if(src==null)continue;
-                    var match=RigMatcher.compare(src.model(),target);
-                    log("MATCH "+action+" "+choice.key().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
-                    GeometricProbe.run(capture,target,choice,match);
-                }
-            }
-            var result=capture.assessWithoutAuthority(target,false);
-            log("ADMISSION status="+result.status()+" composition="+result.composition().isPresent()+" failures="+result.failures());
             boolean all=java.util.Arrays.stream(RigAugmenter.Action.values()).allMatch(a->capture.index().choices(a).stream().anyMatch(c->capture.sources().containsKey(c.victim())&&c.actor().map(capture.sources()::containsKey).orElse(true)));
             log("RESULT registry="+capture.index().assets().size()+" sources="+capture.sources().size()+" threeRaw="+all+" admission="+result.status()+" publication=NOT_AUTHORIZED");
             if(!all||capture.sources().isEmpty())throw new IllegalStateException("Client registry not complete at tested lifecycle");
@@ -59,5 +56,27 @@ final class ClientAssetsProbe {
         }catch(RuntimeException|LinkageError e){
             log("CLIENT_FAILURE "+e);e.printStackTrace();
         }finally{mc.stop();}
+    }
+    private static CommonActionPlanner.Result inspect(RegisteredActionReader.PreparationEvidence capture,ModelSnapshot target){
+            var fp=SnapshotFingerprint.of(target);
+            log("MODEL "+target.modelId()+" rig="+fp.rig()+" mesh="+fp.mesh()+" joints="+target.rig().joints().size()+" liveRenderer=false");
+            for(var choice:capture.index().choices(RigAugmenter.Action.GUARD_BREAK)){
+                var src=capture.sources().get(choice.victim());if(src==null)continue;
+                var match=RigMatcher.compare(src.model(),target);
+                log("MATCH "+target.modelId()+" "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+                GeometricProbe.run(capture,target,choice,match);
+            }
+            for(var action:java.util.List.of(RigAugmenter.Action.EXECUTION,RigAugmenter.Action.ASSASSINATION)){
+                for(var choice:capture.index().choices(action)){
+                    var src=capture.sources().get(choice.victim());if(src==null)continue;
+                    var match=RigMatcher.compare(src.model(),target);
+                    log("MATCH "+target.modelId()+" "+action+" "+choice.key().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+                    GeometricProbe.run(capture,target,choice,match);
+                }
+            }
+            var result=capture.assessWithoutAuthority(target,false);
+            log("ADMISSION "+target.modelId()+" status="+result.status()+" composition="+result.composition().isPresent()+" failures="+result.failures());
+        if(result.composition().isPresent())throw new IllegalStateException("unexpected admission");
+        return result;
     }
 }
