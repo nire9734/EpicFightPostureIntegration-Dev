@@ -74,3 +74,5 @@ I1限定実Client更新（d9f38d6c719960fe1208ef4b205214a8fe849113 / Client CI 5
 
 
 I1実入力限定診断 56e39cfa175ad24704428df1e4a0d670b2d7b064 / Client 52232493866：I1a static model/owner観測 Pillager/Vindicator PROTECTED、Illusioner UNOWNED/PREPARED、live variant/server権威未確認。I3/I4 raw Track動作観測・元Root strict TRS拒否（単一castで説明不能）、I5 3動作PENDING/許可集合空、実CPU動作未到達。I1b/I2/I6–9本番接続・実機・反映は変更なし。Silverfish否定例、Illusioner優先調査候補、既存Patch解除なし。完了保留。[I1](INTEGRATION.1.md)。
+
+I1 affine限定 63b871da493eea5172b15c44de0ab3eb682ec3e8 / Client 52234967811 / Server 52234489880 (85c2911)：I1a 実Client静的取得＋Serverの実Illusioner constructor後のEF Patch NONE確認（spawn前、join/variant/Server権威未証明）。I3/I4 read-only実raw source Bind後FK/skinの0秒等価・限定affine plan、動的scaleで停止、実再生・契約未認定。I5 Illusioner/Silverfish PENDING/allowlist空、Pillager PROTECTED。F3誤対応・F4末端アンカー不足、F7動的CPU未到達。I1b汎用Patch未公開、I2/I6–9本番接続/到達/反映/実機状態変更なし。純処理・実API読取検証と実戦闘を区別。13/41維持、別設計承認待ち。[I1](INTEGRATION.1.md)。
