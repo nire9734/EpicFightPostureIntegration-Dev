@@ -217,5 +217,17 @@ class MeshSkinnerTest {
         var req=new Request(Action.GUARD_BREAK,"terminal",s,RigAugmenterTest.anchors(s,t,Map.of("root","root","a","a"),Set.of()),List.of(new Required("mid","bend")));
         assertEquals(RigAugmenter.Status.PENDING,augmentTerminal(t,List.of(req)).status());
     }
+    @Test void terminalDisconnectedNeighborBoundsAreNotOneSolid(){
+        var raw=terminalBox(true,false,false);
+        var c=new SnapshotCapture("fixture","separate-components",Evidence.Observation.absent(E),0,CoordinateFrame.CANONICAL,E);
+        for(var j:raw.rig().joints())c.joint(j.id(),j.name(),j.parentId().orElse(null),raw.rig().modelBind().get(j.id()),E);
+        c.joint("other","other","root",AffineTransform.IDENTITY,E);
+        var m=raw.mesh().value().orElseThrow();
+        for(var f:m.faces())face(c,f.ownerJoint().value().orElseThrow(),f.indices().stream().map(i->m.vertices().get(i).position()).toList(),1);
+        for(double y:List.of(-2.0,2.0))
+            face(c,"other",List.of(new Vec3(1,y,-.1),new Vec3(2,y,-.1),new Vec3(2,y,.1),new Vec3(1,y,.1)),2);
+        var observed=TerminalGeometry.inspect(c.finish(),"a");
+        assertTrue(observed.independent(),observed.reason());
+    }
 }
 

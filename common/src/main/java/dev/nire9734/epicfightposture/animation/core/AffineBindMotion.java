@@ -69,9 +69,20 @@ final class AffineBindMotion {
     Quaternion delta(Pose pose,String id){
         if(pose.rig()!=rig)throw new IllegalArgumentException("affine source pose identity");
         // B^-1 * L: the native authored delta is bind-post, not pre-bind.
-        var localDelta=Trs.fromMatrix(rig.byId().get(id).localBind().inverse().multiply(pose.local().get(id)));
-        if(localDelta.scale().x()<=0||localDelta.scale().y()<=0||localDelta.scale().z()<=0||localDelta.scale().subtract(Vec3.ONE).length()>(measuredMotion?LOCAL_BUDGET:1e-8))
-            throw new IllegalArgumentException("affine source animated scale not certified: "+id);
+        var local=rig.byId().get(id).localBind().inverse().multiply(pose.local().get(id));
+        if(measuredMotion){
+            // The native interpolated float matrix may include very small
+            // non-orthogonal residuals as well as non-unit scale. Factor it
+            // without rewriting it, require a proper nonsingular orientation,
+            // and bound the actual local linear error against that orientation.
+            var d=factor(local);
+            if(distance(linear(local),d.rotation().rotationMatrix())>LOCAL_BUDGET)
+                throw new IllegalArgumentException("measured affine local motion exceeds budget: "+id);
+        }else{
+            var d=Trs.fromMatrix(local);
+            if(d.scale().subtract(Vec3.ONE).length()>1e-8)
+                throw new IllegalArgumentException("affine source animated scale not certified: "+id);
+        }
         // Actual world-space affine motion. No projected matrices used for FK, positions,
         // inverse bind, skinning or source identity. Extract only proper rotation for transport.
         var motion=pose.model().get(id).multiply(rig.inverseModelBind().get(id));

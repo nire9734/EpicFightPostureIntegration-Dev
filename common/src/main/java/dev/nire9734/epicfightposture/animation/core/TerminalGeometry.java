@@ -82,7 +82,7 @@ public final class TerminalGeometry {
     private static Vec3 key(Vec3 p){return new Vec3(p.x()==0?0:p.x(),p.y()==0?0:p.y(),p.z()==0?0:p.z());}
     private record Component(String owner,List<Integer> faces,Set<Vec3> vertices,Box bounds){}
     private static Observation inspectComponent(ModelSnapshot model,String owner,Component c,List<Component> components){
-        Mesh mesh=model.mesh().orElseThrow();Box b=c.bounds;var faces=c.faces;var vertices=c.vertices;
+        Mesh mesh=model.mesh().value().orElseThrow();Box b=c.bounds;var faces=c.faces;var vertices=c.vertices;
         if(faces.size()!=6||vertices.size()!=8)return pending("not one six-face/eight-corner solid");
         for(int i=0;i<3;i++)if(b.extent(i)<=EPS)return pending("degenerate cross section");
         int longitudinal=0;for(int k=1;k<3;k++)if(b.extent(k)>b.extent(longitudinal))longitudinal=k;
@@ -123,7 +123,7 @@ public final class TerminalGeometry {
             boolean overlap=true;
             for(int k=0;k<3;k++){
                 double lo=k==a?Math.min(half,end[a]):b.lo[k],hi=k==a?Math.max(half,end[a]):b.hi[k];
-                if(Math.min(hi,other.bounds.hi[k])-Math.max(lo,other.bounds.lo[k])<=EPS){overlap=false;break;}
+                if(other.bounds.hi[k]<=lo+EPS||other.bounds.lo[k]>=hi-EPS){overlap=false;break;}
             }
             if(overlap)return new Observation(Optional.of(w),false,"distal component ownership/visibility conflict: "+other.owner);
             // Other shapes of the SAME owner beyond the cut may need to move
