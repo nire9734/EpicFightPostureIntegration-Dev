@@ -1,1 +1,1 @@
-I1 scoped affine source geometry and Illusioner segment evidence
+I1 quantify raw scale source and recovery before pose rejection
