@@ -1,1 +1,1 @@
-I1 real bind residual and illager diagnostics
+I1 real bind single-cast bound and bounded fallback inventory
