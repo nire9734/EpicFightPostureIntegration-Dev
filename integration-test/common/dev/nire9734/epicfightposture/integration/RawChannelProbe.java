@@ -17,6 +17,7 @@ final class RawChannelProbe {
     }
     static void runCaptured(RegisteredActionReader.PreparationEvidence capture,boolean client){
         long generation=capture.index().generation();
+        ProviderProbe.run(capture);
         int inspected=0, resourceAvailable=0, runtimeCanonical=0, resourceCanonical=0, reduced=0;
         for(var e:capture.sources().entrySet()){
             var k=e.getKey();var source=e.getValue();
@@ -39,6 +40,11 @@ final class RawChannelProbe {
                 if(copy==arm||copy.rootJoint==arm.rootJoint)
                     throw new IllegalArgumentException("armature not detached");
                 var detached=new JsonAssetLoader(AnimationManager.getAnimationResourceManager(),a.getLocation()).loadAnimationClip(copy);
+                if(TemporalProbe.hasNonIncreasing(detached)){
+                    // A second independent decode: never normalize or mutate the source used by the raw audit.
+                    var timeCopy=new JsonAssetLoader(AnimationManager.getAnimationResourceManager(),a.getLocation()).loadAnimationClip(arm.deepCopy());
+                    TemporalProbe.run(k.id(),raw,timeCopy,source.rawRig());
+                }
                 var full=RegisteredActionReader.inspectNativeSource(k,generation,copy,detached);
                 if(!source.rawRig().equals(full.rawRig()))throw new IllegalArgumentException("detached bind differs");
                 resourceAvailable++;
