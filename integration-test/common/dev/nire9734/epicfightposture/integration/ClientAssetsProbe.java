@@ -32,6 +32,7 @@ final class ClientAssetsProbe {
             var capture=RegisteredActionReader.capturePreparationEvidence(1);
             for(String line:RegisteredActionReader.preparationSummary(capture.index()))log("AUDIT "+line);
             for(String line:RegisteredActionReader.preparationDetails(capture,128))log("AUDIT "+line);
+            inventoryArmatures(capture);
             var target=ModelPartSnapshotAdapter.capture(new SilverfishModel<>(mc.getEntityModels().bakeLayer(ModelLayers.SILVERFISH)),
                 "minecraft:silverfish",Evidence.Observation.unknown(new Evidence(Evidence.Origin.UNKNOWN,"client-probe","baked vanilla layer; live renderer variant unverified")),1);
             var result=inspect(capture,target,false);
@@ -63,6 +64,40 @@ final class ClientAssetsProbe {
             log("CLIENT_FAILURE "+e);e.printStackTrace();
         }finally{mc.stop();}
     }
+    /** Enumerate actual registered accessor armature identities, never derive action
+     * or reuse permission from names/classes. Dragon is a read-only research target. */
+    private static void inventoryArmatures(RegisteredActionReader.PreparationEvidence capture){
+        var registered=AnimationManager.getInstance().getAnimations(a->true);
+        if(registered.size()>1024){log("ARMATURE_INVENTORY PENDING budget");return;}
+        var dragonChoice=capture.index().choices(RigAugmenter.Action.GUARD_BREAK).stream()
+            .filter(c->c.victim().id().equals("epicfight:dragon/neutralized")).findFirst();
+        if(dragonChoice.isEmpty()){log("DRAGON_INVENTORY PENDING declared guard not resolved");return;}
+        var dragon=AnimationManager.byKey(dragonChoice.orElseThrow().victim().id()).get().getArmature().get();
+        var groups=new java.util.IdentityHashMap<Object,Integer>();
+        int missing=0,resolved=0,dragonAssets=0,dragonRaw=0;
+        var entries=new java.util.ArrayList<>(registered.entrySet());
+        entries.sort(java.util.Comparator.comparing(e->e.getKey().toString()));
+        for(var e:entries){
+            try{
+                var a=e.getValue().get();
+                if(a==null||a.isInvalid()||a.getArmature()==null||a.getArmature().isEmpty()){missing++;continue;}
+                var arm=a.getArmature().get();
+                groups.merge(arm,1,Integer::sum);resolved++;
+                if(arm==dragon){
+                    dragonAssets++;
+                    try{
+                        var clip=a.getAnimationClip();
+                        log("DRAGON_ASSET "+e.getKey()+" class="+a.getClass().getSimpleName()+" tracks="+clip.getJointTransforms().size()+" duration="+clip.getClipTime()+" reuse=UNKNOWN");
+                        dragonRaw++;
+                    }catch(RuntimeException|LinkageError ex){log("DRAGON_ASSET "+e.getKey()+" PENDING "+ex.getClass().getSimpleName());}
+                }
+            }catch(RuntimeException|LinkageError ex){missing++;}
+        }
+        var counts=new java.util.ArrayList<>(groups.values());java.util.Collections.sort(counts);
+        log("ARMATURE_INVENTORY registered="+registered.size()+" resolved="+resolved+" missing="+missing+" distinctIdentity="+groups.size()+" groupCounts="+counts);
+        var source=capture.sources().get(dragonChoice.orElseThrow().victim());
+        log("DRAGON_INVENTORY registeredSameArmature="+dragonAssets+" rawReadable="+dragonRaw+" guardSourceJoints="+(source==null?"UNKNOWN":source.model().rig().joints().size())+" providerReuse=UNKNOWN");
+    }
     private static CommonActionPlanner.Result inspect(RegisteredActionReader.PreparationEvidence capture,ModelSnapshot target,boolean protectedOwner){
             var fp=SnapshotFingerprint.of(target);
             log("MODEL "+target.modelId()+" rig="+fp.rig()+" mesh="+fp.mesh()+" joints="+target.rig().joints().size()+" liveRenderer=false");
@@ -71,7 +106,7 @@ final class ClientAssetsProbe {
                 var match=RigMatcher.compare(src.model(),target);
                 if(target.modelId().equals("minecraft:illusioner")&&choice.victim().id().contains("biped/skill/guard_break1"))
                     SegmentProbe.run(src.model(),target,match);
-                log("MATCH "+target.modelId()+" "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+                log("MATCH "+target.modelId()+" "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList()+" notes="+match.notes());
                 GeometricProbe.run(capture,target,choice,match);
             }
             for(var action:java.util.List.of(RigAugmenter.Action.EXECUTION,RigAugmenter.Action.ASSASSINATION)){
@@ -88,3 +123,4 @@ final class ClientAssetsProbe {
         return result;
     }
 }
+

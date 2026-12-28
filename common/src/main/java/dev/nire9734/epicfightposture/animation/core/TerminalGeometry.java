@@ -3,8 +3,8 @@ package dev.nire9734.epicfightposture.animation.core;
 import java.util.*;
 
 /** A finite observed terminal witness, not an anatomical or action-role certificate.
- * Only an independently owned, rigid, closed rectangular solid with a unique
- * longitudinal axis and a centered proximal pivot is supported initially. */
+ * Finite closed rectangular components; a proximal interior offset is allowed
+ * along the observed longitudinal axis. Other components are checked separately. */
 public final class TerminalGeometry {
     private TerminalGeometry(){}
     private static final double EPS=1e-8;
@@ -28,29 +28,62 @@ public final class TerminalGeometry {
                 ||j.evidence().origin()!=Evidence.Origin.AUTHORED)return pending("not an observed leaf joint");
         if(model.sourceFrame().value().isEmpty()||model.mesh().value().isEmpty())return pending("missing frame or mesh");
         Mesh mesh=model.mesh().value().orElseThrow();
-        if(mesh.evidence().origin()!=Evidence.Origin.AUTHORED||mesh.faces().size()>100000)return pending("mesh evidence or budget");
-        var faces=new ArrayList<Integer>();var vertices=new HashSet<Vec3>();
-        Map<String,Box> boxes=new TreeMap<>();
+        if(mesh.evidence().origin()!=Evidence.Origin.AUTHORED||mesh.faces().size()>8192)return pending("mesh evidence or budget");
+        Map<String,List<Integer>> ownerFaces=new TreeMap<>();
         for(int f=0;f<mesh.faces().size();f++){
             var face=mesh.faces().get(f);
             if(face.ownerJoint().value().isEmpty()||face.ownerJoint().evidence().origin()!=Evidence.Origin.AUTHORED
                     ||face.evidence().origin()!=Evidence.Origin.AUTHORED)return pending("unresolved face ownership");
             String id=face.ownerJoint().value().orElseThrow();
-            Box b=boxes.computeIfAbsent(id,k->new Box());
+            ownerFaces.computeIfAbsent(id,k->new ArrayList<>()).add(f);
             for(int v:face.indices()){
                 var vert=mesh.vertices().get(v);
                 if(vert.evidence().origin()!=Evidence.Origin.AUTHORED)return pending("unobserved vertex");
-                Vec3 pos=vert.position();b.add(pos);
                 if(id.equals(owner)){
                     if(vert.skin().kind()!=Mesh.Skin.Kind.RIGID||vert.skin().evidence().origin()==Evidence.Origin.UNKNOWN
                             ||!vert.skin().influences().get(0).jointId().equals(owner))return pending("non-rigid terminal component");
-                    vertices.add(new Vec3(pos.x()==0?0:pos.x(),pos.y()==0?0:pos.y(),pos.z()==0?0:pos.z()));
                 }
             }
-            if(id.equals(owner))faces.add(f);
         }
-        Box b=boxes.get(owner);
-        if(b==null||faces.size()!=6||vertices.size()!=8)return pending("not one six-face/eight-corner solid");
+        // Connected components by actual shared vertices, not an owner-wide AABB.
+        // Vertex contact is deliberately treated as connected (conservative).
+        List<Component> components=new ArrayList<>();
+        int work=0;
+        for(var entry:ownerFaces.entrySet()){
+            Map<Vec3,List<Integer>> incidence=new HashMap<>();
+            for(int f:entry.getValue())for(int i:mesh.faces().get(f).indices()){
+                if(++work>200000)return pending("terminal component budget");
+                incidence.computeIfAbsent(key(mesh.vertices().get(i).position()),k->new ArrayList<>()).add(f);
+            }
+            Set<Integer> visited=new HashSet<>();
+            Set<Vec3> traversed=new HashSet<>();
+            for(int f:entry.getValue())if(visited.add(f)){
+                List<Integer> group=new ArrayList<>();Set<Vec3> points=new HashSet<>();Box bounds=new Box();
+                Deque<Integer> queue=new ArrayDeque<>();queue.add(f);
+                while(!queue.isEmpty()){
+                    int k=queue.removeFirst();group.add(k);
+                    for(int i:mesh.faces().get(k).indices()){
+                        Vec3 v=key(mesh.vertices().get(i).position());points.add(v);bounds.add(v);
+                        if(traversed.add(v))for(int n:incidence.get(v))if(visited.add(n))queue.add(n);
+                    }
+                }
+                if(components.size()>=128)return pending("terminal component count budget");
+                Collections.sort(group);components.add(new Component(entry.getKey(),group,points,bounds));
+            }
+        }
+        List<Observation> options=new ArrayList<>();
+        for(var c:components)if(c.owner.equals(owner)){
+            var result=inspectComponent(model,owner,c,components);
+            if(result.candidate().isPresent())options.add(result);
+        }
+        if(options.size()!=1)return pending(options.isEmpty()?"no uniquely supported closed elongated component with proximal interior axis":"multiple terminal components");
+        return options.get(0);
+    }
+    private static Vec3 key(Vec3 p){return new Vec3(p.x()==0?0:p.x(),p.y()==0?0:p.y(),p.z()==0?0:p.z());}
+    private record Component(String owner,List<Integer> faces,Set<Vec3> vertices,Box bounds){}
+    private static Observation inspectComponent(ModelSnapshot model,String owner,Component c,List<Component> components){
+        Mesh mesh=model.mesh().orElseThrow();Box b=c.bounds;var faces=c.faces;var vertices=c.vertices;
+        if(faces.size()!=6||vertices.size()!=8)return pending("not one six-face/eight-corner solid");
         for(int i=0;i<3;i++)if(b.extent(i)<=EPS)return pending("degenerate cross section");
         int longitudinal=0;for(int k=1;k<3;k++)if(b.extent(k)>b.extent(longitudinal))longitudinal=k;
         for(int k=0;k<3;k++)if(k!=longitudinal&&b.extent(longitudinal)<2*b.extent(k))return pending("no unique elongated axis");
@@ -68,10 +101,10 @@ public final class TerminalGeometry {
             }
             if(count!=1||!planes.add(plane))return pending("duplicate or ambiguous boundary");
         }
-        Vec3 pivot=rig.modelBind().get(owner).translation();double[] end=new double[3];
+        Vec3 pivot=model.rig().modelBind().get(owner).translation();double[] end=new double[3];
         for(int k=0;k<3;k++){
-            end[k]=b.center(k);
-            if(k!=longitudinal&&Math.abs(axis(pivot,k)-end[k])>EPS)return pending("pivot not centered on cross section");
+            end[k]=axis(pivot,k);
+            if(k!=longitudinal&&(end[k]<=b.lo[k]+EPS||end[k]>=b.hi[k]-EPS))return pending("pivot outside strict cross-section interior");
         }
         int a=longitudinal;double p=axis(pivot,a),span=b.extent(a);
         if(p<b.lo[a]-EPS||p>b.hi[a]+EPS)return pending("pivot outside closed segment");
@@ -82,17 +115,22 @@ public final class TerminalGeometry {
         var solid=SegmentGeometry.witness(model,owner,owner,pivot.add(distal.subtract(pivot).scale(.5)));
         if(solid.isEmpty()||!solid.orElseThrow().faces().equals(faces))return pending("closed convex topology not reproduced");
         Witness w=new Witness(owner,pivot,distal,faces);
-        // Disallow competing independently authored geometry in the distal half.
-        // Bounds overlap is conservative: it does not infer visibility/role.
+        // Per-component bounds eliminate false conflicts due to disconnected
+        // geometry under one owner. Actual overlap of a component is still
+        // unresolved (visibility/role is not encoded in the snapshot).
         double half=(p+end[a])*.5;
-        for(var e:boxes.entrySet())if(!e.getKey().equals(owner)){
+        for(var other:components)if(other!=c){
             boolean overlap=true;
             for(int k=0;k<3;k++){
                 double lo=k==a?Math.min(half,end[a]):b.lo[k],hi=k==a?Math.max(half,end[a]):b.hi[k];
-                if(Math.min(hi,e.getValue().hi[k])-Math.max(lo,e.getValue().lo[k])<=EPS){overlap=false;break;}
+                if(Math.min(hi,other.bounds.hi[k])-Math.max(lo,other.bounds.lo[k])<=EPS){overlap=false;break;}
             }
-            if(overlap)return new Observation(Optional.of(w),false,"distal volume ownership/visibility conflict: "+e.getKey());
+            if(overlap)return new Observation(Optional.of(w),false,"distal component ownership/visibility conflict: "+other.owner);
+            // Other shapes of the SAME owner beyond the cut may need to move
+            // together. Do not split an unknown compound terminal role.
+            if(other.owner.equals(owner)&&(end[a]>p?other.bounds.hi[a]>half+EPS:other.bounds.lo[a]<half-EPS))
+                return new Observation(Optional.of(w),false,"same-owner distal component role unresolved");
         }
-        return new Observation(Optional.of(w),true,"closed rectangular cross section, unique axis/proximal end, independent distal bounds; role not certified");
+        return new Observation(Optional.of(w),true,"closed rectangular component, unique longitudinal axis, proximal interior pivot, separated distal components; role not certified");
     }
 }

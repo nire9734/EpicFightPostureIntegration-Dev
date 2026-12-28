@@ -243,5 +243,29 @@ class RigMatcherTest {
         assertTrue(node(m.sourceNodes(),"spine").candidates().contains("body"));
         assertEquals(m,RigMatcher.compare(source,target));
     }
+    private static ModelSnapshot observedGraph(String prefix,boolean deep,double scale){
+        var c=new SnapshotCapture("fixture",prefix,Evidence.Observation.absent(E),0,CoordinateFrame.CANONICAL,E);
+        c.joint(prefix+"0","renamed",null,AffineTransform.IDENTITY,E);
+        String parent=prefix+"0";
+        if(deep)for(int i=0;i<2;i++){
+            String id=prefix+"helper"+i;c.joint(id,"renamed",parent,AffineTransform.IDENTITY,E);parent=id;
+        }
+        // Arbitrary asymmetric multi-direction branches; no names or bilateral pairing.
+        List<Vec3> pivots=List.of(new Vec3(2,0,1),new Vec3(-1,0,3),new Vec3(0,2,-1));
+        for(int i=0;i<pivots.size();i++){
+            String id=prefix+(i+1);Vec3 q=pivots.get(i).scale(scale);
+            c.joint(id,"renamed",parent,AffineTransform.translation(q),E);
+            double d=.2*scale;
+            MeshSkinnerTest.face(c,id,List.of(q.add(new Vec3(0,-d,-d)),q.add(new Vec3(0,d,-d)),q.add(new Vec3(0,d,d)),q.add(new Vec3(0,-d,d))),1);
+            MeshSkinnerTest.face(c,id,List.of(q.add(new Vec3(0,-d,-d)),q.add(new Vec3(d,-d,-d)),q.add(new Vec3(d,d,-d)),q.add(new Vec3(0,d,-d))),1);
+        }
+        return c.finish();
+    }
+    @Test void globalGraphCertifiesOnlyStableOwnedSegments(){
+        var a=observedGraph("a",true,1);var b=observedGraph("b",false,2);
+        var m=RigMatcher.compare(a,b);
+        assertEquals(Map.of("a0","b0","a1","b1","a2","b2","a3","b3"),mapping(m));
+        assertEquals(m,RigMatcher.compare(a,b));assertTrue(m.notes().stream().anyMatch(x->x.contains("exhausted=false")));
+    }
 }
 

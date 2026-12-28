@@ -1,1 +1,1 @@
-I1 global segment candidates and independent terminal geometry/scale audit
+I1 global graph constraints, component witnesses and bounded affine motion audit

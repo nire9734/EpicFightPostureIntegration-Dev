@@ -66,6 +66,8 @@ public final class RigMatcher {
         final List<String> ids,roots;
         final Set<String> management=new HashSet<>(),owned=new HashSet<>();
         final Map<String,Bounds> shape=new HashMap<>();
+        final Map<String,Set<Vec3>> samples=new HashMap<>();
+        final Map<String,Integer> faceCounts=new HashMap<>();
         final Map<String,Integer> descendants=new HashMap<>();
         final Map<String,Vec3> normalized=new HashMap<>();
         final boolean ownershipComplete,managementConflict;
@@ -83,9 +85,11 @@ public final class RigMatcher {
                     if(face.ownerJoint().value().isEmpty()||!known(face.ownerJoint().evidence())){complete=false;continue;}
                     String id=face.ownerJoint().value().orElseThrow();owned.add(id);
                     Bounds b=shape.computeIfAbsent(id,k->new Bounds());
+                    faceCounts.merge(id,1,Integer::sum);
+                    var points=samples.computeIfAbsent(id,k->new HashSet<>());
                     for(int index:face.indices()){
                         Mesh.Vertex v=mesh.vertices().get(index);
-                        if(!known(v.evidence()))complete=false;else b.add(v.position());
+                        if(!known(v.evidence()))complete=false;else {b.add(v.position());if(points.size()<=64)points.add(v.position());}
                     }
                 }
                 for(Mesh.Vertex v:mesh.vertices()){
@@ -212,7 +216,7 @@ public final class RigMatcher {
         }
         record Hypothesis(String source,String target,double cost,String evidence){}
         void global(){
-            notes.add("global segment hypothesis route: hierarchy depth mismatch; no candidate promoted by similarity");
+            notes.add("global segment hypothesis route: hierarchy depth mismatch; bounded graph search and independent geometry certificate");
             if((long)s.count()*t.count()>20000||!s.allKnown()||!t.allKnown()){
                 pendingAll("global segment evidence or budget unresolved");return;
             }
@@ -248,17 +252,151 @@ public final class RigMatcher {
                 candidates.add(new Hypothesis(a,b,cost,"side="+sa+" pivot="+delta+" region="+box+
                         " direction="+orientation+" length="+len+" shape="+shape+" descendants="+ancestry));
             }
-            // User of this result must establish injectivity, ancestor consistency and
-            // role/visibility from independent evidence; no local or global guess is bound.
+            resolveGlobal(candidates,se,te);
+        }
+        // Maximum-weight partial injective assignment with pairwise graph constraints.
+        // The upper bound deliberately ignores future penalties; it cannot prune a
+        // near-optimal alternative. A second pass collects ALL near-optimal choices.
+        // Fixed structural-work budgets make exhaustion independent of machine speed.
+        private static final int GRAPH_ROWS=48, GRAPH_EDGES=384, GRAPH_STATES=160000, GRAPH_CHECKS=3000000;
+        private static final double GRAPH_MARGIN=.035;
+        class GlobalSearch {
+            final List<String> rows;
+            final Map<String,List<Hypothesis>> bySource=new TreeMap<>();
+            final Map<String,Set<String>> choices=new TreeMap<>();
+            final Set<String> unmatched=new TreeSet<>(),used=new HashSet<>();
+            final List<Hypothesis> picked=new ArrayList<>();
+            final Map<String,Map<String,Integer>> sa,ta;
+            final Bounds se,te;
+            final double[] upper;
+            double best=0;
+            int states,checks;
+            boolean exhausted;
+            final long deadline=System.nanoTime()+2_000_000_000L;
+            GlobalSearch(List<Hypothesis> edges,Bounds se,Bounds te){
+                this.se=se;this.te=te;
+                sa=s.count()<=GRAPH_ROWS?ancestors(s):Map.of();ta=t.count()<=GRAPH_ROWS?ancestors(t):Map.of();
+                for(String id:s.ids)if(!sn.containsKey(id))bySource.put(id,new ArrayList<>());
+                for(var h:edges)bySource.get(h.source).add(h);
+                for(var list:bySource.values())list.sort(Comparator.comparingDouble(Hypothesis::cost).thenComparing(Hypothesis::target));
+                rows=bySource.keySet().stream().sorted(Comparator.comparingInt((String id)->bySource.get(id).size()).thenComparing(id->id)).toList();
+                upper=new double[rows.size()+1];
+                for(int i=rows.size()-1;i>=0;i--)upper[i]=upper[i+1]+bySource.get(rows.get(i)).stream().mapToDouble(this::reward).max().orElse(0);
+                exhausted=rows.size()>GRAPH_ROWS||t.count()>GRAPH_ROWS||edges.size()>GRAPH_EDGES;
+            }
+            double reward(Hypothesis h){return Math.max(0,1-h.cost);}
+            // relation -1: a ancestor b; +1 reversed; 0 unrelated. Flattening
+            // carries a penalty, while reversed ancestors or opposing spatial
+            // chords are hard contradictions. Neither imposes a body plan.
+            int relation(Map<String,Map<String,Integer>> a,String x,String y){
+                return a.get(y).containsKey(x)?-1:a.get(x).containsKey(y)?1:0;
+            }
+            double penalty(Hypothesis a,Hypothesis b){
+                int r=relation(sa,a.source,b.source),q=relation(ta,a.target,b.target);
+                if(r*q<0)return Double.POSITIVE_INFINITY;
+                Vec3 x=bodyPoint(se,s.point(a.source)).subtract(bodyPoint(se,s.point(b.source)));
+                Vec3 y=bodyPoint(te,t.point(a.target)).subtract(bodyPoint(te,t.point(b.target)));
+                double v=0;
+                if(x.length()>.06&&y.length()>.06){
+                    double dot=x.normalized().dot(y.normalized());
+                    if(dot<-.25)return Double.POSITIVE_INFINITY;
+                    v=.07*(1-dot)+.04*Math.abs(x.length()-y.length());
+                }
+                return v+(r==q?0:.08);
+            }
+            void search(int i,double score,boolean collect){
+                if(exhausted)return;
+                if(++states>GRAPH_STATES||checks>GRAPH_CHECKS||((states&1023)==0&&System.nanoTime()>deadline)){exhausted=true;return;}
+                if(score+upper[i]+1e-12<best-(collect?GRAPH_MARGIN:0))return;
+                if(i==rows.size()){
+                    if(!collect){best=Math.max(best,score);return;}
+                    if(score+1e-12<best-GRAPH_MARGIN)return;
+                    Set<String> seen=new HashSet<>();
+                    for(var h:picked){seen.add(h.source);choices.computeIfAbsent(h.source,k->new TreeSet<>()).add(h.target);}
+                    for(String id:rows)if(!seen.contains(id))unmatched.add(id);
+                    return;
+                }
+                String row=rows.get(i);
+                for(var h:bySource.get(row)){
+                    if(reward(h)<=0||!used.add(h.target))continue;
+                    double penalty=0;
+                    for(var p:picked){
+                        if(++checks>GRAPH_CHECKS){exhausted=true;break;}
+                        penalty+=penalty(h,p);
+                        if(!Double.isFinite(penalty))break;
+                    }
+                    if(!exhausted&&Double.isFinite(penalty)){
+                        picked.add(h);search(i+1,score+reward(h)-penalty,collect);picked.remove(picked.size()-1);
+                    }
+                    used.remove(h.target);
+                    if(exhausted)return;
+                }
+                search(i+1,score,collect);
+            }
+        }
+        Map<String,Map<String,Integer>> ancestors(View v){
+            Map<String,Map<String,Integer>> result=new HashMap<>();
+            for(String id:v.ids){
+                Map<String,Integer> a=new HashMap<>();int d=1;
+                for(String p=v.parent(id);p!=null;p=v.parent(p))a.put(p,d++);
+                result.put(id,a);
+            }
+            return result;
+        }
+        // Independent tight geometry + authored bind evidence; near-optimal
+        // stability alone does NOT certify a pair. This initial certificate is
+        // intentionally restricted to near-isometric observed owned shapes.
+        boolean certificate(Hypothesis h,Bounds se,Bounds te){
+            if(s.roots.size()!=1||t.roots.size()!=1||!s.ownershipComplete||!t.ownershipComplete||!s.shape.containsKey(h.source)||!t.shape.containsKey(h.target))return false;
+            var a=s.rig.byId().get(h.source);var b=t.rig.byId().get(h.target);
+            if(a.evidence().origin()!=Evidence.Origin.AUTHORED||b.evidence().origin()!=Evidence.Origin.AUTHORED||a.role()!=b.role())return false;
+            if(bodyPoint(se,s.point(h.source)).subtract(bodyPoint(te,t.point(h.target))).length()>.02)return false;
+            double sd=se.extent().orElseThrow().length(),td=te.extent().orElseThrow().length();
+            Vec3 x=s.shape.get(h.source).extent().orElseThrow().scale(1/sd),y=t.shape.get(h.target).extent().orElseThrow().scale(1/td);
+            if(x.length()<=ZERO||y.length()<=ZERO||x.subtract(y).length()>.02*Math.max(x.length(),y.length()))return false;
+            var sv=s.samples.get(h.source);var tv=t.samples.get(h.target);
+            if(sv.size()>64||sv.size()<4||sv.size()!=tv.size()||!s.faceCounts.get(h.source).equals(t.faceCounts.get(h.target)))return false;
+            // Compare actual owned surface samples relative to the pivot, not
+            // just extents. Bound both directed Hausdorff distances.
+            var sx=sv.stream().map(v->v.subtract(s.point(h.source)).scale(1/sd)).toList();
+            var tx=tv.stream().map(v->v.subtract(t.point(h.target)).scale(1/td)).toList();
+            double tol=.02*Math.max(x.length(),y.length());
+            if(sx.stream().anyMatch(v->tx.stream().noneMatch(w->v.subtract(w).length()<=tol))||
+               tx.stream().anyMatch(v->sx.stream().noneMatch(w->v.subtract(w).length()<=tol)))return false;
+            try{
+                var ar=Trs.fromMatrix(s.rig.modelBind().get(h.source)).rotation();
+                var br=Trs.fromMatrix(t.rig.modelBind().get(h.target)).rotation();
+                for(Vec3 axis:List.of(new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1)))if(ar.rotate(axis).dot(br.rotate(axis))<.999)return false;
+                Vec3 av=direction(s,h.source),bv=direction(t,h.target);
+                return av.length()>ZERO&&bv.length()>ZERO&&av.dot(bv)>.99;
+            }catch(IllegalArgumentException ex){return false;}
+        }
+        void resolveGlobal(List<Hypothesis> candidates,Bounds se,Bounds te){
+            var g=new GlobalSearch(candidates,se,te);
+            if(!g.exhausted){g.search(0,0,false);if(!g.exhausted)g.search(0,0,true);}
+            notes.add("global assignment candidates="+candidates.size()+" rows="+g.rows.size()+" states="+g.states+" pairChecks="+g.checks+" exhausted="+g.exhausted+" best="+(g.exhausted?"UNKNOWN":g.best)+" margin="+GRAPH_MARGIN);
+            // No partial optimized result escapes after any budget exhaustion.
+            // First collect stable candidates supported by independent geometry,
+            // then require consistent ancestry with every other certified pair.
+            var certified=new ArrayList<Hypothesis>();
+            if(!g.exhausted)for(var h:candidates){
+                if(g.choices.getOrDefault(h.source,Set.of()).equals(Set.of(h.target))&&!g.unmatched.contains(h.source)&&certificate(h,se,te))certified.add(h);
+            }
+            var conflict=new HashSet<Hypothesis>();
+            for(var a:certified)for(var b:certified)if(a!=b&&g.relation(g.sa,a.source,b.source)!=g.relation(g.ta,a.target,b.target)){conflict.add(a);conflict.add(b);}
+            for(var h:certified)if(!conflict.contains(h))pair(new Branch(h.source,List.of()),new Branch(h.target,List.of()),false,OptionalDouble.of(g.reward(h)),
+                    List.of("all near-optimal partial assignments; independently authored owned geometry, frame and direction; certified ancestry",h.evidence));
             for(String id:s.ids)if(!sn.containsKey(id)){
                 var cs=candidates.stream().filter(x->x.source.equals(id)).sorted(Comparator.comparingDouble(Hypothesis::cost).thenComparing(Hypothesis::target)).toList();
-                sn.put(id,new Node(id,cs.isEmpty()?State.UNKNOWN:State.AMBIGUOUS,cs.stream().map(Hypothesis::target).toList(),true,
-                        cs.isEmpty()?"no spatial segment evidence":"global hypotheses only: "+cs.stream().map(x->x.target+" "+x.evidence).toList()));
+                Set<String> optimal=g.choices.getOrDefault(id,Set.of());
+                State state=cs.isEmpty()?State.UNKNOWN:g.exhausted?State.AMBIGUOUS:optimal.isEmpty()?State.CONFLICT:optimal.size()==1&&!g.unmatched.contains(id)?State.INFERRED:State.AMBIGUOUS;
+                sn.put(id,new Node(id,state,cs.stream().map(Hypothesis::target).toList(),true,"global hypotheses; nearOptimal="+optimal+" unmatched="+g.unmatched.contains(id)+" exhausted="+g.exhausted+"; "+cs.stream().map(x->x.target+" "+x.evidence).toList()));
             }
             for(String id:t.ids)if(!tn.containsKey(id)){
                 var cs=candidates.stream().filter(x->x.target.equals(id)).sorted(Comparator.comparingDouble(Hypothesis::cost).thenComparing(Hypothesis::source)).toList();
-                tn.put(id,new Node(id,cs.isEmpty()?State.UNKNOWN:State.AMBIGUOUS,cs.stream().map(Hypothesis::source).toList(),true,
-                        "global segment evidence; role/ancestry not certified"));
+                var opt=g.choices.entrySet().stream().filter(e->e.getValue().contains(id)).map(Map.Entry::getKey).toList();
+                State state=cs.isEmpty()?State.UNKNOWN:g.exhausted?State.AMBIGUOUS:opt.isEmpty()?State.CONFLICT:opt.size()==1&&!g.unmatched.contains(opt.get(0))&&g.choices.get(opt.get(0)).size()==1?State.INFERRED:State.AMBIGUOUS;
+                tn.put(id,new Node(id,state,cs.stream().map(Hypothesis::source).toList(),true,"global alternatives="+opt+" exhausted="+g.exhausted+"; role/ancestry not certified"));
             }
         }
         void identity(){
@@ -427,7 +565,7 @@ public final class RigMatcher {
             if(total.isEmpty())notes.add("total unavailable: missing comparable component or unresolved correspondence");
             return new RigMatch(sf,tf,exact,scale,sl,tl,pairs,h,p,r,c,total,notes);
         }
-        static boolean unresolved(Node n){return n.state()==State.UNKNOWN||n.state()==State.AMBIGUOUS;}
+        static boolean unresolved(Node n){return n.state()==State.UNKNOWN||n.state()==State.AMBIGUOUS||n.state()==State.INFERRED||n.state()==State.CONFLICT;}
     }
     private static String nearest(View v,String id,Set<String> matched){while(id!=null&&!matched.contains(id))id=v.parent(id);return id;}
     private static Component component(List<Double> values,int possible,String reason){

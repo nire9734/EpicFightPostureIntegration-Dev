@@ -241,4 +241,21 @@ class PoseRetargeterTest {
         raw.put("a",root.multiply(new Trs(Vec3.ZERO,Quaternion.IDENTITY,new Vec3(1.01,1.01,1.01)).matrix()));
         assertNotEquals(PoseRetargeter.Status.SUCCESS,PoseRetargeter.transform(p,new Pose(s.rig(),raw)).status());
     }
+    @Test void measuredAffineMotionIsOptInAndBounded(){
+        var root=new AffineTransform(1,4e-7,0,0,0,1,0,0,0,0,1,0);
+        var s=nativeFixture(root);var t=chain("t",2,1);
+        var req=request(s,anchors(s,t,chainMap(),Set.of()),List.of());
+        var aug=RigAugmenter.augment(t,List.of(req));
+        var p=PoseRetargeter.prepareMeasuredBindPostAffine(req,aug,Set.of()).plan().orElseThrow();
+        var strict=affinePrepare(s,t).plan().orElseThrow();
+        var raw=new LinkedHashMap<>(Pose.bind(s.rig()).local());
+        raw.put("a",root.multiply(new Trs(Vec3.ZERO,Quaternion.axisAngle(new Vec3(0,0,1),.4),new Vec3(1+8e-7,1,1-3e-7)).matrix()));
+        var pose=new Pose(s.rig(),raw);
+        assertNotEquals(PoseRetargeter.Status.SUCCESS,PoseRetargeter.transform(strict,pose).status());
+        assertEquals(PoseRetargeter.Status.SUCCESS,PoseRetargeter.transform(p,pose).status());
+        assertEquals(raw,pose.local());
+        raw.put("a",root.multiply(new Trs(Vec3.ZERO,Quaternion.IDENTITY,new Vec3(1.001,1,1)).matrix()));
+        assertNotEquals(PoseRetargeter.Status.SUCCESS,PoseRetargeter.transform(p,new Pose(s.rig(),raw)).status());
+    }
 }
+

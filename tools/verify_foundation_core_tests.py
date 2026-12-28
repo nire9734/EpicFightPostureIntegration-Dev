@@ -4,7 +4,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 PACKAGE = "dev.nire9734.epicfightposture.animation.core."
-MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 19, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 21, "PoseRetargetInputTest": 2, "PoseClipTest": 13, "PoseClipInputTest": 2, "EpicFightCoreClipReaderTest": 2, "MeshSkinnerTest": 17, "MeshSkinnerInputTest": 2, "CommonActionPlannerTest": 15, "RegisteredActionInputTest": 9, "FoundationIntegrationTest": 11, "FoundationIntegrationInputTest": 2, "GenericArmatureIntegrationTest": 10, "LocalRigAdmissionTest": 10, "GenericPatchContractTest": 10}
+MINIMUM = {"CoreMathTest": 10, "CoreRigPoseTest": 10, "CoreMeshEvidenceTest": 7, "SnapshotCaptureTest": 7, "ModelPartSnapshotInputTest": 2, "ProviderSnapshotInputTest": 2, "RigMatcherTest": 20, "RigMatchInputTest": 3, "RigAugmenterTest": 13, "RigAugmentInputTest": 2, "PoseRetargeterTest": 22, "PoseRetargetInputTest": 2, "PoseClipTest": 13, "PoseClipInputTest": 2, "EpicFightCoreClipReaderTest": 2, "MeshSkinnerTest": 17, "MeshSkinnerInputTest": 2, "CommonActionPlannerTest": 15, "RegisteredActionInputTest": 9, "FoundationIntegrationTest": 11, "FoundationIntegrationInputTest": 2, "GenericArmatureIntegrationTest": 10, "LocalRigAdmissionTest": 10, "GenericPatchContractTest": 10}
 
 def verify(directory):
     reports = list(Path(directory).glob("TEST-*.xml"))

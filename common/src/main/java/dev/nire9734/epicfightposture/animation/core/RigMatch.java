@@ -7,7 +7,7 @@ public record RigMatch(SnapshotFingerprint source, SnapshotFingerprint target,
                        boolean exactRig, Scale scale, List<Node> sourceNodes,List<Node> targetNodes,
                        List<Pair> mapping, Component hierarchy,Component position,Component ratio,
                        Component coverage, OptionalDouble total, List<String> notes) {
-    public enum State { MATCHED, SOURCE_ONLY, TARGET_ONLY, AMBIGUOUS, UNKNOWN, MANAGEMENT_ROOT }
+    public enum State { MATCHED, SOURCE_ONLY, TARGET_ONLY, AMBIGUOUS, INFERRED, CONFLICT, UNKNOWN, MANAGEMENT_ROOT }
     public enum ScaleKind { MESH_AABB, RIG_AABB, UNKNOWN }
     public record Scale(ScaleKind kind,OptionalDouble sourceDiagonal,OptionalDouble targetDiagonal,String reason) {
         public Scale { Objects.requireNonNull(kind);Objects.requireNonNull(sourceDiagonal);Objects.requireNonNull(targetDiagonal);Objects.requireNonNull(reason); }
@@ -37,3 +37,4 @@ public record RigMatch(SnapshotFingerprint source, SnapshotFingerprint target,
         Objects.requireNonNull(coverage);Objects.requireNonNull(total);notes=List.copyOf(notes);
     }
 }
+

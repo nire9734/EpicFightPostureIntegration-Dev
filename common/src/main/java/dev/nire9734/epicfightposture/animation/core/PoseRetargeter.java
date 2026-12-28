@@ -97,7 +97,7 @@ public final class PoseRetargeter {
     /** Reuse F4's validation with this action's demands, then check the common rig still represents
      * the same physical insertions. Explicit passive IDs must remain at bind in each sample. */
     public static Preparation prepare(RigAugmenter.Request request,RigAugmenter.Result common,Set<String> passiveSource){
-        try {return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),false)),"single-sample plan, not clip admission");}
+        try {return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),false,false)),"single-sample plan, not clip admission");}
         catch(Stop s){return new Preparation(s.status,Optional.empty(),s.getMessage());}
         catch(IllegalArgumentException|ArithmeticException e){return new Preparation(Status.REJECTED,Optional.empty(),String.valueOf(e.getMessage()));}
     }
@@ -108,11 +108,21 @@ public final class PoseRetargeter {
         if(strict.status()==Status.SUCCESS)return strict;
         try {
             if(!request.source().provider().equals("epicfight"))throw new IllegalArgumentException("affine source requires captured EF bind");
-            return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),true)),"bounded source affine bind-post geometry only");
+            return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),true,false)),"bounded source affine bind-post geometry only");
         }catch(Stop s){return new Preparation(s.status,Optional.empty(),s.getMessage());}
         catch(IllegalArgumentException|ArithmeticException e){return new Preparation(Status.REJECTED,Optional.empty(),String.valueOf(e.getMessage()));}
     }
-    private static Plan build(RigAugmenter.Request req,RigAugmenter.Result common,Set<String> passive,boolean affine){
+    /** Explicit measured near-similarity source motion, for read-only diagnostics
+     * only. Full source affine FK stays authoritative; every sample must satisfy
+     * both local and accumulated world distortion budgets. Not a clip contract. */
+    public static Preparation prepareMeasuredBindPostAffine(RigAugmenter.Request request,RigAugmenter.Result common,Set<String> passiveSource){
+        try {
+            if(!request.source().provider().equals("epicfight"))throw new IllegalArgumentException("measured affine source requires captured EF bind");
+            return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),true,true)),"measured source affine motion diagnostic only");
+        }catch(Stop s){return new Preparation(s.status,Optional.empty(),s.getMessage());}
+        catch(IllegalArgumentException|ArithmeticException e){return new Preparation(Status.REJECTED,Optional.empty(),String.valueOf(e.getMessage()));}
+    }
+    private static Plan build(RigAugmenter.Request req,RigAugmenter.Result common,Set<String> passive,boolean affine,boolean measuredMotion){
         pending(common.status()==RigAugmenter.Status.SUCCESS,"common rig unresolved");
         ModelSnapshot raw=common.original();Rig s=req.source().rig(),t=common.rig().orElseThrow(),original=raw.rig();
         pending(req.source().sourceFrame().value().isPresent()&&raw.sourceFrame().value().isPresent(),"unknown coordinate frame");
@@ -184,7 +194,7 @@ public final class PoseRetargeter {
         AffineBindMotion affineSource=null;
         if(affine){
             pending(virtuals.isEmpty(),"affine source virtual orientation contract unresolved");
-            affineSource=new AffineBindMotion(s);
+            affineSource=new AffineBindMotion(s,measuredMotion);
         }else for(var j:s.joints()){uniform(j.localBind());uniform(s.modelBind().get(j.id()));}
         for(var j:t.joints()){
             pending(j.evidence().origin()!=Evidence.Origin.UNKNOWN,"unknown target bind");
@@ -210,7 +220,7 @@ public final class PoseRetargeter {
             pending(distal.size()==1,"virtual source distal axis not unique");
             bases.put(e.getKey(),basis(s,raw,e.getKey(),v,distal.get(0).sourceBind()));
         }
-        boolean identity=s.joints().equals(t.joints())&&m.size()==s.joints().size()
+        boolean identity=!measuredMotion&&s.joints().equals(t.joints())&&m.size()==s.joints().size()
                 &&m.entrySet().stream().allMatch(e->e.getKey().equals(e.getValue()));
         return new Plan(s,t,m,passive,bases,anchors,roots,ss,ts,identity,affineSource);
     }

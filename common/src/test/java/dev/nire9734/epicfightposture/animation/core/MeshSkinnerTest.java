@@ -207,7 +207,8 @@ class MeshSkinnerTest {
     @Test void terminalWitnessRejectsOpenCompetingAndOffAxis(){
         assertFalse(TerminalGeometry.inspect(terminalBox(false,false,true),"a").independent());
         assertFalse(TerminalGeometry.inspect(terminalBox(true,true,true),"a").independent());
-        assertFalse(TerminalGeometry.inspect(terminalBox(true,false,false),"a").independent());
+        var offset=TerminalGeometry.inspect(terminalBox(true,false,false),"a");
+        assertTrue(offset.independent(),offset.reason());assertEquals(new Vec3(2,.1,0),offset.candidate().orElseThrow().end());
         var valid=TerminalGeometry.inspect(terminalBox(true,false,true),"a");assertTrue(valid.independent(),valid.reason());
     }
     @Test void terminalAmbiguousSourceNotPromoted(){

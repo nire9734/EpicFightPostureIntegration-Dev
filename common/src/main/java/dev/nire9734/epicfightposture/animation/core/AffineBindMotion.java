@@ -14,10 +14,16 @@ final class AffineBindMotion {
     private static final double NUMERIC=1e-10;
     record Factor(Quaternion rotation,AffineTransform remainder,double scale,double distortion,double reconstruction){}
     private final Rig rig;
+    private final boolean measuredMotion;
+    // Separate opt-in diagnostic budget: local scale error <= 16 float eps,
+    // cumulative WORLD deformation <= 2e-5 (dimensionless Frobenius norm).
+    // This never rewrites the input delta or the source FK.
+    static final double MOTION_BUDGET=2e-5;
     private final Map<String,Double> budget=new HashMap<>();
     private final Map<String,Factor> factors=new HashMap<>();
-    AffineBindMotion(Rig rig){
-        this.rig=rig;
+    AffineBindMotion(Rig rig){this(rig,false);}
+    AffineBindMotion(Rig rig,boolean measuredMotion){
+        this.rig=rig;this.measuredMotion=measuredMotion;
         Map<String,Double> upper=new HashMap<>(),lower=new HashMap<>();
         for(String id:rig.parentFirst()){
             var j=rig.byId().get(id);
@@ -64,14 +70,15 @@ final class AffineBindMotion {
         if(pose.rig()!=rig)throw new IllegalArgumentException("affine source pose identity");
         // B^-1 * L: the native authored delta is bind-post, not pre-bind.
         var localDelta=Trs.fromMatrix(rig.byId().get(id).localBind().inverse().multiply(pose.local().get(id)));
-        if(localDelta.scale().subtract(Vec3.ONE).length()>1e-8)
+        if(localDelta.scale().x()<=0||localDelta.scale().y()<=0||localDelta.scale().z()<=0||localDelta.scale().subtract(Vec3.ONE).length()>(measuredMotion?LOCAL_BUDGET:1e-8))
             throw new IllegalArgumentException("affine source animated scale not certified: "+id);
         // Actual world-space affine motion. No projected matrices used for FK, positions,
         // inverse bind, skinning or source identity. Extract only proper rotation for transport.
         var motion=pose.model().get(id).multiply(rig.inverseModelBind().get(id));
         Factor f=factor(motion);
         double b=budget.get(id);
-        if(f.distortion()>b||Math.abs(f.scale()-1)>b)
+        // Actual accumulated world motion, not an assumption about authored intent.
+        if(measuredMotion?distance(linear(motion),f.rotation().rotationMatrix())>MOTION_BUDGET:f.distortion()>b||Math.abs(f.scale()-1)>b)
             throw new IllegalArgumentException("affine source dynamic residual exceeds propagated budget: "+id);
         return f.rotation();
     }
@@ -82,3 +89,4 @@ final class AffineBindMotion {
         return Math.hypot(Math.hypot(a.columnX().subtract(b.columnX()).length(),a.columnY().subtract(b.columnY()).length()),a.columnZ().subtract(b.columnZ()).length());
     }
 }
+

@@ -37,7 +37,7 @@ final class GeometricProbe {
             if(target.modelId().equals("minecraft:silverfish"))BindResidualProbe.run(target.modelId()+" "+choice.key().id(),src.model().rig(),augmentation.rig().orElseThrow());
             var strict=PoseRetargeter.prepare(request,augmentation,Set.of());
             var plan=clip.convention()==PoseClip.Convention.BIND_POST_DELTA?
-                PoseRetargeter.prepareBindPostAffine(request,augmentation,Set.of()):strict;
+                PoseRetargeter.prepareMeasuredBindPostAffine(request,augmentation,Set.of()):strict;
             log(target,choice,"PLAN_COMPARE strict="+strict.status()+" affine="+plan.status()+" affineUsed="+plan.plan().map(PoseRetargeter.Plan::usesAffineSource).orElse(false)+" reason="+plan.reason());
             if(plan.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+plan.status()+" reason="+plan.reason()+" mesh="+mesh.metrics());return;}
             if(!clip.tracks().keySet().equals(clip.rig().byId().keySet())){log(target,choice,"RAW PENDING missing complete observed pose");return;}
@@ -66,8 +66,8 @@ final class GeometricProbe {
                     log(target,choice,"RAW_SCALE_SUMMARY time="+time+" worst="+worst+" rawDeviation="+maxRaw+" recoveredDeviation="+maxRecovered+" spread="+maxSpread+" recoveryDifference="+maxRecoveryDifference);
                 }
             }
-            if(plan.plan().orElseThrow().usesAffineSource())ScaleSensitivityProbe.run(src.model(),arm,raw,target,match);
-            int count=0;double maxDrift=0,maxDirection=0,maxDisplacement=0,maxNative=0,maxInverse=0,maxSkin=0,maxNormal=0,maxArea=0;
+            if(plan.plan().orElseThrow().usesAffineSource())ScaleSensitivityProbe.run(src.model(),arm,raw,target,match,plan.plan().orElseThrow(),mesh.mesh().orElseThrow());
+            int count=0;double maxScaleTarget=0,maxScaleNormal=0,maxDrift=0,maxDirection=0,maxDisplacement=0,maxNative=0,maxInverse=0,maxSkin=0,maxNormal=0,maxArea=0;
             for(double time:selected){
                 var local=new LinkedHashMap<String,AffineTransform>();
                 for(var joint:clip.rig().joints()){
@@ -102,6 +102,26 @@ final class GeometricProbe {
                 if(pose.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+pose.status()+" rawKnot="+time+" priorSamples="+count+" reason="+pose.reason());return;}
                 var metrics=pose.metrics().orElseThrow();
                 var deformed=CpuSkinner.deform(mesh.mesh().orElseThrow(),pose.pose().orElseThrow());
+                if(plan.plan().orElseThrow().usesAffineSource()){
+                    var noScale=new LinkedHashMap<String,AffineTransform>();
+                    for(var joint:clip.rig().joints()){
+                        var k=clip.tracks().get(joint.id()).keys().stream().filter(v->v.time()==time).findFirst().orElseThrow();
+                        var d=k.right();
+                        noScale.put(joint.id(),joint.localBind().multiply(new Trs(d.translation(),d.rotation(),Vec3.ONE).matrix()));
+                    }
+                    var alternative=PoseRetargeter.transform(plan.plan().orElseThrow(),new Pose(clip.rig(),noScale));
+                    if(alternative.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"MOTION_COMPARE PENDING "+alternative.reason());return;}
+                    var comparison=CpuSkinner.deform(mesh.mesh().orElseThrow(),alternative.pose().orElseThrow());
+                    for(int j=0;j<comparison.vertices().size();j++){
+                        var x=deformed.vertices().get(j);var y=comparison.vertices().get(j);
+                        maxScaleTarget=Math.max(maxScaleTarget,x.position().subtract(y.position()).length());
+                        if(x.normal().value().isPresent()&&y.normal().value().isPresent())
+                            maxScaleNormal=Math.max(maxScaleNormal,x.normal().value().orElseThrow().subtract(y.normal().value().orElseThrow()).length());
+                    }
+                    // A finite observable *target* distortion bound, not a runtime or visual-quality certificate.
+                    if(maxScaleTarget>2e-5||maxScaleNormal>2e-5){log(target,choice,"MOTION_COMPARE PENDING target error budget position="+maxScaleTarget+" normal="+maxScaleNormal);return;}
+                    log(target,choice,"MOTION_COMPARE exactKnot="+time+" targetPosition="+maxScaleTarget+" targetNormal="+maxScaleNormal+" runtime=NOT_CERTIFIED");
+                }
                 maxDrift=Math.max(maxDrift,metrics.maxTargetSegmentDrift());
                 maxDirection=Math.max(maxDirection,metrics.meanTransportedDirectionError());
                 maxDisplacement=Math.max(maxDisplacement,deformed.maxDisplacement());
