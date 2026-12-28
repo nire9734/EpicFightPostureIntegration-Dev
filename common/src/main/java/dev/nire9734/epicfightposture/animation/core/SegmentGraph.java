@@ -1,0 +1,163 @@
+package dev.nire9734.epicfightposture.animation.core;
+
+import java.util.*;
+
+/** Diagnostic F3 graph of observed skin support, not an anatomical label or an
+ * admission certificate. Surface area quadrature distributes each triangle's
+ * area to its corners; weights split that mass between influencing joints.
+ * Unknown support is explicit and is never guessed from a joint name. */
+public final class SegmentGraph {
+    private SegmentGraph() {}
+    public enum State { CONFIRMED_GEOMETRY, INFERRED, AMBIGUOUS, CONFLICT, UNKNOWN }
+    public record Budget(int joints,int vertices,int corners,int groups,int comparisons) {
+        public Budget { if(joints<1||vertices<1||corners<1||groups<1||comparisons<1)throw new IllegalArgumentException("invalid budget"); }
+        public static Budget diagnostic(){return new Budget(128,20000,100000,384,30000);}
+    }
+    public record Frame(Vec3 center,double diagonal) {
+        Vec3 normalize(Vec3 p){return p.subtract(center).scale(1/diagonal);}
+    }
+    public record Region(List<String> chain,List<Integer> vertices,Vec3 center,Vec3 extent,
+                         double areaMass,double mixedMass,int fullySupported) {
+        public Region {chain=List.copyOf(chain);vertices=List.copyOf(vertices);}
+    }
+    public record Graph(ModelSnapshot snapshot,SnapshotFingerprint fingerprint,Optional<Frame> frame,
+                        List<Region> regions,int unsupportedJoints,double unknownArea,double inferredRigidArea,boolean complete,String reason) {
+        public Graph {regions=List.copyOf(regions);}
+    }
+    public record Candidate(Region source,Region target,double cost,State state,String reason) {}
+    public record Search(Graph source,Graph target,List<Candidate> candidates,int comparisons,boolean exhausted,String reason) {
+        public Search {candidates=List.copyOf(candidates);}
+    }
+    private static final double EPS=1e-8;
+    private static boolean known(Evidence e){return e.origin()==Evidence.Origin.AUTHORED;}
+    private static final class Bounds {
+        Vec3 lo,hi;
+        void add(Vec3 p){lo=lo==null?p:new Vec3(Math.min(lo.x(),p.x()),Math.min(lo.y(),p.y()),Math.min(lo.z(),p.z()));
+            hi=hi==null?p:new Vec3(Math.max(hi.x(),p.x()),Math.max(hi.y(),p.y()),Math.max(hi.z(),p.z()));}
+        Vec3 extent(){return hi.subtract(lo);}
+        Vec3 center(){return lo.add(hi).scale(.5);}
+    }
+    private static Graph pending(ModelSnapshot s,String why){return new Graph(s,SnapshotFingerprint.of(s),Optional.empty(),List.of(),s.rig().joints().size(),0,0,false,why);}
+    public static Graph extract(ModelSnapshot s,Budget b){
+        Objects.requireNonNull(s);Objects.requireNonNull(b);
+        var mesh=s.mesh().value().orElse(null);
+        if(mesh==null||!known(s.mesh().evidence())||!known(mesh.evidence())||s.sourceFrame().value().isEmpty()||!known(s.sourceFrame().evidence()))return pending(s,"unobserved mesh or canonical frame");
+        if(s.rig().joints().size()>b.joints||mesh.vertices().size()>b.vertices)return pending(s,"graph input budget");
+        long corners=0;for(var f:mesh.faces())if((corners+=f.indices().size())>b.corners)return pending(s,"corner budget");
+        long influences=0;for(var v:mesh.vertices())if((influences+=v.skin().influences().size())>b.corners)return pending(s,"influence budget");
+        try{
+            var area=new double[mesh.vertices().size()];double unknown=0,inferred=0;
+            var owners=new String[area.length];var ownerConflict=new boolean[area.length];
+            for(var f:mesh.faces()){
+                String owner=known(f.evidence())&&known(f.ownerJoint().evidence())?f.ownerJoint().value().orElse(null):null;
+                for(int i:f.indices()){
+                    if(owner==null||owners[i]!=null&&!owners[i].equals(owner))ownerConflict[i]=true;
+                    else owners[i]=owner;
+                }
+                int a=f.indices().get(0);
+                for(int k=1;k+1<f.indices().size();k++){
+                    int c=f.indices().get(k),d=f.indices().get(k+1);
+                    double ar=mesh.vertices().get(c).position().subtract(mesh.vertices().get(a).position()).cross(mesh.vertices().get(d).position().subtract(mesh.vertices().get(a).position())).length()/2;
+                    if(!known(f.evidence())){unknown+=ar;continue;}
+                    for(int i:new int[]{a,c,d})area[i]+=ar/3;
+                }
+            }
+            var bounds=new Bounds();var support=new TreeMap<String,Map<Integer,Double>>();
+            for(int i=0;i<area.length;i++)if(area[i]>0){
+                var v=mesh.vertices().get(i);bounds.add(v.position());
+                boolean inferredRigid=v.skin().evidence().origin()==Evidence.Origin.INFERRED&&v.skin().kind()==Mesh.Skin.Kind.RIGID
+                    &&!ownerConflict[i]&&Objects.equals(owners[i],v.skin().influences().get(0).jointId());
+                if(!known(v.evidence())||(!known(v.skin().evidence())&&!inferredRigid)||v.skin().influences().isEmpty()){unknown+=area[i];continue;}
+                if(inferredRigid)inferred+=area[i];
+                double sum=v.skin().influences().stream().mapToDouble(Mesh.Influence::weight).sum();
+                for(var w:v.skin().influences())if(w.weight()>0){
+                    var j=s.rig().byId().get(w.jointId());
+                    if(j.role()==Rig.Role.MANAGEMENT_ROOT||!known(j.evidence())){unknown+=area[i]*w.weight()/sum;continue;}
+                    support.computeIfAbsent(w.jointId(),x->new TreeMap<>()).put(i,w.weight()/sum);
+                }
+            }
+            if(bounds.lo==null||bounds.extent().length()<=EPS)return pending(s,"empty surface");
+            var frame=new Frame(bounds.center(),bounds.extent().length());
+            var regions=new ArrayList<Region>();
+            // A contiguous path may include an unsupported intermediary; branching
+            // paths are not collapsed and there is no arbitrary joint subset search.
+            for(String leaf:support.keySet()){
+                List<String> chain=new ArrayList<>();String id=leaf;int n=0;
+                while(id!=null&&n++<4){
+                    chain.add(0,id);
+                    if(support.containsKey(id)){
+                        if(regions.size()>=b.groups)return pending(s,"chain group budget");
+                        var combined=new TreeMap<Integer,Double>();
+                        for(String joint:chain)for(var e:support.getOrDefault(joint,Map.of()).entrySet())combined.merge(e.getKey(),e.getValue(),Double::sum);
+                        var rb=new Bounds();Vec3 center=Vec3.ZERO;double mass=0,mixed=0;int full=0;
+                        for(var e:combined.entrySet()){
+                            int i=e.getKey();double weight=e.getValue(),m=area[i]*weight;Vec3 p=mesh.vertices().get(i).position();
+                            rb.add(p);mass+=m;center=center.add(p.scale(m));
+                            if(weight>=1-1e-6)full++;else mixed+=m;
+                        }
+                        if(mass>0)regions.add(new Region(chain,new ArrayList<>(combined.keySet()),center.scale(1/mass),rb.extent(),mass,mixed,full));
+                    }
+                    String parent=s.rig().byId().get(id).parentId().orElse(null);
+                    if(parent!=null&&(s.rig().children().get(parent).size()!=1||s.rig().byId().get(parent).role()==Rig.Role.MANAGEMENT_ROOT))break;
+                    id=parent;
+                }
+            }
+            return new Graph(s,SnapshotFingerprint.of(s),Optional.of(frame),regions,s.rig().joints().size()-support.size(),unknown,inferred,unknown==0,"authored weights or corroborated rigid part inference; visibility and semantic role unverified");
+        }catch(IllegalArgumentException|ArithmeticException ex){return pending(s,"nonfinite geometry: "+ex.getMessage());}
+    }
+    private static double cost(Graph a,Region x,Graph b,Region y){
+        var af=a.frame.orElseThrow();var bf=b.frame.orElseThrow();
+        return af.normalize(x.center).subtract(bf.normalize(y.center)).length()
+            +x.extent.scale(1/af.diagonal).subtract(y.extent.scale(1/bf.diagonal)).length()
+            +Math.abs(x.areaMass/(af.diagonal*af.diagonal)-y.areaMass/(bf.diagonal*bf.diagonal));
+    }
+    private static boolean sameSupport(Graph a,Region x,Graph b,Region y){
+        // Strict numerical identity of the entire normalized point set, independent
+        // of corner/triangle multiplicity. Never a tolerance for visual quality.
+        if(!a.complete||!b.complete||x.fullySupported!=x.vertices.size()||y.fullySupported!=y.vertices.size()
+                ||x.vertices.size()>128||y.vertices.size()>128||x.vertices.size()<3||y.vertices.size()<3)return false;
+        var av=normalized(a,x);var bv=normalized(b,y);
+        if(av.size()<3||bv.size()<3)return false;
+        Vec3 p=av.get(0),q=av.get(1);
+        if(av.stream().noneMatch(v->q.subtract(p).cross(v.subtract(p)).length()>EPS))return false;
+        return av.stream().allMatch(v->bv.stream().anyMatch(w->v.subtract(w).length()<=EPS))
+            &&bv.stream().allMatch(v->av.stream().anyMatch(w->v.subtract(w).length()<=EPS));
+    }
+    private static List<Vec3> normalized(Graph g,Region r){
+        var mesh=g.snapshot.mesh().value().orElseThrow();
+        return r.vertices.stream().map(i->g.frame.orElseThrow().normalize(mesh.vertices().get(i).position())).distinct().toList();
+    }
+    public static Search compare(Graph a,Graph b,Budget budget){
+        if(a.frame.isEmpty()||b.frame.isEmpty())return new Search(a,b,List.of(),0,true,"graph unavailable");
+        long count=(long)a.regions.size()*b.regions.stream().filter(r->r.chain.size()==1).count();
+        if(count>budget.comparisons)return new Search(a,b,List.of(),0,true,"comparison budget");
+        var result=new ArrayList<Candidate>();int checks=0;long pointChecks=0;
+        for(var y:b.regions)if(y.chain.size()==1){
+            var row=new ArrayList<Candidate>();
+            for(var x:a.regions){
+                checks++;double c=cost(a,x,b,y);
+                boolean exact=false;
+                if(c<=EPS&&x.vertices.size()<=128&&y.vertices.size()<=128){
+                    pointChecks+=2L*x.vertices.size()*y.vertices.size();
+                    if(pointChecks>2_000_000)return new Search(a,b,List.of(),checks,true,"point comparison budget");
+                    exact=sameSupport(a,x,b,y);
+                }
+                row.add(new Candidate(x,y,c,exact?State.CONFIRMED_GEOMETRY:State.INFERRED,"area-weighted support location/extent/mass; no role proof"));
+            }
+            row.sort(Comparator.comparingDouble(Candidate::cost).thenComparing(c->String.join("\u0001",c.source.chain)));
+            long exact=row.stream().filter(c->c.state==State.CONFIRMED_GEOMETRY).count();
+            for(int i=0;i<Math.min(3,row.size());i++){
+                var c=row.get(i);State state=c.state;
+                if(exact>1||i>0&&Math.abs(c.cost-row.get(i-1).cost)<=EPS||i+1<row.size()&&Math.abs(c.cost-row.get(i+1).cost)<=EPS)state=State.AMBIGUOUS;
+                result.add(new Candidate(c.source,c.target,c.cost,state,c.reason));
+            }
+        }
+        // Do not allow one source path to be certified for several target regions.
+        var conflicts=new HashSet<Integer>();
+        for(int i=0;i<result.size();i++)if(result.get(i).state==State.CONFIRMED_GEOMETRY)
+            for(int j=i+1;j<result.size();j++)if(result.get(j).state==State.CONFIRMED_GEOMETRY
+                    &&!Collections.disjoint(result.get(i).source.chain,result.get(j).source.chain)){conflicts.add(i);conflicts.add(j);}
+        for(int i:conflicts){var c=result.get(i);result.set(i,new Candidate(c.source,c.target,c.cost,State.CONFLICT,"overlapping source paths"));}
+        return new Search(a,b,result,checks,false,"bounded partial hypotheses, no forced assignment or runtime certification");
+    }
+}

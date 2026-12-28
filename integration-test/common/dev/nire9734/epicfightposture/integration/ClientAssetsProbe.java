@@ -45,6 +45,7 @@ final class ClientAssetsProbe {
 
             var target=ModelPartSnapshotAdapter.capture(new SilverfishModel<>(mc.getEntityModels().bakeLayer(ModelLayers.SILVERFISH)),
                 "minecraft:silverfish",Evidence.Observation.unknown(new Evidence(Evidence.Origin.UNKNOWN,"client-probe","baked vanilla layer; live renderer variant unverified")),1);
+            BasicPositiveProbe.run(capture,target,true);
             var result=inspect(capture,target,false);
             // Read the actual existing discovery ownership, not inferred from a mob name.
             // A baked layer is only geometry evidence and never authorizes attachment.
@@ -62,6 +63,7 @@ final class ClientAssetsProbe {
             if(illusioner==null||illusioner.snapshot().isEmpty())log("PRIMARY minecraft:illusioner PENDING snapshot unavailable");
             else{
                 log("PRIMARY minecraft:illusioner staticOwner="+illusioner.owner()+" liveOwnership=UNKNOWN");
+                BasicPositiveProbe.run(capture,illusioner.snapshot().orElseThrow(),true);
                 inspect(capture,illusioner.snapshot().orElseThrow(),illusioner.owner()!=dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNOWNED);
             }
             boolean all=java.util.Arrays.stream(RigAugmenter.Action.values()).allMatch(a->capture.index().choices(a).stream().anyMatch(c->capture.sources().containsKey(c.victim())&&c.actor().map(capture.sources()::containsKey).orElse(true)));

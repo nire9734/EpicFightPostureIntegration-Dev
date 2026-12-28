@@ -11,6 +11,9 @@ import java.util.*;
 final class BasicPositiveProbe {
     private static void log(String s){System.out.println("[EFPI-INTEGRATION] BASIC "+s);}
     static void run(RegisteredActionReader.PreparationEvidence capture,ModelSnapshot target){
+        run(capture,target,false);
+    }
+    static void run(RegisteredActionReader.PreparationEvidence capture,ModelSnapshot target,boolean segmentOnly){
         var before=SnapshotFingerprint.of(target);
         log("MODEL "+before+" joints="+target.rig().joints().size()+" vertices="+target.mesh().value().orElseThrow().vertices().size());
         for(var j:target.rig().joints())log("TARGET_JOINT "+j.id()+" name="+j.name()+" bind="+target.rig().modelBind().get(j.id()).translation());
@@ -18,6 +21,7 @@ final class BasicPositiveProbe {
             int raw=0,mapped=0,augmented=0,meshed=0,posed=0;
             for(var choice:capture.index().choices(action)){
                 String label=action+" "+choice.key().stable();
+                if(segmentOnly&&action!=RigAugmenter.Action.GUARD_BREAK)continue;
                 try{
                     var src=capture.sources().get(choice.victim());
                     if(src==null){log(label+" SOURCE PENDING absent");continue;}
@@ -41,12 +45,16 @@ final class BasicPositiveProbe {
                     for(var pair:match.mapping())log(label+" PAIR "+pair);
                     // Compute native reference independently even if target matching fails.
                     var samples=new LinkedHashMap<Double,Pose>();
+                    var segmentSamples=new ArrayList<SegmentMotion.Sample>();
                     if(clip.tracks().keySet().equals(clip.rig().byId().keySet())){
                         var shared=new TreeSet<Double>(clip.tracks().values().iterator().next().keys().stream().map(PoseClip.Key::time).toList());
                         for(var tr:clip.tracks().values())shared.retainAll(tr.keys().stream().map(PoseClip.Key::time).toList());
                         if(!shared.isEmpty()){
                             var times=new ArrayList<>(shared);
-                            for(double time:new TreeSet<>(List.of(times.get(0),times.get(times.size()/2),times.get(times.size()-1)))){
+                            // Up to 9 exact common knots; no assumed interpolation or event contract.
+                            var selected=new TreeSet<Double>();
+                            for(int i=0;i<Math.min(9,times.size());i++)selected.add(times.get((int)((long)i*(times.size()-1)/Math.max(1,Math.min(9,times.size())-1))));
+                            for(double time:selected){
                                 var local=new LinkedHashMap<String,AffineTransform>();
                                 var nativePose=new yesman.epicfight.api.animation.Pose();
                                 for(var j:clip.rig().joints()){
@@ -72,10 +80,12 @@ final class BasicPositiveProbe {
                                 }
                                 log(label+" REFERENCE time="+time+" nativeFk="+fk+" nativeSkin="+skin+" commonKnots="+shared.size()+" scope=RAW");
                                 if(Math.max(fk,skin)>2e-5)throw new IllegalStateException("native reference mismatch");
-                                samples.put(time,pose);
+                                samples.put(time,pose);segmentSamples.add(new SegmentMotion.Sample(time,pose,Math.max(fk,skin)));
                             }
                         }
                     }
+                    SegmentDiagnostic.run(label,source,target,segmentSamples);
+                    if(segmentOnly)continue;
                     var demand=clip.tracks().keySet().stream().map(id->new RigAugmenter.Required(id,id)).toList();
                     if(demand.stream().allMatch(d->match.mapping().stream().anyMatch(p->p.sourceId().equals(d.sourceId()))))mapped++;
                     var request=new RigAugmenter.Request(action,choice.key().stable(),source,match,demand);
@@ -104,6 +114,7 @@ final class BasicPositiveProbe {
             }
             log("SUMMARY "+action+" raw="+raw+" allMapped="+mapped+" augmented="+augmented+" mesh="+meshed+" allSelectedPoses="+posed+" admission=PENDING");
         }
+        if(segmentOnly){if(!before.equals(SnapshotFingerprint.of(target)))throw new IllegalStateException("snapshot mutated");return;}
         var decision=capture.assessWithoutAuthority(target,false);
         log("ADMISSION status="+decision.status()+" composition="+decision.composition().isPresent()+" failures="+decision.failures()+" nativeOwnershipUnchanged=true");
         if(decision.composition().isPresent()||!before.equals(SnapshotFingerprint.of(target)))throw new IllegalStateException("diagnostic isolation violated");

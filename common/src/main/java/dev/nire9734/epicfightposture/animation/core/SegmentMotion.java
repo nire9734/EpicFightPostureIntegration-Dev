@@ -1,0 +1,118 @@
+package dev.nire9734.epicfightposture.animation.core;
+
+import java.util.*;
+
+/** F4/F5/F9 finite diagnostic evidence. A nonrigid distance witness rejects
+ * ONLY the proposed single rigid carrier, never the mob or all augmentation.
+ * No candidate is promoted to runtime admission. */
+public final class SegmentMotion {
+    private SegmentMotion() {}
+    public enum Status { PENDING, RIGID_WITNESS, REJECT_RIGID, PREVIEW }
+    public record Sample(double time,Pose pose,double matrixUncertainty) {
+        public Sample { Vec3.finite(time); Objects.requireNonNull(pose);if(!Double.isFinite(matrixUncertainty)||matrixUncertainty<0)throw new IllegalArgumentException("invalid matrix uncertainty"); }
+    }
+    public record Result(Status status,int samples,int fullVertices,long distanceChecks,double maxDistanceChange,
+                         double maxCarrierResidual,int targetSamples,double maxTargetDisplacement,double maxBindError,
+                         double maxTargetReferenceError,String anchor,String reason) {}
+    private static Result pending(String why){return new Result(Status.PENDING,0,0,0,0,0,0,0,0,0,"UNKNOWN",why);}
+    private static final double EPS=1e-8;
+    private static final int MAX_SAMPLES=64,MAX_POINTS=64,MAX_VERTICES=20000;
+    private static final long MAX_WORK=2_000_000;
+    static double residual(AffineTransform a,AffineTransform b){
+        return Math.max(a.translation().subtract(b.translation()).length(),Math.max(a.columnX().subtract(b.columnX()).length(),
+                Math.max(a.columnY().subtract(b.columnY()).length(),a.columnZ().subtract(b.columnZ()).length())));
+    }
+    private static boolean rigid(AffineTransform a){
+        var x=a.columnX();var y=a.columnY();var z=a.columnZ();
+        return Math.abs(x.length()-1)<=EPS&&Math.abs(y.length()-1)<=EPS&&Math.abs(z.length()-1)<=EPS
+            &&Math.abs(x.dot(y))<=EPS&&Math.abs(x.dot(z))<=EPS&&Math.abs(y.dot(z))<=EPS&&Math.abs(x.cross(y).dot(z)-1)<=EPS;
+    }
+    private static boolean rootTranslation(Pose p){
+        for(String id:p.rig().roots()){
+            if(p.local().get(id).translation().subtract(p.rig().byId().get(id).localBind().translation()).length()>EPS)return true;
+        }
+        return false;
+    }
+    private static boolean full(Mesh.Vertex v,List<String> chain){
+        return v.skin().influences().stream().filter(w->chain.contains(w.jointId())).mapToDouble(Mesh.Influence::weight).sum()>=1-1e-6;
+    }
+    public static Result evaluate(SegmentGraph.Search search,SegmentGraph.Candidate c,List<Sample> samples){
+        if(search.exhausted()||!search.candidates().contains(c)||samples.size()<2||samples.size()>MAX_SAMPLES)return pending("candidate or sample budget");
+        var sg=search.source();var tg=search.target();var sm=sg.snapshot().mesh().value().orElseThrow();var tm=tg.snapshot().mesh().value().orElseThrow();
+        if(!sg.fingerprint().equals(SnapshotFingerprint.of(sg.snapshot()))||!tg.fingerprint().equals(SnapshotFingerprint.of(tg.snapshot())))return pending("stale graph");
+        if(sm.vertices().size()>MAX_VERTICES||tm.vertices().size()>MAX_VERTICES)return pending("skin budget");
+        double last=Double.NEGATIVE_INFINITY;
+        for(var s:samples){if(s.pose.rig()!=sm.rig()||s.time<=last)return pending("pose identity or time order");last=s.time;}
+        try{
+            var full=c.source().vertices().stream().filter(i->full(sm.vertices().get(i),c.source().chain())).toList();
+            if(full.size()<2)return pending("insufficient exclusively supported points");
+            // Deterministic even coverage of input vertex order; rejection needs
+            // only one genuine distance contradiction, acceptance needs all points.
+            var points=new ArrayList<Integer>();
+            int n=Math.min(MAX_POINTS,full.size());
+            for(int i=0;i<n;i++)points.add(full.get((int)((long)i*(full.size()-1)/(n-1))));
+            long work=(long)samples.size()*(sm.vertices().size()+tm.vertices().size()+n*n);
+            if(work>MAX_WORK)return pending("motion work budget");
+            String carrier=c.source().chain().get(0),target=c.target().chain().get(0);
+            var anchor=TerminalGeometry.inspect(tg.snapshot(),target);
+            String anchorReason=anchor.independent()?"INDEPENDENT_TERMINAL_WITNESS":anchor.reason();
+            double change=0,carrierError=0,maxTarget=0,bindError=0,targetReference=0;
+            long checks=0;int targetSamples=0;boolean allRigid=true,rootUnknown=false;
+            double numeric=EPS*Math.max(1,sg.frame().orElseThrow().diagonal());
+            double maxPosition=sm.vertices().stream().mapToDouble(v->v.position().length()).max().orElse(0);
+            double comparisonBound=2*samples.stream().mapToDouble(Sample::matrixUncertainty).max().orElse(0)*(1+Math.sqrt(3)*maxPosition);
+            double distanceBound=numeric+comparisonBound;
+            // A pairwise distance change is a counterexample to a single rigid
+            // carrier regardless of orientation or translation. This is not a
+            // clinical/visual quality threshold; it is a strict numerical test.
+            var sourceSkins=new ArrayList<CpuSkinner.Result>();
+            for(var s:samples){
+                var actual=CpuSkinner.deform(sm,s.pose);sourceSkins.add(actual);
+                var motion=s.pose.model().get(carrier).multiply(sm.rig().inverseModelBind().get(carrier));
+                allRigid&=rigid(motion);rootUnknown|=rootTranslation(s.pose);
+                for(int i:full)carrierError=Math.max(carrierError,motion.transformPoint(sm.vertices().get(i).position()).subtract(actual.vertices().get(i).position()).length());
+                for(int i=0;i<n;i++)for(int j=i+1;j<n;j++){
+                    int a=points.get(i),b=points.get(j);checks++;
+                    double d0=sm.vertices().get(a).position().subtract(sm.vertices().get(b).position()).length();
+                    double d1=actual.vertices().get(a).position().subtract(actual.vertices().get(b).position()).length();
+                    change=Math.max(change,Math.abs(d1-d0));
+                }
+            }
+            if(change>distanceBound)return new Result(Status.REJECT_RIGID,samples.size(),full.size(),checks,change,carrierError,0,0,0,0,anchorReason,"observed pair distance changes; rigid compression contradicted above observed matrix comparison bound="+distanceBound+"; extra articulation unresolved");
+            if(!allRigid||carrierError>numeric||full.size()!=c.source().vertices().size())return new Result(Status.PENDING,samples.size(),full.size(),checks,change,carrierError,0,0,0,0,anchorReason,"mixed external support or nonrigid/uncertain carrier");
+            if(c.state()!=SegmentGraph.State.CONFIRMED_GEOMETRY||rootUnknown||!tm.rig().children().get(target).isEmpty()
+                ||tm.rig().roots().contains(target)||c.target().fullySupported()!=c.target().vertices().size())
+                return new Result(Status.RIGID_WITNESS,samples.size(),full.size(),checks,change,carrierError,0,0,0,0,anchorReason,"finite rigid carrier only; geometry, leaf independence or root motion unresolved");
+            // Strict independent, geometrically identical leaf only. Transport
+            // conjugates the observed carrier through the measured common frame,
+            // not through added joint rotations. No entity or pair motion.
+            var sf=sg.frame().orElseThrow();var tf=tg.frame().orElseThrow();
+            double scale=tf.diagonal()/sf.diagonal();
+            var similarity=AffineTransform.fromColumns(new Vec3(scale,0,0),new Vec3(0,scale,0),new Vec3(0,0,scale),tf.center().subtract(sf.center().scale(scale)));
+            var bind=CpuSkinner.deform(tm,Pose.bind(tm.rig()));
+            for(int i=0;i<tm.vertices().size();i++)bindError=Math.max(bindError,bind.vertices().get(i).position().subtract(tm.vertices().get(i).position()).length());
+            if(bindError>EPS*Math.max(1,tf.diagonal()))return pending("target bind preservation");
+            var indices=new TreeMap<Integer,Integer>();
+            for(int ti:c.target().vertices()){
+                Vec3 p=similarity.inverse().transformPoint(tm.vertices().get(ti).position());
+                int si=full.stream().min(Comparator.comparingDouble(i->sm.vertices().get(i).position().subtract(p).length())).orElseThrow();
+                if(sm.vertices().get(si).position().subtract(p).length()>numeric)return pending("point correspondence stale");
+                indices.put(ti,si);
+            }
+            for(int k=0;k<samples.size();k++){
+                var s=samples.get(k);var motion=s.pose.model().get(carrier).multiply(sm.rig().inverseModelBind().get(carrier));
+                var transported=similarity.multiply(motion).multiply(similarity.inverse());
+                var model=new LinkedHashMap<>(tm.rig().modelBind());model.put(target,transported.multiply(model.get(target)));
+                var posed=CpuSkinner.deform(tm,Pose.fromModel(tm.rig(),model));
+                for(int i=0;i<tm.vertices().size();i++){
+                    Vec3 p=posed.vertices().get(i).position();
+                    if(indices.containsKey(i))targetReference=Math.max(targetReference,p.subtract(similarity.transformPoint(sourceSkins.get(k).vertices().get(indices.get(i)).position())).length());
+                    else if(p.subtract(bind.vertices().get(i).position()).length()>EPS*Math.max(1,tf.diagonal()))return pending("unrelated target region moved");
+                }
+                maxTarget=Math.max(maxTarget,posed.maxDisplacement());targetSamples++;
+            }
+            if(targetReference>EPS*Math.max(1,tf.diagonal()))return pending("transported reference mismatch");
+            return new Result(Status.PREVIEW,samples.size(),full.size(),checks,change,carrierError,targetSamples,maxTarget,bindError,targetReference,anchorReason,"isolated leaf raw-knot CPU preview; no whole rig/clip/admission");
+        }catch(IllegalArgumentException|ArithmeticException e){return pending("unresolved geometry or motion: "+e.getMessage());}
+    }
+}
