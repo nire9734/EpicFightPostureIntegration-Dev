@@ -115,6 +115,88 @@ public final class SegmentMotion {
             return new Result(Status.PREVIEW,samples.size(),full.size(),checks,change,carrierError,targetSamples,maxTarget,bindError,targetReference,anchorReason,"isolated leaf raw-knot CPU preview; no whole rig/clip/admission");
         }catch(IllegalArgumentException|ArithmeticException e){return pending("unresolved geometry or motion: "+e.getMessage());}
     }
+    /** Conditional finite ablation: retain all other animated local transforms,
+     * and separately animate this joint alone from Bind. The difference between
+     * the two displacement vectors measures context dependence, not an additive
+     * decomposition of skinning or proof of a permanently passive joint. */
+    public record Contribution(String joint,int samples,int directVertices,int descendantVertices,
+                               int mixedVertices,int outsideVertices,double maxLocalDelta,
+                               double direct,double descendant,double mixed,double outside,
+                               double isolated,double interaction) {}
+    public record Attribution(List<Contribution> joints,long work,String reason) {
+        public Attribution {joints=List.copyOf(joints);}
+    }
+    public static Attribution attribute(SegmentGraph.Graph source,List<Sample> input){
+        var samples=List.copyOf(input);var rig=source.snapshot().rig();
+        if(source.frame().isEmpty()||!source.complete()||samples.size()<2||samples.size()>MAX_SAMPLES
+            ||!source.fingerprint().equals(SnapshotFingerprint.of(source.snapshot())))
+            return new Attribution(List.of(),0,"unresolved graph/sample identity");
+        double last=Double.NEGATIVE_INFINITY;
+        for(var s:samples){if(s.pose.rig()!=rig||s.time<=last)return new Attribution(List.of(),0,"pose identity or time order");last=s.time;}
+        var mesh=source.snapshot().mesh().value().orElseThrow();
+        if(mesh.vertices().size()>MAX_VERTICES)return new Attribution(List.of(),0,"skin budget");
+        // Count FK and skin influence visits for full/ablated/isolated poses.
+        long weightVisits=mesh.vertices().stream().mapToLong(v->v.skin().influences().size()).sum();
+        long unit=rig.joints().size()+mesh.vertices().size()+weightVisits;
+        long work=(1L+samples.size()*(1L+2L*rig.joints().size()))*unit;
+        if(work>MAX_WORK)return new Attribution(List.of(),work,"attribution work budget");
+        try {
+            var bindPose=Pose.bind(rig);var bind=CpuSkinner.deform(mesh,bindPose);
+            var actual=samples.stream().map(s->CpuSkinner.deform(mesh,s.pose)).toList();
+            var result=new ArrayList<Contribution>();
+            for(String id:rig.parentFirst()){
+                var subtree=new HashSet<String>();var queue=new ArrayDeque<String>();
+                queue.add(id);while(!queue.isEmpty()){String n=queue.removeFirst();subtree.add(n);queue.addAll(rig.children().get(n));}
+                // 0 direct exclusively; 1 descendant-only; 2 mixed direct/descendant/external;
+                // 3 outside. We keep actual source influence membership, not face names.
+                int[] category=new int[mesh.vertices().size()],counts=new int[4];
+                for(int i=0;i<category.length;i++){
+                    var influences=mesh.vertices().get(i).skin().influences();
+                    boolean direct=false,desc=false,external=false;
+                    for(var w:influences)if(w.weight()>0){
+                        if(w.jointId().equals(id))direct=true;
+                        else if(subtree.contains(w.jointId()))desc=true;else external=true;
+                    }
+                    int c=!direct&&!desc?3:external||direct&&desc?2:direct?0:1;category[i]=c;counts[c]++;
+                }
+                double local=0,isolated=0,interaction=0;double[] delta=new double[4];
+                for(int k=0;k<samples.size();k++){
+                    var s=samples.get(k);var l=s.pose.local().get(id);
+                    local=Math.max(local,residual(l,bindPose.local().get(id)));
+                    var a=new LinkedHashMap<>(s.pose.local());a.put(id,bindPose.local().get(id));
+                    var b=new LinkedHashMap<>(bindPose.local());b.put(id,l);
+                    var ablated=CpuSkinner.deform(mesh,new Pose(rig,a));var alone=CpuSkinner.deform(mesh,new Pose(rig,b));
+                    for(int v=0;v<category.length;v++){
+                        var d=actual.get(k).vertices().get(v).position().subtract(ablated.vertices().get(v).position());
+                        var independent=alone.vertices().get(v).position().subtract(bind.vertices().get(v).position());
+                        delta[category[v]]=Math.max(delta[category[v]],d.length());
+                        isolated=Math.max(isolated,independent.length());interaction=Math.max(interaction,d.subtract(independent).length());
+                    }
+                }
+                result.add(new Contribution(id,samples.size(),counts[0],counts[1],counts[2],counts[3],local,
+                    delta[0],delta[1],delta[2],delta[3],isolated,interaction));
+            }
+            return new Attribution(result,work,"finite source ablation only; no permanent passivity, target role or root-motion authorization");
+        }catch(IllegalArgumentException|ArithmeticException e){return new Attribution(List.of(),work,"unresolved source ablation: "+e.getMessage());}
+    }
+    public record RelativeMotion(String first,String second,int samples,double maxRelativeDelta,String reason) {}
+    public static List<RelativeMotion> relative(SegmentGraph.Graph graph,List<Sample> samples){
+        var relations=SegmentGraph.relationships(graph);var rig=graph.snapshot().rig();
+        if(relations.exhausted()||samples.size()<2||samples.size()>MAX_SAMPLES)return List.of();
+        double last=Double.NEGATIVE_INFINITY;for(var s:samples){if(s.pose.rig()!=rig||s.time<=last)return List.of();last=s.time;}
+        var relevant=relations.pairs().stream().filter(r->r.kind()==SegmentGraph.RelationKind.NESTED_COINCIDENT||r.sharedWeights()).toList();
+        if((long)relevant.size()*samples.size()>MAX_WORK)return List.of();
+        var result=new ArrayList<RelativeMotion>();
+        try{
+            for(var r:relevant){
+                var baseline=rig.modelBind().get(r.first()).inverse().multiply(rig.modelBind().get(r.second()));
+                double max=0;for(var sample:samples)max=Math.max(max,residual(baseline,
+                    sample.pose.model().get(r.first()).inverse().multiply(sample.pose.model().get(r.second()))));
+                result.add(new RelativeMotion(r.first(),r.second(),samples.size(),max,"finite relative delta; visibility and future motion unknown"));
+            }
+            return List.copyOf(result);
+        }catch(IllegalArgumentException|ArithmeticException e){return List.of();}
+    }
     /** Candidate anchor fractions, never a RigAugmenter.Virtual. The actual
      * target witness and source full-support projection must both exist. */
     private static String anchorProposal(Mesh mesh,SegmentGraph.Region source,List<Integer> full,TerminalGeometry.Observation target){

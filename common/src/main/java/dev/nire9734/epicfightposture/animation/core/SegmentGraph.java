@@ -108,6 +108,67 @@ public final class SegmentGraph {
             return new Graph(s,SnapshotFingerprint.of(s),Optional.of(frame),regions,s.rig().joints().size()-support.size(),unknown,inferred,unknown==0,"authored weights or corroborated rigid part inference; visibility and semantic role unverified");
         }catch(IllegalArgumentException|ArithmeticException ex){return pending(s,"nonfinite geometry: "+ex.getMessage());}
     }
+    /** Geometry relationships are pair evidence, never a deletion/merging rule.
+     * Bounds containment is deliberately distinguished from solid containment;
+     * the snapshot has no proof of visibility or renderer-side copy transforms. */
+    public enum RelationKind { NESTED_COINCIDENT, OVERLAP, CONNECTED, DISJOINT, UNKNOWN }
+    public record Relationship(String first,String second,RelationKind kind,boolean sharedWeights,
+                               boolean inherited,boolean sameBindFrame,int commonPoints,String reason) {}
+    public record Relations(List<Relationship> pairs,boolean exhausted) {
+        public Relations {pairs=List.copyOf(pairs);}
+        boolean competing(String a,String b){
+            return pairs.stream().anyMatch(p->p.kind==RelationKind.NESTED_COINCIDENT&&
+                (p.first.equals(a)&&p.second.equals(b)||p.first.equals(b)&&p.second.equals(a)));
+        }
+    }
+    private static boolean contains(Bounds a,Bounds b){
+        return a.lo.x()<=b.lo.x()+EPS&&a.lo.y()<=b.lo.y()+EPS&&a.lo.z()<=b.lo.z()+EPS
+            &&a.hi.x()>=b.hi.x()-EPS&&a.hi.y()>=b.hi.y()-EPS&&a.hi.z()>=b.hi.z()-EPS;
+    }
+    private static boolean intersects(Bounds a,Bounds b){
+        return a.lo.x()<=b.hi.x()+EPS&&b.lo.x()<=a.hi.x()+EPS
+            &&a.lo.y()<=b.hi.y()+EPS&&b.lo.y()<=a.hi.y()+EPS
+            &&a.lo.z()<=b.hi.z()+EPS&&b.lo.z()<=a.hi.z()+EPS;
+    }
+    public static Relations relationships(Graph g){
+        if(g.frame.isEmpty())return new Relations(List.of(),true);
+        if(!g.complete)return new Relations(List.of(),false);
+        var mesh=g.snapshot.mesh().value().orElseThrow();
+        var rig=g.snapshot.rig();
+        var single=g.regions.stream().filter(r->r.chain.size()==1).toList();
+        if(single.size()>128)return new Relations(List.of(),true);
+        var boxes=new ArrayList<Bounds>();var points=new ArrayList<Set<Vec3>>();var indices=new ArrayList<Set<Integer>>();
+        for(var r:single){
+            var box=new Bounds();var ps=new HashSet<Vec3>();
+            for(int i:r.vertices){Vec3 v=mesh.vertices().get(i).position();box.add(v);ps.add(v);}
+            boxes.add(box);points.add(ps);indices.add(new HashSet<>(r.vertices));
+        }
+        long work=0;var out=new ArrayList<Relationship>();
+        for(int i=0;i<single.size();i++)for(int j=i+1;j<single.size();j++){
+            String a=single.get(i).chain.get(0),b=single.get(j).chain.get(0);
+            work+=points.get(i).size()+indices.get(i).size();
+            if(work>2_000_000)return new Relations(List.of(),true);
+            var x=boxes.get(i);var y=boxes.get(j);
+            boolean same=SegmentMotion.residual(rig.modelBind().get(a),rig.modelBind().get(b))<=EPS;
+            boolean inherited=Proposal.ancestor(rig,a,b)||Proposal.ancestor(rig,b,a);
+            boolean shared=indices.get(i).stream().anyMatch(indices.get(j)::contains);
+            int common=(int)points.get(i).stream().filter(points.get(j)::contains).count();
+            RelationKind kind=same&&(contains(x,y)||contains(y,x))?RelationKind.NESTED_COINCIDENT
+                :shared||intersects(x,y)&&common==0?RelationKind.OVERLAP
+                :common>0?RelationKind.CONNECTED:RelationKind.DISJOINT;
+            out.add(new Relationship(a,b,kind,shared,inherited,same,common,
+                "bounds/points and skin support only; visibility, renderer inheritance and independent motion unresolved"));
+        }
+        return new Relations(out,false);
+    }
+    private static double pivotCost(Graph a,Region x,Graph b,Region y){
+        var ap=a.snapshot.rig().modelBind().get(x.chain.get(0)).translation();
+        var bp=b.snapshot.rig().modelBind().get(y.chain.get(0)).translation();
+        var ax=ap.subtract(x.center).scale(1/a.frame.orElseThrow().diagonal);
+        var by=bp.subtract(y.center).scale(1/b.frame.orElseThrow().diagonal);
+        // An additional ordering hypothesis, not a semantic cutoff.
+        return ax.subtract(by).length();
+    }
     private static double cost(Graph a,Region x,Graph b,Region y){
         var af=a.frame.orElseThrow();var bf=b.frame.orElseThrow();
         return af.normalize(x.center).subtract(bf.normalize(y.center)).length()
@@ -130,11 +191,16 @@ public final class SegmentGraph {
         var mesh=g.snapshot.mesh().value().orElseThrow();
         return r.vertices.stream().map(i->g.frame.orElseThrow().normalize(mesh.vertices().get(i).position())).distinct().toList();
     }
-    public static Search compare(Graph a,Graph b,Budget budget){
+    public static Search compare(Graph a,Graph b,Budget budget){return compare(a,b,budget,true);}
+    /** Baseline solely for finite diagnostic comparison. */
+    public static Search compareLegacy(Graph a,Graph b,Budget budget){return compare(a,b,budget,false);}
+    private static Search compare(Graph a,Graph b,Budget budget,boolean relational){
         if(a.frame.isEmpty()||b.frame.isEmpty())return new Search(a,b,List.of(),0,true,List.of(),0,true,"graph unavailable");
         if(a.snapshot.generation()!=b.snapshot.generation())return new Search(a,b,List.of(),0,true,List.of(),0,true,"generation mismatch");
         long count=(long)a.regions.size()*b.regions.stream().filter(r->r.chain.size()==1).count();
         if(count>budget.comparisons)return new Search(a,b,List.of(),0,true,List.of(),0,true,"comparison budget");
+        var relations=relational?relationships(b):new Relations(List.of(),false);
+        if(relations.exhausted)return new Search(a,b,List.of(),0,true,List.of(),0,true,"relation evidence unavailable or budget");
         var result=new ArrayList<Candidate>();int checks=0;long pointChecks=0;
         for(var y:b.regions)if(y.chain.size()==1){
             var row=new ArrayList<Candidate>();
@@ -155,10 +221,22 @@ public final class SegmentGraph {
             // Preserve at least one chain alternative when joint candidates
             // dominate the geometry score. All are hypotheses.
             for(int i=0;i<row.size();i++)if(row.get(i).source.chain.size()>1){selected.add(i);break;}
+            if(relational){
+                int best=-1;double v=Double.POSITIVE_INFINITY;
+                for(int i=0;i<row.size();i++){
+                    var c=row.get(i);double value=c.cost+pivotCost(a,c.source,b,c.target);
+                    if(value<v){v=value;best=i;}
+                }
+                if(best>=0)selected.add(best);
+            }
             for(int i:selected){
                 var c=row.get(i);State state=c.state;
                 if(exact>1||i>0&&Math.abs(c.cost-row.get(i-1).cost)<=EPS||i+1<row.size()&&Math.abs(c.cost-row.get(i+1).cost)<=EPS)state=State.AMBIGUOUS;
-                result.add(new Candidate(c.source,c.target,c.cost,state,c.reason));
+                boolean nested=relations.pairs.stream().anyMatch(p->p.kind==RelationKind.NESTED_COINCIDENT&&
+                    (p.first.equals(y.chain.get(0))||p.second.equals(y.chain.get(0))));
+                if(nested)state=State.AMBIGUOUS;
+                result.add(new Candidate(c.source,c.target,c.cost+(relational?pivotCost(a,c.source,b,c.target):0),state,
+                    nested?"coincident nested bounds: competing primary region; all geometry retained":c.reason));
             }
         }
         // Do not allow one source path to be certified for several target regions.
@@ -167,7 +245,7 @@ public final class SegmentGraph {
             for(int j=i+1;j<result.size();j++)if(result.get(j).state==State.CONFIRMED_GEOMETRY
                     &&!Collections.disjoint(result.get(i).source.chain,result.get(j).source.chain)){conflicts.add(i);conflicts.add(j);}
         for(int i:conflicts){var c=result.get(i);result.set(i,new Candidate(c.source,c.target,c.cost,State.CONFLICT,"overlapping source paths"));}
-        var g=new Proposal(a,b,result);
+        var g=new Proposal(a,b,result,relations);
         g.run();
         return new Search(a,b,result,checks,false,g.exhausted||g.tied?List.of():g.best,g.states,g.exhausted,
                 g.exhausted?"global proposal budget":g.tied?"multiple equally ranked partial proposals":"finite ranking only; unmatched allowed, no runtime certification");
@@ -177,6 +255,7 @@ public final class SegmentGraph {
     private static final class Proposal {
         static final int LIMIT=50000;
         final Graph source,target;
+        final Relations relations;
         final List<List<Candidate>> rows=new ArrayList<>();
         final List<Candidate> picked=new ArrayList<>();
         final Set<String> used=new HashSet<>();
@@ -185,8 +264,8 @@ public final class SegmentGraph {
         double score=-1;
         int states;
         boolean exhausted,tied;
-        Proposal(Graph a,Graph b,List<Candidate> in){
-            source=a;target=b;
+        Proposal(Graph a,Graph b,List<Candidate> in,Relations relations){
+            source=a;target=b;this.relations=relations;
             var by=new TreeMap<String,List<Candidate>>();
             for(var c:in)by.computeIfAbsent(c.target.chain.get(0),x->new ArrayList<>()).add(c);
             rows.addAll(by.values());
@@ -203,6 +282,7 @@ public final class SegmentGraph {
             String x=c.source.chain.get(0),y=c.target.chain.get(0);
             for(var q:picked){
                 String p=q.source.chain.get(0),t=q.target.chain.get(0);
+                if(relations.competing(t,y))return false;
                 if(ancestor(source.snapshot.rig(),x,p)&&ancestor(target.snapshot.rig(),t,y)
                     ||ancestor(source.snapshot.rig(),p,x)&&ancestor(target.snapshot.rig(),y,t))return false;
             }

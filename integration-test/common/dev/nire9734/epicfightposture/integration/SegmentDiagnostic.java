@@ -9,7 +9,17 @@ final class SegmentDiagnostic {
         String prefix="[EFPI-INTEGRATION] SEGMENT "+target.modelId()+" "+label+" ";
         var b=SegmentGraph.Budget.diagnostic();
         var s=SegmentGraph.extract(source,b);var t=SegmentGraph.extract(target,b);
+        var legacy=SegmentGraph.compareLegacy(s,t,b);
         var search=SegmentGraph.compare(s,t,b);
+        var sourceRelations=SegmentGraph.relationships(s);var targetRelations=SegmentGraph.relationships(t);
+        System.out.println(prefix+"BASELINE candidates="+legacy.candidates().size()+" proposal="+legacy.proposal().stream().map(c->c.source().chain()+"->"+c.target().chain()).toList());
+        for(var r:targetRelations.pairs())if(r.kind()!=SegmentGraph.RelationKind.DISJOINT)
+            System.out.println(prefix+"TARGET_RELATION "+r);
+        System.out.println(prefix+"RELATIONS sourcePairs="+sourceRelations.pairs().size()+" targetPairs="+targetRelations.pairs().size()+" exhausted="+(sourceRelations.exhausted()||targetRelations.exhausted()));
+        for(var r:SegmentMotion.relative(s,samples))System.out.println(prefix+"SOURCE_RELATIVE "+r);
+        var attribution=SegmentMotion.attribute(s,samples);
+        for(var a:attribution.joints())System.out.println(prefix+"SOURCE_CONTRIBUTION "+a);
+        System.out.println(prefix+"ATTRIBUTION joints="+attribution.joints().size()+" work="+attribution.work()+" reason="+attribution.reason());
         System.out.println(prefix+"GRAPH sourceRegions="+s.regions().size()+" targetRegions="+t.regions().size()
                 +" sourceUnsupported="+s.unsupportedJoints()+" targetUnsupported="+t.unsupportedJoints()
                 +" sourceUnknownArea="+s.unknownArea()+" targetUnknownArea="+t.unknownArea()
@@ -18,7 +28,14 @@ final class SegmentDiagnostic {
         long work=0;
         // Explicit shared evaluation budget. Rank is diagnostic only, no automatic
         // fallback or destructive promotion of the top group.
-        for(var c:search.candidates()){
+        var rows=new TreeMap<String,List<SegmentGraph.Candidate>>();
+        for(var c:search.candidates())rows.computeIfAbsent(c.target().chain().get(0),k->new ArrayList<>()).add(c);
+        for(var row:rows.values())row.sort(Comparator.<SegmentGraph.Candidate>comparingInt(c->search.proposal().contains(c)?0:1)
+            .thenComparingDouble(SegmentGraph.Candidate::cost));
+        var ordered=new ArrayList<SegmentGraph.Candidate>();
+        for(int rank=0;rank<rows.values().stream().mapToInt(List::size).max().orElse(0);rank++)
+            for(var row:rows.values())if(rank<row.size())ordered.add(row.get(rank));
+        for(var c:ordered){
             switch(c.state()){
                 case INFERRED -> inferred++;
                 case AMBIGUOUS -> ambiguous++;

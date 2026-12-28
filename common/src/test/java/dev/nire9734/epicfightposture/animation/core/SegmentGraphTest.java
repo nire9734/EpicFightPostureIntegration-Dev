@@ -94,4 +94,66 @@ class SegmentGraphTest {
         var newer=new ModelSnapshot(t.provider(),t.modelId(),t.variant(),t.generation()+1,t.sourceFrame(),t.rig(),t.mesh(),t.evidence());
         var g=search(s,newer);assertTrue(g.exhausted());assertTrue(g.proposal().isEmpty());
     }
+    private static ModelSnapshot nested(){
+        var rig=new Rig(List.of(joint("r",null,Vec3.ZERO),joint("inner","r",Vec3.ZERO),joint("outer","r",Vec3.ZERO)));
+        var vertices=new ArrayList<Mesh.Vertex>();var faces=new ArrayList<Mesh.Face>();
+        for(var id:List.of("inner","outer")){
+            double d=id.equals("inner")?1:2;int start=vertices.size();
+            for(var p:List.of(new Vec3(-d,-d,0),new Vec3(d,-d,0),new Vec3(0,d,0)))
+                vertices.add(new Mesh.Vertex(p,Evidence.Observation.absent(E),Evidence.Observation.absent(E),
+                    Evidence.Observation.absent(E),new Mesh.Skin(Mesh.Skin.Kind.RIGID,List.of(new Mesh.Influence(id,1)),E),E));
+            faces.add(new Mesh.Face(List.of(start,start+1,start+2),Evidence.Observation.present(id,E),
+                Evidence.Observation.unknown(U),Evidence.Observation.unknown(U),E));
+        }
+        return new ModelSnapshot("fixture","nested",Evidence.Observation.absent(E),7,Evidence.Observation.present(CoordinateFrame.CANONICAL,E),rig,
+            Evidence.Observation.present(new Mesh(rig,vertices,faces,E),E),E);
+    }
+    @Test void nestedCoincidentRegionsAreCompetingNotDeleted(){
+        var s=nested();var fp=SnapshotFingerprint.of(s);var g=search(fixture(true,false),s);
+        var r=SegmentGraph.relationships(g.target()).pairs().get(0);
+        assertEquals(SegmentGraph.RelationKind.NESTED_COINCIDENT,r.kind());assertFalse(r.inherited());
+        assertEquals(2,g.target().regions().size());
+        assertTrue(g.candidates().stream().allMatch(c->c.state()==SegmentGraph.State.AMBIGUOUS));
+        assertTrue(g.proposal().size()<=1);
+        assertEquals(fp,SnapshotFingerprint.of(s));
+        assertTrue(g.candidates().stream().anyMatch(c->c.target().chain().contains("inner")));
+        assertTrue(g.candidates().stream().anyMatch(c->c.target().chain().contains("outer")));
+    }
+    @Test void coincidentBoundsDoNotProveSameMotion(){
+        var s=nested();var g=search(s,s).source();
+        var samples=List.of(new SegmentMotion.Sample(0,Pose.bind(s.rig()),0),new SegmentMotion.Sample(1,translated(s,"outer",new Vec3(0,1,0)),0));
+        assertEquals(1,SegmentMotion.relative(g,samples).size());
+        assertEquals(1,SegmentMotion.relative(g,samples).get(0).maxRelativeDelta(),1e-8);
+        assertEquals(0,SegmentMotion.relative(g,List.of(samples.get(0),new SegmentMotion.Sample(1,Pose.bind(s.rig()),0))).get(0).maxRelativeDelta(),1e-8);
+    }
+    @Test void ablationKeepsMixedAndDescendantMotionDistinct(){
+        var s=fixture(true,false);var g=search(s,s).source();
+        var a=SegmentMotion.attribute(g,List.of(new SegmentMotion.Sample(0,Pose.bind(s.rig()),0),
+            new SegmentMotion.Sample(1,translated(s,"b",new Vec3(0,2,0)),0)));
+        assertEquals(3,a.joints().size());
+        var b=a.joints().stream().filter(x->x.joint().equals("b")).findFirst().orElseThrow();
+        assertEquals(3,b.directVertices());assertEquals(1,b.mixedVertices());assertEquals(2,b.outsideVertices());
+        assertEquals(2,b.direct(),1e-8);assertEquals(1,b.mixed(),1e-8);assertEquals(0,b.outside(),1e-8);
+        var parent=SegmentMotion.attribute(g,List.of(new SegmentMotion.Sample(0,Pose.bind(s.rig()),0),
+            new SegmentMotion.Sample(1,translated(s,"a",new Vec3(0,1,0)),0))).joints().stream().filter(x->x.joint().equals("a")).findFirst().orElseThrow();
+        assertEquals(1,parent.descendant(),1e-8);
+        assertEquals(1,parent.mixed(),1e-8);
+        assertEquals(0,parent.interaction(),1e-8);
+    }
+    @Test void ablationRejectsForeignPoseAndUnobservedSupport(){
+        var s=fixture(true,false);var t=fixture(false,false);var g=search(s,t).source();
+        assertTrue(SegmentMotion.attribute(g,List.of(new SegmentMotion.Sample(0,Pose.bind(s.rig()),0),
+            new SegmentMotion.Sample(1,Pose.bind(t.rig()),0))).joints().isEmpty());
+        var u=fixture(true,true);
+        assertTrue(SegmentMotion.attribute(search(u,t).source(),List.of(new SegmentMotion.Sample(0,Pose.bind(u.rig()),0),
+            new SegmentMotion.Sample(1,Pose.bind(u.rig()),0))).joints().isEmpty());
+    }
+    @Test void nonCommutingParentMotionExposesContextDependence(){
+        var s=fixture(true,false);var g=search(s,s).source();var map=new LinkedHashMap<>(Pose.bind(s.rig()).local());
+        var quarter=AffineTransform.fromColumns(new Vec3(0,1,0),new Vec3(-1,0,0),new Vec3(0,0,1),Vec3.ZERO);
+        map.put("a",quarter);map.put("b",map.get("b").multiply(AffineTransform.translation(new Vec3(1,0,0))));
+        var a=SegmentMotion.attribute(g,List.of(new SegmentMotion.Sample(0,Pose.bind(s.rig()),0),new SegmentMotion.Sample(1,new Pose(s.rig(),map),0)));
+        var b=a.joints().stream().filter(x->x.joint().equals("b")).findFirst().orElseThrow();
+        assertTrue(b.interaction()>1);assertEquals(0,b.outside(),1e-8);
+    }
 }
