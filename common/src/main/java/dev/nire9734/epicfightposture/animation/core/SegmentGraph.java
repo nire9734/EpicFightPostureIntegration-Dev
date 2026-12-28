@@ -240,10 +240,12 @@ public final class SegmentGraph {
                 if(best>=0)selected.add(best);
                 // Preserve a distinct hypothesis that restores split influences;
                 // geometry-only shortlist previously omitted such chains.
+                var shortlisted=new HashSet<String>();
+                for(int n=0;n<Math.min(3,row.size());n++)shortlisted.addAll(row.get(n).source.chain);
                 best=-1;v=Double.POSITIVE_INFINITY;
                 for(int i=0;i<row.size();i++){
                     var c=row.get(i);
-                    if(gains.get(c.source.chain)==0)continue;
+                    if(gains.get(c.source.chain)==0||Collections.disjoint(shortlisted,c.source.chain))continue;
                     double value=c.cost+pivotCost(a,c.source,b,c.target);
                     if(value<v){v=value;best=i;}
                 }

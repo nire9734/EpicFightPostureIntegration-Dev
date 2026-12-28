@@ -161,4 +161,32 @@ class SegmentGraphTest {
         assertEquals(1,SegmentGraph.recoveredVertices(g.source(),chain(g).source()));
         assertTrue(g.source().regions().stream().filter(r->r.chain().size()==1).allMatch(r->SegmentGraph.recoveredVertices(g.source(),r)==0));
     }
+    @Test void branchFitSeparatesFiniteBlendAndIndependentBranchCounterexample(){
+        var original=fixture(true,false);var joints=new ArrayList<>(original.rig().joints());
+        joints.add(joint("branch","a",new Vec3(1,0,0)));
+        var rig=new Rig(joints);var prev=original.mesh().value().orElseThrow();
+        var vertices=new ArrayList<>(prev.vertices());var faces=new ArrayList<>(prev.faces());int start=vertices.size();
+        for(var point:List.of(new Vec3(1,0,0),new Vec3(1,1,0),new Vec3(1,0,1)))
+            vertices.add(new Mesh.Vertex(point,Evidence.Observation.absent(E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),
+                new Mesh.Skin(Mesh.Skin.Kind.RIGID,List.of(new Mesh.Influence("branch",1)),E),E));
+        faces.add(new Mesh.Face(List.of(start,start+1,start+2),Evidence.Observation.present("branch",E),Evidence.Observation.unknown(U),Evidence.Observation.unknown(U),E));
+        var s=new ModelSnapshot(original.provider(),original.modelId(),original.variant(),original.generation(),original.sourceFrame(),rig,
+            Evidence.Observation.present(new Mesh(rig,vertices,faces,E),E),E);
+        var g=search(s,fixture(false,false)).source();var region=g.regions().stream().filter(r->r.chain().equals(List.of("a","b"))).findFirst().orElseThrow();
+        var samples=new ArrayList<SegmentMotion.Sample>();
+        for(int time=0;time<3;time++){
+            var map=new LinkedHashMap<>(Pose.bind(rig).local());
+            map.put("b",map.get("b").multiply(AffineTransform.translation(new Vec3(time,0,0))));
+            map.put("branch",map.get("branch").multiply(AffineTransform.translation(new Vec3(time*.5,0,0))));
+            samples.add(new SegmentMotion.Sample(time,new Pose(rig,map),0));
+        }
+        var fit=SegmentMotion.branchFits(g,region,samples).get(0);
+        assertTrue(fit.state().startsWith("FINITE_TWO_CARRIER_FIT_ONLY"));
+        assertEquals(3,fit.vertices());assertEquals(0,fit.maxHoldoutError(),1e-8);
+        var map=new LinkedHashMap<>(samples.get(1).pose().local());map.put("branch",map.get("branch").multiply(AffineTransform.translation(new Vec3(0,1,0))));
+        samples.set(1,new SegmentMotion.Sample(1,new Pose(rig,map),0));
+        var fail=SegmentMotion.branchFits(g,region,samples).get(0);
+        assertTrue(fail.state().startsWith("REJECT_CONSTANT_TWO_CARRIER"));assertEquals(3,fail.infeasible());
+        assertEquals(1,fail.maxHoldoutError(),1e-8);
+    }
 }

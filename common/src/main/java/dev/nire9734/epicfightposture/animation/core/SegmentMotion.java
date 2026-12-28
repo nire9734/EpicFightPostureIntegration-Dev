@@ -197,6 +197,78 @@ public final class SegmentMotion {
             return List.copyOf(result);
         }catch(IllegalArgumentException|ArithmeticException e){return List.of();}
     }
+    /** Source-only branch reducibility test. Fit one constant nonnegative two-carrier
+     * weight per observed exclusively supported branch point, on even knots only;
+     * odd knots are independent holdout. Refutes only this two-carrier hypothesis,
+     * not the source joint or target eligibility. No source weights are replaced. */
+    public record BranchFit(String branch,int vertices,int training,int holdout,int unidentifiable,int infeasible,
+                            double maxTrainingError,double maxHoldoutError,double numericBound,String state) {}
+    public static List<BranchFit> branchFits(SegmentGraph.Graph graph,SegmentGraph.Region region,List<Sample> input){
+        var samples=List.copyOf(input);
+        if(!graph.complete()||region.chain().size()!=2||!graph.regions().contains(region)
+            ||samples.size()<3||samples.size()>MAX_SAMPLES)return List.of();
+        var mesh=graph.snapshot().mesh().value().orElseThrow();var rig=mesh.rig();
+        double last=Double.NEGATIVE_INFINITY;
+        for(var s:samples){if(s.pose.rig()!=rig||s.time<=last)return List.of();last=s.time;}
+        long work=(long)samples.size()*(mesh.vertices().size()+rig.joints().size()
+            +mesh.vertices().stream().mapToLong(v->v.skin().influences().size()).sum()+2L*mesh.vertices().size()*region.externalChildren().size());
+        if(work>MAX_WORK)return List.of();
+        try{
+            String a=region.chain().get(0),b=region.chain().get(1);
+            var reference=samples.stream().map(s->CpuSkinner.deform(mesh,s.pose)).toList();
+            var am=samples.stream().map(s->s.pose.model().get(a).multiply(rig.inverseModelBind().get(a))).toList();
+            var bm=samples.stream().map(s->s.pose.model().get(b).multiply(rig.inverseModelBind().get(b))).toList();
+            double bound=EPS*Math.max(1,graph.frame().orElseThrow().diagonal())+
+                2*samples.stream().mapToDouble(Sample::matrixUncertainty).max().orElse(0)*
+                (1+Math.sqrt(3)*mesh.vertices().stream().mapToDouble(v->v.position().length()).max().orElse(0));
+            var out=new ArrayList<BranchFit>();
+            for(String branch:region.externalChildren()){
+                var subtree=new HashSet<String>();var q=new ArrayDeque<String>();q.add(branch);
+                while(!q.isEmpty()){String id=q.removeFirst();subtree.add(id);q.addAll(rig.children().get(id));}
+                int vertices=0,unidentified=0,mixed=0,infeasible=0;double train=0,holdout=0;
+                for(int v=0;v<mesh.vertices().size();v++){
+                    var vertex=mesh.vertices().get(v);
+                    boolean internal=false,external=false;
+                    for(var influence:vertex.skin().influences())if(influence.weight()>0){
+                        if(subtree.contains(influence.jointId()))internal=true;else external=true;
+                    }
+                    if(!internal)continue;
+                    if(external){mixed++;continue;}vertices++;
+                    double dot=0,norm=0;
+                    var p=vertex.position();var delta=new ArrayList<Vec3>();var observed=new ArrayList<Vec3>();
+                    for(int k=0;k<samples.size();k++){
+                        var start=am.get(k).transformPoint(p);
+                        var d=bm.get(k).transformPoint(p).subtract(start);var e=reference.get(k).vertices().get(v).position().subtract(start);
+                        delta.add(d);observed.add(e);
+                        if(k%2==0){dot+=d.dot(e);norm+=d.dot(d);}
+                    }
+                    // Intersect admissible scalar intervals over every actual knot.
+                    // This supplies a counterexample independent of train fit.
+                    double lo=0,hi=1;
+                    for(int k=0;k<samples.size()&&lo<=hi;k++){
+                        var d=delta.get(k);var e=observed.get(k);double n=d.dot(d);
+                        if(n==0){if(e.length()>bound){lo=1;hi=0;}continue;}
+                        double center=d.dot(e)/n;
+                        double perpendicular=e.subtract(d.scale(center)).length();
+                        if(perpendicular>bound){lo=1;hi=0;continue;}
+                        double radius=Math.sqrt(Math.max(0,bound*bound-perpendicular*perpendicular)/n);
+                        lo=Math.max(lo,center-radius);hi=Math.min(hi,center+radius);
+                    }
+                    if(lo>hi)infeasible++;
+                    if(norm<=bound*bound){unidentified++;continue;}
+                    double w=Math.max(0,Math.min(1,dot/norm));
+                    for(int k=0;k<samples.size();k++){
+                        double err=delta.get(k).scale(w).subtract(observed.get(k)).length();
+                        if(k%2==0)train=Math.max(train,err);else holdout=Math.max(holdout,err);
+                    }
+                }
+                String state=infeasible>0?"REJECT_CONSTANT_TWO_CARRIER":train>bound||holdout>bound?"FIT_RESIDUAL_EXCEEDS_BOUND"
+                    :vertices==0||unidentified>0||mixed>0?"PENDING_INCOMPLETE_SUPPORT":"FINITE_TWO_CARRIER_FIT_ONLY";
+                out.add(new BranchFit(branch,vertices,(samples.size()+1)/2,samples.size()/2,unidentified,infeasible,train,holdout,bound,state+" mixedExcluded="+mixed));
+            }
+            return List.copyOf(out);
+        }catch(IllegalArgumentException|ArithmeticException e){return List.of();}
+    }
     /** Candidate anchor fractions, never a RigAugmenter.Virtual. The actual
      * target witness and source full-support projection must both exist. */
     private static String anchorProposal(Mesh mesh,SegmentGraph.Region source,List<Integer> full,TerminalGeometry.Observation target){

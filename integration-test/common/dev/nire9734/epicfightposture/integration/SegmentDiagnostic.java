@@ -24,7 +24,7 @@ final class SegmentDiagnostic {
                 +" sourceUnsupported="+s.unsupportedJoints()+" targetUnsupported="+t.unsupportedJoints()
                 +" sourceUnknownArea="+s.unknownArea()+" targetUnknownArea="+t.unknownArea()
                 +" sourceInferredArea="+s.inferredRigidArea()+" targetInferredArea="+t.inferredRigidArea()+" sourceReason="+s.reason()+" targetReason="+t.reason()+" comparisons="+search.comparisons()+" exhausted="+search.exhausted()+" proposalStates="+search.proposalStates()+" proposalExhausted="+search.proposalExhausted()+" proposal="+search.proposal().stream().map(c->c.source().chain()+"->"+c.target().chain()).toList()+" proposalReason="+search.reason());
-        int inferred=0,ambiguous=0,conflict=0,geometry=0,rigid=0,rejected=0,pending=0,preview=0,examined=0,recovered=0,recoveredExamined=0,gatePending=0;
+        int inferred=0,ambiguous=0,conflict=0,geometry=0,rigid=0,rejected=0,pending=0,preview=0,examined=0,recovered=0,recoveredExamined=0,gatePending=0,branchFitAttempts=0;
         long work=0;
         // Explicit shared evaluation budget. Rank is diagnostic only, no automatic
         // fallback or destructive promotion of the top group.
@@ -72,6 +72,11 @@ final class SegmentDiagnostic {
                 var off=c.source().externalChildren().stream().map(contributions::get).filter(Objects::nonNull).toList();
                 var skin=off.stream().filter(a->a.directVertices()+a.mixedVertices()+a.descendantVertices()>0).map(SegmentMotion.Contribution::joint).toList();
                 gatePending++;
+                if(branchFitAttempts<4&&search.proposal().contains(c)&&!c.source().externalChildren().isEmpty()){
+                    branchFitAttempts++;
+                    for(var fit:SegmentMotion.branchFits(s,c.source(),samples))
+                        System.out.println(prefix+"BRANCH_FIT source="+c.source().chain()+" target="+c.target().chain()+" "+fit);
+                }
                 System.out.println(prefix+"AUGMENT_GATE source="+c.source().chain()+" target="+c.target().chain()+
                     " confirmedProximal="+confirmed+" offPath="+c.source().externalChildren()+" offPathSkin="+skin+
                     " state=PENDING reason=segment hypothesis is not a confirmed F4 binding; terminal branch and independent rotation basis unresolved");
@@ -79,6 +84,6 @@ final class SegmentDiagnostic {
         }
         System.out.println(prefix+"SUMMARY inferred="+inferred+" ambiguous="+ambiguous+" conflict="+conflict+" geometry="+geometry+
                 " examined="+examined+" work="+work+" rigid="+rigid+" rejectedCarrier="+rejected+" preview="+preview+" pending="+pending+
-                " recovered="+recovered+" recoveredExamined="+recoveredExamined+" gatePending="+gatePending+" virtuals=0 composition=false admission=PENDING");
+                " recovered="+recovered+" recoveredExamined="+recoveredExamined+" gatePending="+gatePending+" branchFitAttempts="+branchFitAttempts+" virtuals=0 composition=false admission=PENDING");
     }
 }
