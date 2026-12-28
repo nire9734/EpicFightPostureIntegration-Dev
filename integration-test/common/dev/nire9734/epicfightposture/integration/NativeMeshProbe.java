@@ -13,7 +13,7 @@ import java.util.*;
 final class NativeMeshProbe {
     private static final Evidence E=new Evidence(Evidence.Origin.AUTHORED,"epicfight","registered native mesh and armature; read-only bind witness");
     private static final Evidence U=new Evidence(Evidence.Origin.UNKNOWN,"epicfight","material/owner/visibility not established");
-    static void run(ModelSnapshot source,ModelSnapshot target,Armature arm,AnimationClip raw){
+    static Optional<ModelSnapshot> run(ModelSnapshot source,ModelSnapshot target,Armature arm,AnimationClip raw){
         try{
             // Only these two built-in accessor pairs have independently verified
             // renderer/asset declarations; do not infer arbitrary meshes by names.
@@ -21,7 +21,7 @@ final class NativeMeshProbe {
             String key;
             if(arm==Armatures.SPIDER.get()){nativeMesh=Meshes.SPIDER.get();key="spider";}
             else if(arm==Armatures.BIPED.get()){nativeMesh=Meshes.BIPED.get();key="biped";}
-            else return;
+            else return Optional.empty();
             var frame=source.sourceFrame().value().orElseThrow();
             var positions=nativeMesh.positions();var normals=nativeMesh.normals();var uvs=nativeMesh.uvs();
             var counts=nativeMesh.affectingJointCounts();var joints=nativeMesh.affectingJointIndices();
@@ -81,7 +81,8 @@ final class NativeMeshProbe {
             // proof that all modeled segments or motion roles correspond.
             System.out.println("[EFPI-INTEGRATION] SOURCE_MESH "+key+" target="+target.modelId()+" positions="+counts.length+" corners="+vertices.size()+" faces="+faces.size()+" rigidFaces="+rigidFaces+" hiddenParts="+hidden+" bindError="+bindError+" sourceDiagonal="+sd+" targetDiagonal="+td+" meshRatio="+td/sd+" confirmed="+match.mapping().size()+" states="+match.sourceNodes().stream().map(RigMatch.Node::state).toList()+" admission=UNKNOWN");
             compression(source.rig(),raw,match);
-        }catch(RuntimeException|LinkageError e){System.out.println("[EFPI-INTEGRATION] SOURCE_MESH PENDING "+target.modelId()+" "+e);}
+            return Optional.of(observed);
+        }catch(RuntimeException|LinkageError e){System.out.println("[EFPI-INTEGRATION] SOURCE_MESH PENDING "+target.modelId()+" "+e);return Optional.empty();}
     }
     private static double diagonal(Mesh mesh){
         double x=Double.POSITIVE_INFINITY,y=x,z=x,X=-x,Y=-y,Z=-z;

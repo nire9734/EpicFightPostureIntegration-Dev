@@ -33,6 +33,16 @@ final class ClientAssetsProbe {
             for(String line:RegisteredActionReader.preparationSummary(capture.index()))log("AUDIT "+line);
             for(String line:RegisteredActionReader.preparationDetails(capture,128))log("AUDIT "+line);
             inventoryArmatures(capture);
+            // Native ownership is observed but never changed. Only the isolated
+            // mathematical fixture treats this baked layer as unknown.
+            var zombieOwner=GenericModelPreparation.entries().get("minecraft:zombie");
+            log("BASIC_OWNER minecraft:zombie staticOwner="+(zombieOwner==null?"UNKNOWN":zombieOwner.owner())+" liveOwnership=UNKNOWN publication=FORBIDDEN");
+            try{
+                var basic=ModelPartSnapshotAdapter.capture(mc.getEntityModels().bakeLayer(ModelLayers.ZOMBIE),
+                    "diagnostic:basic",GenericModelPreparation.staticVariant("isolated baked vanilla layer; renderer variant unverified"),1);
+                BasicPositiveProbe.run(capture,basic);
+            }catch(RuntimeException|LinkageError e){log("BASIC PENDING "+e);}
+
             var target=ModelPartSnapshotAdapter.capture(new SilverfishModel<>(mc.getEntityModels().bakeLayer(ModelLayers.SILVERFISH)),
                 "minecraft:silverfish",Evidence.Observation.unknown(new Evidence(Evidence.Origin.UNKNOWN,"client-probe","baked vanilla layer; live renderer variant unverified")),1);
             var result=inspect(capture,target,false);

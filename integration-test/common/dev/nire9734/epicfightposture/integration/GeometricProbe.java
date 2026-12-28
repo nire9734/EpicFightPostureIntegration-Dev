@@ -143,10 +143,10 @@ final class GeometricProbe {
                 +" meanTransportedDirectionErrorMax="+maxDirection+" nativeFk="+maxNative+" nativeSkin="+maxSkin+" inverse="+maxInverse+" normalLength="+maxNormal+" area="+maxArea+" maxDisplacement="+maxDisplacement+" mesh="+mesh.metrics()+" runtimeClip=NOT_CERTIFIED");
         }catch(RuntimeException|LinkageError e){log(target,choice,"PENDING "+e.getClass().getSimpleName()+": "+e.getMessage());}
     }
-    private static double residual(AffineTransform a,AffineTransform b){
+    static double residual(AffineTransform a,AffineTransform b){
         return Math.max(a.translation().subtract(b.translation()).length(),Math.max(a.columnX().subtract(b.columnX()).length(),Math.max(a.columnY().subtract(b.columnY()).length(),a.columnZ().subtract(b.columnZ()).length())));
     }
-    private static AffineTransform read(yesman.epicfight.api.utils.math.OpenMatrix4f m){
+    static AffineTransform read(yesman.epicfight.api.utils.math.OpenMatrix4f m){
         if(m.m03!=0||m.m13!=0||m.m23!=0||Math.abs(m.m33-1)>2e-5)throw new IllegalArgumentException("native non-affine FK row");
         return new AffineTransform(m.m00,m.m10,m.m20,m.m30,m.m01,m.m11,m.m21,m.m31,m.m02,m.m12,m.m22,m.m32);
     }
