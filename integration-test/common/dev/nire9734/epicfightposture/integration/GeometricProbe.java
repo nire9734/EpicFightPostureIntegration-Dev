@@ -47,6 +47,25 @@ final class GeometricProbe {
             for(var track:clip.tracks().values())shared.retainAll(track.keys().stream().map(PoseClip.Key::time).toList());
             if(shared.isEmpty()){log(target,choice,"RAW PENDING no complete common raw knot");return;}
             var times=new ArrayList<>(shared);var selected=new TreeSet<>(List.of(times.get(0),times.get(times.size()/2),times.get(times.size()-1)));
+            if(plan.plan().orElseThrow().usesAffineSource()){
+                // Before the first possible pose rejection, measure every selected exact key.
+                // Separate native/reader scale from scale recovered through B^-1 * (B * D).
+                for(double time:selected){
+                    double maxRaw=0,maxRecovered=0,maxSpread=0,maxRecoveryDifference=0;String worst="NONE";
+                    for(var joint:clip.rig().joints()){
+                        var key=clip.tracks().get(joint.id()).keys().stream().filter(v->v.time()==time).findFirst().orElseThrow();
+                        var d=key.right();var b=joint.localBind();
+                        var recovered=Trs.fromMatrix(b.inverse().multiply(b.multiply(d.matrix())));
+                        double dev=d.scale().subtract(Vec3.ONE).length();
+                        if(dev>maxRaw){maxRaw=dev;worst=joint.id();}
+                        maxRecovered=Math.max(maxRecovered,recovered.scale().subtract(Vec3.ONE).length());
+                        maxSpread=Math.max(maxSpread,Math.max(d.scale().x(),Math.max(d.scale().y(),d.scale().z()))-Math.min(d.scale().x(),Math.min(d.scale().y(),d.scale().z())));
+                        maxRecoveryDifference=Math.max(maxRecoveryDifference,d.scale().subtract(recovered.scale()).length());
+                        if(dev>1e-8)log(target,choice,"RAW_SCALE time="+time+" joint="+joint.id()+" authored="+d.scale()+" recovered="+recovered.scale());
+                    }
+                    log(target,choice,"RAW_SCALE_SUMMARY time="+time+" worst="+worst+" rawDeviation="+maxRaw+" recoveredDeviation="+maxRecovered+" spread="+maxSpread+" recoveryDifference="+maxRecoveryDifference);
+                }
+            }
             int count=0;double maxDrift=0,maxDirection=0,maxDisplacement=0,maxNative=0,maxInverse=0,maxSkin=0,maxNormal=0,maxArea=0;
             for(double time:selected){
                 var local=new LinkedHashMap<String,AffineTransform>();
