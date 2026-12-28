@@ -1,0 +1,48 @@
+name: Minecraft client integration (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: ['4.0.0']
+    paths: ['integration-test/client-trigger.txt']
+permissions:
+  contents: read
+concurrency:
+  group: minecraft-client-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  minecraft:
+    name: Client ${{ matrix.loader }} (Java ${{ matrix.java }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - loader: forge
+            java: '17'
+          - loader: neoforge
+            java: '21'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Install bounded virtual display and software OpenGL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-utils libgl1-mesa-dri
+          LIBGL_ALWAYS_SOFTWARE=true xvfb-run -a glxinfo -B
+      - name: Run isolated Minecraft client and read-only asset audit
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 'true'
+          GALLIUM_DRIVER: llvmpipe
+        run: python3 tools/run_minecraft_integration.py ${{ matrix.loader }} --client --output integration-evidence --timeout 720
+      - name: Upload diagnostic evidence (no world or third-party assets)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-client-integration-${{ matrix.loader }}
+          path: integration-evidence/
+          if-no-files-found: warn
+          retention-days: 7

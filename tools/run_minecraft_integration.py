@@ -87,6 +87,9 @@ def run(args):
         cmd = ["bash", "gradlew", "--no-daemon", "--console=plain", "--max-workers=2",
                "-PefpiIntegrationDir="+str(game), "-PefpiIntegrationResources="+str(resources),
                "runGameTestServer"]
+        if args.client:
+            cmd[-1:] = ["-PefpiIntegrationClient=true", "runClient"]
+            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *cmd]
         free = shutil.disk_usage(root).free
         try:
             if free < MIN_FREE:
@@ -132,10 +135,14 @@ def run(args):
     evidence = [line.split("[EFPI-INTEGRATION] ", 1)[1] for line in lines if "[EFPI-INTEGRATION] " in line]
     reached = any(line.startswith("LIFECYCLE reached=GAMETEST ") for line in evidence)
     results = [line for line in evidence if line.startswith("RESULT ")]
+    if args.client:
+        reached = any(line.startswith("LIFECYCLE reached=CLIENT ") for line in evidence)
+    expected = "PASS client registered-assets raw evidence only" if args.client else "PASS registered-assets raw evidence only"
     passed = (reason == "PROCESS_EXIT" and exit_code == 0 and reached and len(results)==1
-              and any(line == "PASS registered-assets raw evidence only" for line in evidence))
+              and any(line == expected for line in evidence))
     summary = {"loader": loader, "elapsed_seconds": round(time.monotonic()-start, 2),
-               "exit_code": exit_code, "termination": reason, "gametest_reached": reached,
+               "exit_code": exit_code, "termination": reason, "mode": "client" if args.client else "gametest", "lifecycle_reached": reached,
+               "gametest_reached": reached if not args.client else False,
                "asset_audit": results, "raw_validation_passed": passed,
                "publication": "NOT_AUTHORIZED"}
     (out/"summary.json").write_text(json.dumps(summary, indent=2)+"\n", encoding="utf-8")
@@ -151,6 +158,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("loader", choices=["forge", "neoforge"])
+    parser.add_argument("--client", action="store_true")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--timeout", default=720, type=int)
     a = parser.parse_args()

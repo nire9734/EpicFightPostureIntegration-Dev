@@ -50,7 +50,14 @@ minecraft {
             }
         }
 
-        client {}
+        client {
+            if (project.hasProperty('efpiIntegrationClient')) {
+                workingDirectory project.file(project.property('efpiIntegrationDir'))
+                property 'efpi.integrationClient', 'true'
+                jvmArg '-Xmx2G'
+                jvmArg '-XX:ActiveProcessorCount=4'
+            }
+        }
         server { args '--nogui' }
         if (project.hasProperty('efpiIntegrationDir')) {
             gameTestServer {

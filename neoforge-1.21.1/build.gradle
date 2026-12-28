@@ -26,6 +26,12 @@ neoForge {
     runs {
         client {
             client()
+            if (project.hasProperty('efpiIntegrationClient')) {
+                gameDirectory = project.file(project.property('efpiIntegrationDir'))
+                systemProperty 'efpi.integrationClient', 'true'
+                jvmArgument '-Xmx2G'
+                jvmArgument '-XX:ActiveProcessorCount=4'
+            }
         }
         server {
             server()

@@ -13,7 +13,10 @@ final class RawChannelProbe {
     private static void log(String value){System.out.println("[EFPI-INTEGRATION] "+value);}
     static void run(){
         long generation=RuntimeAnimationRegistry.snapshot().generation();
-        var capture=RegisteredActionReader.capturePreparationEvidence(generation);
+        runCaptured(RegisteredActionReader.capturePreparationEvidence(generation), false);
+    }
+    static void runCaptured(RegisteredActionReader.PreparationEvidence capture,boolean client){
+        long generation=capture.index().generation();
         int inspected=0, resourceAvailable=0, runtimeCanonical=0, resourceCanonical=0, reduced=0;
         for(var e:capture.sources().entrySet()){
             var k=e.getKey();var source=e.getValue();
@@ -48,11 +51,11 @@ final class RawChannelProbe {
                 var fullConversion=EpicFightCoreClipReader.inspectRawChannels(full.model(),copy.rootJoint,map,k.stable(),detached);
                 if(fullConversion.clip().filter(c->c.supported()).isPresent())throw new IllegalStateException("unexpected runtime certification");
                 if(fullConversion.clip().isPresent())resourceCanonical++;
-                log("CHANNEL "+k.id()+" nativeClass="+a.getClass().getSimpleName()+" serverTracks="+source.tracks()
-                    +" detachedTracks="+full.tracks()+" serverKeys="+source.keys()+" detachedKeys="+full.keys()
+                log("CHANNEL "+k.id()+" nativeClass="+a.getClass().getSimpleName()+" "+(client?"clientTracks":"serverTracks")+"="+source.tracks()
+                    +" detachedTracks="+full.tracks()+" "+(client?"clientKeys":"serverKeys")+"="+source.keys()+" detachedKeys="+full.keys()
                     +" subset="+subset+" sharedExact="+sharedExact+" detachedDigest="+full.rawClip()
-                    +" serverGeometry="+conversion.clip().isPresent()+" detachedGeometry="+fullConversion.clip().isPresent()
-                    +" serverReason="+conversion.reason()+" detachedReason="+fullConversion.reason()+" runtimeContract=UNKNOWN");
+                    +" "+(client?"clientGeometry":"serverGeometry")+"="+conversion.clip().isPresent()+" detachedGeometry="+fullConversion.clip().isPresent()
+                    +" "+(client?"clientReason":"serverReason")+"="+conversion.reason()+" detachedReason="+fullConversion.reason()+" runtimeContract=UNKNOWN");
             }catch(RuntimeException|LinkageError unavailable){
                 log("CHANNEL "+k.id()+" PENDING "+unavailable.getClass().getSimpleName()+": "+unavailable.getMessage());
             }finally{
@@ -61,7 +64,7 @@ final class RawChannelProbe {
                     throw new IllegalStateException("registered clip or bind mutated "+k.id());
             }
         }
-        if(inspected==0||generation!=RuntimeAnimationRegistry.snapshot().generation())
+        if(inspected==0||(!client&&generation!=RuntimeAnimationRegistry.snapshot().generation()))
             throw new IllegalStateException("missing or stale channel audit");
         log("CHANNEL_SUMMARY inspected="+inspected+" detached="+resourceAvailable+" reduced="+reduced
             +" serverGeometry="+runtimeCanonical+" detachedGeometry="+resourceCanonical

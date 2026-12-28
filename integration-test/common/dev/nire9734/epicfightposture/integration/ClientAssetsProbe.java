@@ -1,0 +1,54 @@
+package dev.nire9734.epicfightposture.integration;
+
+import dev.nire9734.epicfightposture.animation.core.*;
+import dev.nire9734.epicfightposture.animation.registry.RegisteredActionReader;
+import dev.nire9734.epicfightposture.compat.humanoid.client.ModelPartSnapshotAdapter;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.model.SilverfishModel;
+import net.minecraft.client.model.geom.ModelLayers;
+
+/** Opt-in title-screen client audit; no world creation, network connection or gameplay mutation. */
+final class ClientAssetsProbe {
+    private static boolean done;
+    private static void log(String line){System.out.println("[EFPI-INTEGRATION] "+line);}
+    static void tick(){
+        if(done||!Boolean.getBoolean("efpi.integrationClient"))return;
+        var mc=Minecraft.getInstance();
+        if(!(mc.screen instanceof TitleScreen)||mc.getOverlay()!=null)return;
+        done=true;
+        log("LIFECYCLE reached=CLIENT titleScreen=true resourceOverlay=false world="+(mc.level!=null));
+        try{
+            // This is an observation epoch, not a server admission generation.
+            var capture=RegisteredActionReader.capturePreparationEvidence(1);
+            for(String line:RegisteredActionReader.preparationSummary(capture.index()))log("AUDIT "+line);
+            for(String line:RegisteredActionReader.preparationDetails(capture,128))log("AUDIT "+line);
+            var target=ModelPartSnapshotAdapter.capture(new SilverfishModel<>(mc.getEntityModels().bakeLayer(ModelLayers.SILVERFISH)),
+                "minecraft:silverfish",Evidence.Observation.unknown(new Evidence(Evidence.Origin.UNKNOWN,"client-probe","baked vanilla layer; live renderer variant unverified")),1);
+            var fp=SnapshotFingerprint.of(target);
+            log("MODEL minecraft:silverfish rig="+fp.rig()+" mesh="+fp.mesh()+" joints="+target.rig().joints().size()+" liveRenderer=false");
+            for(var choice:capture.index().choices(RigAugmenter.Action.GUARD_BREAK)){
+                var src=capture.sources().get(choice.victim());if(src==null)continue;
+                var match=RigMatcher.compare(src.model(),target);
+                log("MATCH "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+            }
+            for(var action:java.util.List.of(RigAugmenter.Action.EXECUTION,RigAugmenter.Action.ASSASSINATION)){
+                for(var choice:capture.index().choices(action)){
+                    var src=capture.sources().get(choice.victim());if(src==null)continue;
+                    var match=RigMatcher.compare(src.model(),target);
+                    log("MATCH "+action+" "+choice.key().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
+                }
+            }
+            var result=capture.assessWithoutAuthority(target,false);
+            log("ADMISSION status="+result.status()+" composition="+result.composition().isPresent()+" failures="+result.failures());
+            boolean all=java.util.Arrays.stream(RigAugmenter.Action.values()).allMatch(a->capture.index().choices(a).stream().anyMatch(c->capture.sources().containsKey(c.victim())&&c.actor().map(capture.sources()::containsKey).orElse(true)));
+            log("RESULT registry="+capture.index().assets().size()+" sources="+capture.sources().size()+" threeRaw="+all+" admission="+result.status()+" publication=NOT_AUTHORIZED");
+            if(!all||capture.sources().isEmpty())throw new IllegalStateException("Client registry not complete at tested lifecycle");
+            if(result.composition().isPresent())throw new IllegalStateException("unexpected admission");
+            RawChannelProbe.runCaptured(capture,true);
+            log("PASS client registered-assets raw evidence only");
+        }catch(RuntimeException|LinkageError e){
+            log("CLIENT_FAILURE "+e);e.printStackTrace();
+        }finally{mc.stop();}
+    }
+}
