@@ -10,9 +10,11 @@ import yesman.epicfight.network.client.CPModifyEntityModelYRot;
 import yesman.epicfight.world.capabilities.entitypatch.player.ServerPlayerPatch;
 
 @Mixin(value = EpicFightServerBoundPayloadHandler.class, remap = false)
-public abstract class ExecutionStartupYawPacketMixin {
+public interface ExecutionStartupYawPacketMixin {
     // Cancel the whole task, including EF's separate broadcast of the stale input.
-    @Inject(method = "lambda$handleModifyPlayerModelYRot$6", at = @At("HEAD"), cancellable = true, require = 0)
+    @Inject(method = "lambda$handleModifyPlayerModelYRot$6(Lyesman/epicfight/network/client/CPModifyEntityModelYRot;"
+            + "Lyesman/epicfight/world/capabilities/entitypatch/player/ServerPlayerPatch;)V",
+            at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private static void efpi$rejectStaleStartupYaw(CPModifyEntityModelYRot packet, ServerPlayerPatch patch, CallbackInfo ci) {
         if (ExecutionPlayerHeading.rejectStartupPacket(patch, packet.modelYRot(), packet.disable())) ci.cancel();
     }

@@ -41,4 +41,24 @@ class ExecutionPlayerHeadingTest {
         assertTrue(ExecutionPlayerHeading.packetWouldChange(0F, 0F, true));
         assertFalse(ExecutionPlayerHeading.packetWouldChange(Float.NaN, 0F, true));
     }
+    @Test void startupGateRequiresEveryIndependentCondition() {
+        for (int mask = 0; mask < 32; mask++) {
+            boolean exact = (mask & 1) != 0;
+            boolean camera = (mask & 2) != 0;
+            boolean provider = (mask & 4) != 0;
+            boolean locked = (mask & 8) != 0;
+            boolean startup = (mask & 16) != 0;
+            assertEquals(mask == 29, ExecutionPlayerHeading.startupEligible(
+                    exact, camera, provider, locked, startup), "mask " + mask);
+        }
+    }
+
+    @Test void validEquivalentYawAndNoPatchRemainNative() {
+        assertFalse(ExecutionPlayerHeading.packetWouldChange(30F, 390F, false));
+        assertFalse(ExecutionPlayerHeading.packetWouldChange(30F, 30.005F, false));
+        assertTrue(ExecutionPlayerHeading.packetWouldChange(30F, 30.02F, false));
+        assertTrue(ExecutionPlayerHeading.packetWouldChange(30F, 390F, true));
+        assertFalse(ExecutionPlayerHeading.rejectStartupPacket(null, 90F, false));
+        assertFalse(ExecutionPlayerHeading.rejectStartupPacket(null, 90F, true));
+    }
 }
