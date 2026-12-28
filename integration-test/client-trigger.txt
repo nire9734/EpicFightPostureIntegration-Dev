@@ -1,1 +1,1 @@
-I1 root-motion explicit policy and bounded native body-frame comparison
+I1 root-motion diagnostic and actual native source mesh/chain audit

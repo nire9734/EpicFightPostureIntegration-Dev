@@ -19,6 +19,7 @@ final class GeometricProbe {
             var arm=a.getArmature().get();var raw=a.getAnimationClip();
             var observed=RegisteredActionReader.inspectNativeSource(choice.victim(),capture.index().generation(),arm,raw);
             if(!src.rawRig().equals(observed.rawRig())||!src.rawClip().equals(observed.rawClip()))throw new IllegalStateException("stale source evidence");
+            if(choice.action()==RigAugmenter.Action.GUARD_BREAK)NativeMeshProbe.run(src.model(),target,arm,raw);
             var map=new TreeMap<String,String>();
             for(var joint:src.model().rig().joints())if(map.put(joint.name(),joint.id())!=null)throw new IllegalArgumentException("duplicate joint name");
             var result=EpicFightCoreClipReader.inspectRawChannels(src.model(),arm.rootJoint,map,choice.victim().stable(),raw);
