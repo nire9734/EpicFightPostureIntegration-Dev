@@ -108,6 +108,45 @@ class RegisteredActionInputTest {
         assertNotNull(audit.getChild("inventory").getCommand());
         assertNotNull(audit.getChild("target").getCommand());
     }
+    @Test void preparationNativeSourceIsDetachedAndNotRuntimeTime(){
+        var joint=new yesman.epicfight.api.animation.Joint("a",0,new yesman.epicfight.api.utils.math.OpenMatrix4f());
+        var arm=new yesman.epicfight.api.model.Armature("fixture",1,joint,Map.of("a",joint));
+        arm.bakeOriginMatrices();
+        var clip=EpicFightCoreClipReaderTest.nativeClip();
+        var key=new Key("fixture","fixture:raw");
+        var source=RegisteredActionReader.inspectNativeSource(key,29,arm,clip);
+        assertEquals(29,source.model().generation());assertEquals(1,source.model().rig().joints().size());
+        assertEquals(1,source.rawSeconds(),0);assertEquals(1,source.tracks());assertEquals(2,source.keys());
+        assertTrue(source.model().mesh().value().isEmpty());
+        var asset=new Asset(key,Optional.of(source.rawRig()),Optional.of(source.rawClip()),Optional.empty(),"detached EF fixture");
+        var index=new ActionAssetIndex(29,List.of(asset),List.of(),List.of(),true);
+        var evidence=new RegisteredActionReader.PreparationEvidence(index,Map.of(key,source));
+        var lines=RegisteredActionReader.preparationDetails(evidence,1);
+        assertEquals(1,lines.size());assertTrue(lines.get(0).contains("runtimeTime=UNKNOWN"));
+        assertEquals(lines,RegisteredActionReader.preparationDetails(evidence,1));
+        assertTrue(RegisteredActionReader.preparationDetails(evidence,0).isEmpty());
+        assertThrows(IllegalArgumentException.class,()->new RegisteredActionReader.PreparationEvidence(
+                new ActionAssetIndex(30,List.of(asset),List.of(),List.of(),true),Map.of(key,source)));
+        assertEquals(2,clip.getJointTransforms().get("a").getKeyframes().length);
+    }
+    @Test void preparationActualInventoryWithRealModelRemainsPendingWithoutAuthority(){
+        var evidence=RegisteredActionReader.capturePreparationEvidence(29);
+        var result=evidence.assessWithoutAuthority(RigMatchInputTest.spider(),false);
+        assertEquals(CommonActionPlanner.Status.PENDING,result.status());assertTrue(result.composition().isEmpty());
+        assertEquals(0,result.combinations());
+        var detail=RegisteredActionReader.preparationDetails(evidence,64);
+        assertTrue(detail.size()<=64);assertEquals(detail,RegisteredActionReader.preparationDetails(evidence,64));
+        System.out.println("I1_PREP_DETAIL "+detail);
+        System.out.println("I1_PREP_ADMISSION "+result.status()+" combinations="+result.combinations()+" "+result.failures());
+    }
+    @Test void completeSyntheticContractsCannotReplaceMissingProviderAuthority(){
+        var target=MeshSkinnerTest.box(0,2);
+        var i=CommonActionPlannerTest.index(target,CommonActionPlannerTest.choices());
+        var evidence=new RegisteredActionReader.PreparationEvidence(i,Map.of());
+        assertEquals(CommonActionPlanner.Status.PENDING,evidence.assessWithoutAuthority(target,false).status());
+        assertEquals(CommonActionPlanner.Status.PROTECTED,evidence.assessWithoutAuthority(target,true).status());
+        assertTrue(evidence.assessWithoutAuthority(target,false).composition().isEmpty());
+    }
     private static String count(Set<String> s){return s==null?"UNAVAILABLE":Integer.toString(s.size());}
     private static Set<String> efKeys(){
         try{return AnimationManager.getInstance().getAnimations(a->true).keySet().stream().map(Object::toString).collect(java.util.stream.Collectors.toSet());}

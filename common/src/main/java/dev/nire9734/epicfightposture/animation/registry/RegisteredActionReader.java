@@ -32,16 +32,49 @@ public final class RegisteredActionReader {
         return capture(generation,bindings,List.of());
     }
     public static ActionAssetIndex capture(long generation,Map<Key,Binding> bindings,List<ObservedGuard> observedGuards){
-        return captureInternal(generation,bindings,observedGuards,false);
+        return captureInternal(generation,bindings,observedGuards,false,null);
     }
     /** Explicit pre-publication inventory: only declared/registered action participants
      * are inspected, with a separate count cap. No target Patch or resolver required.
      * No bindings or execution contracts are synthesized from registrations. */
     public static ActionAssetIndex captureForPreparation(long generation){
-        return captureInternal(generation,Map.of(),List.of(),true);
+        return capturePreparationEvidence(generation).index();
+    }
+    /** Detached source data, not an established time or reuse contract. */
+    public record NativeSource(ModelSnapshot model,String rawRig,String rawClip,double rawSeconds,int tracks,long keys) {
+        public NativeSource {
+            Objects.requireNonNull(model);Objects.requireNonNull(rawRig);Objects.requireNonNull(rawClip);
+            if(!Double.isFinite(rawSeconds)||rawSeconds<0||tracks<1||keys<tracks)
+                throw new IllegalArgumentException("invalid native source metadata");
+        }
+    }
+    public record PreparationEvidence(ActionAssetIndex index,Map<Key,NativeSource> sources) {
+        public PreparationEvidence {
+            Objects.requireNonNull(index);
+            sources=Collections.unmodifiableMap(new TreeMap<>(sources));
+            for(var e:sources.entrySet()){
+                var a=index.assets().get(e.getKey());var n=e.getValue();
+                if(a==null||n.model().generation()!=index.generation()
+                        ||!n.model().modelId().equals(e.getKey().id())
+                        ||!a.rawRig().equals(Optional.of(n.rawRig()))||!a.rawClip().equals(Optional.of(n.rawClip())))
+                    throw new IllegalArgumentException("stale native source evidence");
+            }
+        }
+        /** No provider-authorized selection domain has been established at this boundary.
+         * Explicit empty sets for ALL actions (including the guard default) are intentional. */
+        public CommonActionPlanner.Result assessWithoutAuthority(ModelSnapshot target,boolean nativeProtected){
+            return CommonActionPlanner.search(index,target,new CommonActionPlanner.Policy(index.generation(),nativeProtected,
+                    Map.of(Action.GUARD_BREAK,Set.of(),Action.EXECUTION,Set.of(),Action.ASSASSINATION,Set.of())),
+                    CommonActionPlanner.Budget.defaults());
+        }
+    }
+    public static PreparationEvidence capturePreparationEvidence(long generation){
+        var sources=new TreeMap<Key,NativeSource>();
+        var index=captureInternal(generation,Map.of(),List.of(),true,sources);
+        return new PreparationEvidence(index,sources);
     }
     private static ActionAssetIndex captureInternal(long generation,Map<Key,Binding> bindings,
-            List<ObservedGuard> observedGuards,boolean preparation){
+            List<ObservedGuard> observedGuards,boolean preparation,Map<Key,NativeSource> sources){
         var assets=new TreeMap<Key,Asset>();var choices=new ArrayList<Choice>();var pending=new ArrayList<PendingChoice>();var issues=new ArrayList<String>();boolean complete=true;
         var refs=new TreeMap<Key,AssetAccessor<? extends StaticAnimation>>();
         try{
@@ -56,10 +89,12 @@ public final class RegisteredActionReader {
             if(!preparation)for(var e:refs.entrySet())assets.put(e.getKey(),inspect(e.getKey(),e.getValue(),bindings.get(e.getKey())));
         }catch(RuntimeException|LinkageError ex){issues.add("EF inventory: "+ex.getClass().getSimpleName()+": "+ex.getMessage());complete=false;}
         try{
-            for(var a:Arrays.<AssetAccessor<? extends StaticAnimation>>asList(Animations.BIPED_COMMON_NEUTRALIZED,Animations.ENDERMAN_NEUTRALIZED,
-                    Animations.VEX_NEUTRALIZED,Animations.SPIDER_NEUTRALIZED,Animations.DRAGON_NEUTRALIZED,Animations.WITHER_NEUTRALIZED))
-                guard(a,Role.EF_DECLARED,refs,choices,issues);
-            guard(GolemAnimations.GOLEM_NEUTRALIZED,Role.EFPI_DECLARED,refs,choices,issues);
+            var guards=Arrays.<AssetAccessor<? extends StaticAnimation>>asList(Animations.BIPED_COMMON_NEUTRALIZED,Animations.ENDERMAN_NEUTRALIZED,
+                    Animations.VEX_NEUTRALIZED,Animations.SPIDER_NEUTRALIZED,Animations.DRAGON_NEUTRALIZED,Animations.WITHER_NEUTRALIZED);
+            var names=List.of("BIPED_COMMON_NEUTRALIZED","ENDERMAN_NEUTRALIZED","VEX_NEUTRALIZED","SPIDER_NEUTRALIZED","DRAGON_NEUTRALIZED","WITHER_NEUTRALIZED");
+            for(int i=0;i<guards.size();i++)
+                guard(guards.get(i),Role.EF_DECLARED,names.get(i),refs,choices,issues);
+            guard(GolemAnimations.GOLEM_NEUTRALIZED,Role.EFPI_DECLARED,"GOLEM_NEUTRALIZED",refs,choices,issues);
             for(var g:observedGuards){
                 // The owning integration caller supplies the observed NEUTRALIZE
                 // selection; never run a patch callback during discovery.
@@ -88,13 +123,17 @@ public final class RegisteredActionReader {
         if(preparation){
             var participants=new TreeSet<Key>();
             for(var choice:choices){participants.add(choice.victim());choice.actor().ifPresent(participants::add);}
+            for(var choice:pending){
+                choice.victimReference().filter(refs::containsKey).ifPresent(participants::add);
+                choice.actorReference().filter(refs::containsKey).ifPresent(participants::add);
+            }
             if(participants.size()>MAX_PREPARATION_CLIPS){
                 complete=false;issues.add("preparation participant clip budget: "+participants.size());
             }
             for(var e:refs.entrySet()){
                 var k=e.getKey();
                 if(participants.size()<=MAX_PREPARATION_CLIPS&&participants.contains(k))
-                    assets.put(k,inspect(k,e.getValue(),null));
+                    assets.put(k,inspect(k,e.getValue(),null,generation,sources));
                 else assets.put(k,new Asset(k,Optional.empty(),Optional.empty(),Optional.empty(),
                         "EF registration identity; clip inspection deferred"));
             }
@@ -115,14 +154,14 @@ public final class RegisteredActionReader {
     private static Evidence.Observation<String> observed(String provider,String detail,String value){
         return Evidence.Observation.present(value,new Evidence(Evidence.Origin.AUTHORED,provider,detail));
     }
-    private static void guard(AssetAccessor<? extends StaticAnimation> a,Role role,
+    private static void guard(AssetAccessor<? extends StaticAnimation> a,Role role,String declaration,
                               Map<Key,AssetAccessor<? extends StaticAnimation>> refs,List<Choice> choices,List<String> issues){
         try{
             var k=known(a,refs);
             if(choices.stream().anyMatch(c->c.action()==Action.GUARD_BREAK&&c.key().equals(k)))return;
             choices.add(new Choice(k,Action.GUARD_BREAK,k,Optional.empty(),role,
                     Map.of(Fact.ROLE,observed(k.provider(),"declared neutralize accessor",role.name())),Optional.empty(),List.of(),Set.of()));
-        }catch(RuntimeException|LinkageError e){issues.add("unresolved "+role+" neutralize declaration");}
+        }catch(RuntimeException|LinkageError e){issues.add("unresolved "+role+" "+declaration+" reference="+reference(a).map(Key::id).orElse("UNKNOWN"));}
     }
     private static Optional<Key> reference(AssetAccessor<? extends StaticAnimation> accessor){
         try{return accessor==null||accessor.registryName()==null?Optional.empty():Optional.of(key(accessor.registryName()));}
@@ -193,6 +232,59 @@ public final class RegisteredActionReader {
         }
         return List.copyOf(lines);
     }
+    /** Actual EF API fixture and registered path share the same native geometry/time reader.
+     * Raw clip seconds do not establish runtime event/timing semantics. */
+    public static NativeSource inspectNativeSource(Key key,long generation,yesman.epicfight.api.model.Armature arm,
+            yesman.epicfight.api.animation.AnimationClip raw){
+        String rig=EpicFightSkeletonReader.inspect(arm).fingerprint();
+        var checked=EpicFightClipAdapter.inspect(rig,raw);
+        if(!checked.available())throw new IllegalArgumentException(checked.reason());
+        return source(key,generation,arm,rig,AnimationEvidenceDigest.clip(checked.clip()),checked);
+    }
+    private static NativeSource source(Key key,long generation,yesman.epicfight.api.model.Armature arm,String rig,String clip,
+            EpicFightClipAdapter.Inspection checked){
+        var data=checked.clip();
+        var model=GenericArmatureAdapter.captureNative(arm,key.id(),generation);
+        if(data.tracks().keySet().stream().anyMatch(name->arm.searchJointByName(name)==null))
+            throw new IllegalArgumentException("track outside native bind");
+        long keys=data.tracks().values().stream().mapToLong(List::size).sum();
+        return new NativeSource(model,rig,clip,data.seconds(),data.tracks().size(),keys);
+    }
+    /** Bounded detailed evidence for explicit OP audit, not a periodic log. */
+    public static List<String> preparationDetails(PreparationEvidence evidence,int limit){
+        if(limit<0||limit>128)throw new IllegalArgumentException("detail budget");
+        var index=evidence.index();var lines=new ArrayList<String>();
+        for(Action action:Action.values()){
+            for(var p:index.pending(action)){
+                if(lines.size()>=limit)break;
+                lines.add(action+" PENDING "+p.key().stable()+" actor="+p.actorReference()+" victim="+p.victimReference()
+                        +" registeredTiming="+p.timing()+" reason="+p.reason());
+            }
+            for(var c:index.choices(action)){
+                if(lines.size()>=limit)break;
+                lines.add(action+" "+c.key().stable()+" actor="+c.actor()+" victim="+c.victim().stable()
+                        +" registeredTiming="+c.timing()+" missing="+c.missing()
+                        +" victimEvidence="+assetEvidence(index,c.victim())
+                        +" actorEvidence="+c.actor().map(k->assetEvidence(index,k)).orElse("NOT_APPLICABLE"));
+            }
+        }
+        for(var e:evidence.sources().entrySet()){
+            if(lines.size()>=limit)break;
+            var n=e.getValue();
+            lines.add("SOURCE "+e.getKey().stable()+" rawRig="+n.rawRig()+" rawClip="+n.rawClip()
+                    +" canonicalBind="+SnapshotFingerprint.rigOf(n.model().rig())+" joints="+n.model().rig().joints().size()
+                    +" rawSeconds="+n.rawSeconds()+" tracks="+n.tracks()+" keys="+n.keys()+" runtimeTime=UNKNOWN");
+        }
+        for(String issue:index.issues()){
+            if(lines.size()>=limit)break;
+            lines.add("ISSUE "+issue);
+        }
+        return List.copyOf(lines);
+    }
+    private static String assetEvidence(ActionAssetIndex index,Key key){
+        var a=index.assets().get(key);
+        return a==null?"UNKNOWN":a.evidence();
+    }
     private static boolean hasRaw(Asset asset){
         return asset!=null&&asset.rawRig().isPresent()&&asset.rawClip().isPresent();
     }
@@ -202,6 +294,9 @@ public final class RegisteredActionReader {
         return new PairTiming(new dev.nire9734.epicfightposture.animation.core.Vec3(o.x,o.y,o.z),type.rotationOffset(),type.totalTick());
     }
     private static Asset inspect(Key k,AssetAccessor<? extends StaticAnimation> accessor,Binding binding){
+        return inspect(k,accessor,binding,0,null);
+    }
+    private static Asset inspect(Key k,AssetAccessor<? extends StaticAnimation> accessor,Binding binding,long generation,Map<Key,NativeSource> sources){
         Optional<String> rig=Optional.empty(),clip=Optional.empty();Optional<Canonical> canonical=Optional.empty();String evidence="EF manager registration identity";
         try{
             var a=accessor.get();
@@ -212,6 +307,10 @@ public final class RegisteredActionReader {
             var checked=EpicFightClipAdapter.inspect(rig.orElseThrow(),raw);
             if(checked.available())clip=Optional.of(AnimationEvidenceDigest.clip(checked.clip()));
             else evidence+="; "+checked.reason();
+            if(sources!=null&&checked.available()){
+                try{sources.put(k,source(k,generation,arm,rig.orElseThrow(),clip.orElseThrow(),checked));}
+                catch(RuntimeException|LinkageError ex){evidence+="; native bind unavailable: "+ex.getClass().getSimpleName()+": "+ex.getMessage();}
+            }
             if(binding!=null){
                 if(!rig.equals(Optional.of(binding.rawRig()))||!clip.equals(Optional.of(binding.rawClip())))
                     evidence+="; stale or unavailable canonical binding";

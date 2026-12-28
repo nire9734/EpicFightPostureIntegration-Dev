@@ -63,7 +63,15 @@ public final class RuntimeAnimationRegistry {
      * No retained generic catalogue, resolver access, patch lookup or admission. */
     public static synchronized List<String> auditPrepublication(){
         if(!active)return List.of("PREPUBLICATION server inventory unavailable; publication=NOT_AUTHORIZED");
-        try{return RegisteredActionReader.preparationSummary(RegisteredActionReader.captureForPreparation(generation));}
+        try{
+            var evidence=RegisteredActionReader.capturePreparationEvidence(generation);
+            var lines=new ArrayList<>(RegisteredActionReader.preparationSummary(evidence.index()));
+            lines.add("PREPUBLICATION nativeSources="+evidence.sources().size()+" providerScope=UNKNOWN admission=PENDING");
+            var detail=RegisteredActionReader.preparationDetails(evidence,64);
+            lines.addAll(detail);
+            if(detail.size()==64)lines.add("PREPUBLICATION detail limit reached; inventory is not exhausted by this report");
+            return List.copyOf(lines);
+        }
         catch(RuntimeException|LinkageError unavailable){
             return List.of("PREPUBLICATION capture unavailable: "+unavailable.getClass().getSimpleName()
                     +"; publication=NOT_AUTHORIZED");
