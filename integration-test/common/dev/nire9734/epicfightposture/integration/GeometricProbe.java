@@ -35,7 +35,10 @@ final class GeometricProbe {
             var mesh=MeshSkinner.build(target,augmentation);
             if(mesh.status()!=MeshSkinner.Status.SUCCESS){log(target,choice,"MESH "+mesh.status()+" reason="+mesh.reason());return;}
             if(target.modelId().equals("minecraft:silverfish"))BindResidualProbe.run(target.modelId()+" "+choice.key().id(),src.model().rig(),augmentation.rig().orElseThrow());
-            var plan=PoseRetargeter.prepare(request,augmentation,Set.of());
+            var strict=PoseRetargeter.prepare(request,augmentation,Set.of());
+            var plan=clip.convention()==PoseClip.Convention.BIND_POST_DELTA?
+                PoseRetargeter.prepareBindPostAffine(request,augmentation,Set.of()):strict;
+            log(target,choice,"PLAN_COMPARE strict="+strict.status()+" affine="+plan.status()+" affineUsed="+plan.plan().map(PoseRetargeter.Plan::usesAffineSource).orElse(false)+" reason="+plan.reason());
             if(plan.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+plan.status()+" reason="+plan.reason()+" mesh="+mesh.metrics());return;}
             if(!clip.tracks().keySet().equals(clip.rig().byId().keySet())){log(target,choice,"RAW PENDING missing complete observed pose");return;}
             // Exact shared authored/baked raw knots, never PoseClip.sample() or an
@@ -44,7 +47,7 @@ final class GeometricProbe {
             for(var track:clip.tracks().values())shared.retainAll(track.keys().stream().map(PoseClip.Key::time).toList());
             if(shared.isEmpty()){log(target,choice,"RAW PENDING no complete common raw knot");return;}
             var times=new ArrayList<>(shared);var selected=new TreeSet<>(List.of(times.get(0),times.get(times.size()/2),times.get(times.size()-1)));
-            int count=0;double maxDrift=0,maxDirection=0,maxDisplacement=0;
+            int count=0;double maxDrift=0,maxDirection=0,maxDisplacement=0,maxNative=0,maxInverse=0,maxSkin=0,maxNormal=0,maxArea=0;
             for(double time:selected){
                 var local=new LinkedHashMap<String,AffineTransform>();
                 for(var joint:clip.rig().joints()){
@@ -57,16 +60,58 @@ final class GeometricProbe {
                     };
                     local.put(joint.id(),value);
                 }
-                var pose=PoseRetargeter.transform(plan.plan().orElseThrow(),new Pose(clip.rig(),local));
+                var sourcePose=new Pose(clip.rig(),local);
+                var nativePose=new yesman.epicfight.api.animation.Pose();
+                for(var joint:clip.rig().joints()){
+                    var key=java.util.Arrays.stream(raw.getJointTransforms().get(joint.name()).getKeyframes()).filter(k->k.time()==time).findFirst().orElseThrow();
+                    nativePose.putJointData(joint.name(),key.transform());
+                }
+                var nativeModel=arm.getPoseAsTransformMatrix(nativePose,false);
+                var nativeSkin=arm.getPoseAsTransformMatrix(nativePose,true);
+                for(var joint:clip.rig().joints()){
+                    int index=arm.searchJointByName(joint.name()).getId();
+                    var sm=sourcePose.model().get(joint.id());
+                    var ib=clip.rig().inverseModelBind().get(joint.id());
+                    maxNative=Math.max(maxNative,residual(sm,read(nativeModel[index])));
+                    maxInverse=Math.max(maxInverse,residual(AffineTransform.IDENTITY,clip.rig().modelBind().get(joint.id()).multiply(ib)));
+                    maxSkin=Math.max(maxSkin,residual(sm.multiply(ib),read(nativeSkin[index])));
+                }
+                log(target,choice,"NATIVE_FK rawKnot="+time+" maxFk="+maxNative+" maxInverse="+maxInverse+" maxSkin="+maxSkin);
+                if(Math.max(maxNative,maxSkin)>2e-5)throw new IllegalStateException("native source FK/skin mismatch");
+                var pose=PoseRetargeter.transform(plan.plan().orElseThrow(),sourcePose);
                 if(pose.status()!=PoseRetargeter.Status.SUCCESS){log(target,choice,"POSE "+pose.status()+" rawKnot="+time+" priorSamples="+count+" reason="+pose.reason());return;}
                 var metrics=pose.metrics().orElseThrow();
                 var deformed=CpuSkinner.deform(mesh.mesh().orElseThrow(),pose.pose().orElseThrow());
                 maxDrift=Math.max(maxDrift,metrics.maxTargetSegmentDrift());
                 maxDirection=Math.max(maxDirection,metrics.meanTransportedDirectionError());
-                maxDisplacement=Math.max(maxDisplacement,deformed.maxDisplacement());count++;
+                maxDisplacement=Math.max(maxDisplacement,deformed.maxDisplacement());
+                var m=mesh.mesh().orElseThrow();
+                for(int j=0;j<m.vertices().size();j++){
+                    var before=m.vertices().get(j).normal().value();var after=deformed.vertices().get(j).normal().value();
+                    if(before.isPresent()&&after.isPresent())maxNormal=Math.max(maxNormal,Math.abs(before.get().length()-after.get().length()));
+                }
+                for(var face:m.faces()){
+                    double area0=area(face.indices(),j->m.vertices().get(j).position());
+                    double area1=area(face.indices(),j->deformed.vertices().get(j).position());
+                    maxArea=Math.max(maxArea,Math.abs(area0-area1));
+                }
+                log(target,choice,"RAW_SAMPLE time="+time+" metrics="+metrics+" displacement="+deformed.maxDisplacement()+" normalLengthError="+maxNormal+" areaError="+maxArea);
+                count++;
             }
             log(target,choice,"RAW_POSE_WITNESS samples="+count+" virtuals="+augmentation.virtuals().size()+" maxTargetSegmentDrift="+maxDrift
-                +" meanTransportedDirectionErrorMax="+maxDirection+" maxDisplacement="+maxDisplacement+" mesh="+mesh.metrics()+" runtimeClip=NOT_CERTIFIED");
+                +" meanTransportedDirectionErrorMax="+maxDirection+" nativeFk="+maxNative+" nativeSkin="+maxSkin+" inverse="+maxInverse+" normalLength="+maxNormal+" area="+maxArea+" maxDisplacement="+maxDisplacement+" mesh="+mesh.metrics()+" runtimeClip=NOT_CERTIFIED");
         }catch(RuntimeException|LinkageError e){log(target,choice,"PENDING "+e.getClass().getSimpleName()+": "+e.getMessage());}
+    }
+    private static double residual(AffineTransform a,AffineTransform b){
+        return Math.max(a.translation().subtract(b.translation()).length(),Math.max(a.columnX().subtract(b.columnX()).length(),Math.max(a.columnY().subtract(b.columnY()).length(),a.columnZ().subtract(b.columnZ()).length())));
+    }
+    private static AffineTransform read(yesman.epicfight.api.utils.math.OpenMatrix4f m){
+        if(m.m03!=0||m.m13!=0||m.m23!=0||Math.abs(m.m33-1)>2e-5)throw new IllegalArgumentException("native non-affine FK row");
+        return new AffineTransform(m.m00,m.m10,m.m20,m.m30,m.m01,m.m11,m.m21,m.m31,m.m02,m.m12,m.m22,m.m32);
+    }
+    private static double area(java.util.List<Integer> indices,java.util.function.IntFunction<Vec3> position){
+        Vec3 a=position.apply(indices.get(0));double sum=0;
+        for(int i=1;i+1<indices.size();i++)sum+=position.apply(indices.get(i)).subtract(a).cross(position.apply(indices.get(i+1)).subtract(a)).length()/2;
+        return sum;
     }
 }

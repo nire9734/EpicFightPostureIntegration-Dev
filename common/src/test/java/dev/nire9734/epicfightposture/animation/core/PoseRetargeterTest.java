@@ -190,4 +190,55 @@ class PoseRetargeterTest {
         var own=solve(p,rotate(s.rig(),"mid",new Vec3(0,0,1),Math.PI/2));
         vector(new Vec3(-1,1,0),point(own.pose().orElseThrow(),"b"));metrics(own);
     }
+
+    private static ModelSnapshot nativeFixture(AffineTransform root){
+        var j0=new Rig.Joint("a","a",Optional.empty(),Rig.Role.COMPONENT_ROOT,root,Evidence.Observation.present(root.translation(),E),E);
+        var s=model("affine",j0,j("b","a",1,0,0),j("c","b",1,0,0));
+        return new ModelSnapshot("epicfight",s.modelId(),s.variant(),s.generation(),s.sourceFrame(),s.rig(),s.mesh(),s.evidence());
+    }
+    private static PoseRetargeter.Preparation affinePrepare(ModelSnapshot s,ModelSnapshot t){
+        var req=request(s,anchors(s,t,chainMap(),Set.of()),List.of());
+        return PoseRetargeter.prepareBindPostAffine(req,RigAugmenter.augment(t,List.of(req)),Set.of());
+    }
+    @Test void optInAffineLeavesStrictTrsResultIdentical(){
+        var s=nativeFixture(Quaternion.axisAngle(new Vec3(0,1,0),.23).rotationMatrix());var t=chain("t",2,1);
+        var strict=plan(s,t,chainMap(),Set.of());var opt=affinePrepare(s,t).plan().orElseThrow();
+        assertFalse(opt.usesAffineSource());
+        var pose=rotate(s.rig(),"b",new Vec3(0,0,1),.6);
+        assertEquals(solve(strict,pose).pose().orElseThrow().local(),solve(opt,pose).pose().orElseThrow().local());
+    }
+    @Test void affineBindPostRetainsSourceAndReconstructsTarget(){
+        var root=new AffineTransform(1,4e-7,0,0,0,1,0,0,0,0,1,0);
+        var s=nativeFixture(root);var t=chain("t",2,1);
+        assertEquals(PoseRetargeter.Status.REJECTED,prepare(s,t,chainMap(),Set.of()).status());
+        var prep=affinePrepare(s,t);assertEquals(PoseRetargeter.Status.SUCCESS,prep.status(),prep.reason());
+        var p=prep.plan().orElseThrow();assertTrue(p.usesAffineSource());assertSame(s.rig(),p.source());
+        assertEquals(root,s.rig().byId().get("a").localBind());
+        assertEquals(Pose.bind(t.rig()).local(),solve(p,Pose.bind(s.rig())).pose().orElseThrow().local());
+        var raw=new LinkedHashMap<>(Pose.bind(s.rig()).local());
+        raw.put("a",root.multiply(Quaternion.axisAngle(new Vec3(0,0,1),.4).rotationMatrix()));
+        var src=new Pose(s.rig(),raw);var out=solve(p,src);metrics(out);
+        assertEquals(root,s.rig().byId().get("a").localBind());
+        assertEquals(0,src.model().get("a").translation().length(),EPS);
+        var factor=AffineBindMotion.factor(root);
+        assertTrue(factor.distortion()>0&&factor.distortion()<AffineBindMotion.LOCAL_BUDGET);
+        assertTrue(factor.reconstruction()<1e-12);
+        assertTrue(point(out.pose().orElseThrow(),"c").y()>0.5);
+    }
+    @Test void affineRejectsExcessiveShearNonUniformReflectionAndSingular(){
+        var t=chain("t",2,1);
+        for(var m:List.of(new AffineTransform(1,.01,0,0,0,1,0,0,0,0,1,0),
+                          new AffineTransform(1,0,0,0,0,1.01,0,0,0,0,1,0),
+                          new AffineTransform(-1,0,0,0,0,1,0,0,0,0,1,0))){
+            assertNotEquals(PoseRetargeter.Status.SUCCESS,affinePrepare(nativeFixture(m),t).status());
+        }
+        assertThrows(IllegalArgumentException.class,()->AffineBindMotion.factor(new AffineTransform(1,0,0,0,0,0,0,0,0,0,1,0)));
+    }
+    @Test void affineRejectsAnimatedScaleEvenWhenStaticResidualIsSmall(){
+        var root=new AffineTransform(1,4e-7,0,0,0,1,0,0,0,0,1,0);
+        var s=nativeFixture(root);var t=chain("t",2,1);var p=affinePrepare(s,t).plan().orElseThrow();
+        var raw=new LinkedHashMap<>(Pose.bind(s.rig()).local());
+        raw.put("a",root.multiply(new Trs(Vec3.ZERO,Quaternion.IDENTITY,new Vec3(1.01,1.01,1.01)).matrix()));
+        assertNotEquals(PoseRetargeter.Status.SUCCESS,PoseRetargeter.transform(p,new Pose(s.rig(),raw)).status());
+    }
 }

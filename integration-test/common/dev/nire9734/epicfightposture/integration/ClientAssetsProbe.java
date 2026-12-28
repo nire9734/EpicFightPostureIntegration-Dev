@@ -37,7 +37,7 @@ final class ClientAssetsProbe {
             var result=inspect(capture,target,false);
             // Read the actual existing discovery ownership, not inferred from a mob name.
             // A baked layer is only geometry evidence and never authorizes attachment.
-            for(String id:java.util.List.of("minecraft:pillager","minecraft:vindicator")){
+            for(String id:java.util.List.of("minecraft:pillager")){
                 var entry=GenericModelPreparation.entries().get(id);
                 log("CANDIDATE "+id+" staticOwner="+(entry==null?"UNKNOWN":entry.owner())+" state="+(entry==null?"UNKNOWN":entry.state())+" liveOwnership=UNKNOWN");
                 try {
@@ -47,37 +47,12 @@ final class ClientAssetsProbe {
                     inspect(capture,candidate,entry!=null&&entry.owner()!=dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNOWNED);
                 } catch(RuntimeException|LinkageError e){log("CANDIDATE "+id+" PENDING "+e);}
             }
-            // Bounded fallback search of already captured vanilla/installed-mod snapshots.
-            // Part names are only an exploratory human-shape filter, never admission.
-            int inspected=0;
-            var entries=new java.util.TreeMap<>(GenericModelPreparation.entries());
-            for(var e:entries.values()){
-                if(e.id().startsWith("efasset:")||e.snapshot().isEmpty())continue;
-                var snapshot=e.snapshot().orElseThrow();
-                var names=snapshot.rig().joints().stream().map(j->j.name().toLowerCase(java.util.Locale.ROOT).replace("_","")).toList();
-                boolean humanoidHint=names.stream().anyMatch(n->n.contains("head"))&&
-                    names.stream().anyMatch(n->n.contains("leftarm"))&&names.stream().anyMatch(n->n.contains("rightarm"))&&
-                    names.stream().anyMatch(n->n.contains("leftleg"))&&names.stream().anyMatch(n->n.contains("rightleg"));
-                if(e.id().startsWith("minecraft:")||humanoidHint)
-                    log("FALLBACK_INVENTORY "+e.id()+" owner="+e.owner()+" state="+e.state()+" humanPartHint="+humanoidHint+" joints="+snapshot.rig().joints().size());
+            var illusioner=GenericModelPreparation.entries().get("minecraft:illusioner");
+            if(illusioner==null||illusioner.snapshot().isEmpty())log("PRIMARY minecraft:illusioner PENDING snapshot unavailable");
+            else{
+                log("PRIMARY minecraft:illusioner staticOwner="+illusioner.owner()+" liveOwnership=UNKNOWN");
+                inspect(capture,illusioner.snapshot().orElseThrow(),illusioner.owner()!=dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNOWNED);
             }
-            for(boolean vanilla:java.util.List.of(true,false)){
-                for(var e:entries.values()){
-                    if(e.id().startsWith("efasset:")||e.id().startsWith("minecraft:")!=vanilla||e.snapshot().isEmpty()
-                        ||e.owner()!=dev.nire9734.epicfightposture.animation.registry.GenericArmatureAdapter.Owner.UNOWNED)continue;
-                    var snapshot=e.snapshot().orElseThrow();
-                    var names=snapshot.rig().joints().stream().map(j->j.name().toLowerCase(java.util.Locale.ROOT).replace("_","")).toList();
-                    if(!names.stream().anyMatch(n->n.contains("head"))||!names.stream().anyMatch(n->n.contains("leftarm"))
-                        ||!names.stream().anyMatch(n->n.contains("rightarm"))||!names.stream().anyMatch(n->n.contains("leftleg"))
-                        ||!names.stream().anyMatch(n->n.contains("rightleg")))continue;
-                    if(inspected>=4)break;
-                    // Use already captured actual geometry. Observation generation is not server authority.
-                    log("FALLBACK_CANDIDATE "+e.id()+" staticOwner="+e.owner()+" generation="+e.generation()+" liveOwnership=UNKNOWN");
-                    try {inspect(capture,snapshot,false);inspected++;}catch(RuntimeException|LinkageError failure){log("FALLBACK_CANDIDATE "+e.id()+" PENDING "+failure);}
-                }
-                if(inspected>0)break;
-            }
-            log("FALLBACK_SUMMARY inspected="+inspected+" selection=NOT_AUTHORIZED");
             boolean all=java.util.Arrays.stream(RigAugmenter.Action.values()).allMatch(a->capture.index().choices(a).stream().anyMatch(c->capture.sources().containsKey(c.victim())&&c.actor().map(capture.sources()::containsKey).orElse(true)));
             log("RESULT registry="+capture.index().assets().size()+" sources="+capture.sources().size()+" threeRaw="+all+" admission="+result.status()+" publication=NOT_AUTHORIZED");
             if(!all||capture.sources().isEmpty())throw new IllegalStateException("Client registry not complete at tested lifecycle");
@@ -94,6 +69,8 @@ final class ClientAssetsProbe {
             for(var choice:capture.index().choices(RigAugmenter.Action.GUARD_BREAK)){
                 var src=capture.sources().get(choice.victim());if(src==null)continue;
                 var match=RigMatcher.compare(src.model(),target);
+                if(target.modelId().equals("minecraft:illusioner")&&choice.victim().id().contains("biped/skill/guard_break1"))
+                    SegmentProbe.run(src.model(),target,match);
                 log("MATCH "+target.modelId()+" "+choice.victim().stable()+" confirmed="+match.mapping().size()+" total="+match.total()+" sourceNodes="+match.sourceNodes().stream().map(n->n.state().name()).toList());
                 GeometricProbe.run(capture,target,choice,match);
             }

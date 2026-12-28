@@ -40,6 +40,16 @@ public final class RegisteredAssetsProbe {
                 +" canonical=UNPROVEN silverfish=PENDING providerScope=UNKNOWN publication=NOT_AUTHORIZED");
         if(!ready || !allResolved || !allRaw || sources<=0)
             throw new IllegalStateException("EFPI registered asset audit incomplete; see EFPI-INTEGRATION result");
+        // Detached real entity construction on the server thread; no spawn, AI tick,
+        // equipment, task, renderer or registration mutation.
+        var illusioner=net.minecraft.world.entity.EntityType.ILLUSIONER.create(helper.getLevel());
+        if(illusioner==null)log("OWNER_ENTITY minecraft:illusioner construction=UNAVAILABLE");
+        else {
+            var attached=yesman.epicfight.world.capabilities.EpicFightCapabilities.getEntityPatch(
+                illusioner,yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch.class);
+            log("OWNER_ENTITY minecraft:illusioner constructed=true addedToWorld=false attached="+
+                (attached==null?"NONE":attached.getClass().getName())+" serverAuthority=UNPROVEN");
+        }
         RawChannelProbe.run();
         log("PASS registered-assets raw evidence only");
         helper.succeed();

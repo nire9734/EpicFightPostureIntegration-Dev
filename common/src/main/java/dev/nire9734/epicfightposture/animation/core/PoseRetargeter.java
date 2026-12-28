@@ -24,17 +24,19 @@ public final class PoseRetargeter {
         private final Map<String,String> root;
         private final Map<String,Double> sourceSpan,targetSpan;
         private final boolean identity;
+        private final AffineBindMotion affineSource;
         private Plan(Rig s,Rig t,Map<String,String> m,Set<String> passive,Map<String,VirtualBasis> bases,
-                     List<Anchor> anchors,Map<String,String> root,Map<String,Double> ss,Map<String,Double> ts,boolean identity) {
+                     List<Anchor> anchors,Map<String,String> root,Map<String,Double> ss,Map<String,Double> ts,boolean identity,AffineBindMotion affineSource) {
             source=s;target=t;mapping=Map.copyOf(m);this.passive=Set.copyOf(passive);this.bases=Map.copyOf(bases);
             this.anchors=List.copyOf(anchors);this.root=Map.copyOf(root);sourceSpan=Map.copyOf(ss);targetSpan=Map.copyOf(ts);
-            this.identity=identity;
+            this.identity=identity;this.affineSource=affineSource;
             Map<String,String> rev=new HashMap<>();m.forEach((a,b)->rev.put(b,a));reverse=Map.copyOf(rev);
         }
         public Rig source(){return source;} public Rig target(){return target;}
         public Map<String,String> mapping(){return mapping;}
         public Map<String,VirtualBasis> virtualBases(){return bases;}
         public Set<String> passiveSource(){return passive;}
+        public boolean usesAffineSource(){return affineSource!=null;}
     }
     public record Preparation(Status status,Optional<Plan> plan,String reason) {}
     /** Angles in radians, lengths in canonical blocks, normalized position RMS is dimensionless.
@@ -95,11 +97,22 @@ public final class PoseRetargeter {
     /** Reuse F4's validation with this action's demands, then check the common rig still represents
      * the same physical insertions. Explicit passive IDs must remain at bind in each sample. */
     public static Preparation prepare(RigAugmenter.Request request,RigAugmenter.Result common,Set<String> passiveSource){
-        try {return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource))),"single-sample plan, not clip admission");}
+        try {return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),false)),"single-sample plan, not clip admission");}
         catch(Stop s){return new Preparation(s.status,Optional.empty(),s.getMessage());}
         catch(IllegalArgumentException|ArithmeticException e){return new Preparation(Status.REJECTED,Optional.empty(),String.valueOf(e.getMessage()));}
     }
-    private static Plan build(RigAugmenter.Request req,RigAugmenter.Result common,Set<String> passive){
+    /** Explicit native bind-post geometry audit only. Existing F5 and F6 callers
+     * keep strict preparation; no runtime or clip-admission authority is supplied here. */
+    public static Preparation prepareBindPostAffine(RigAugmenter.Request request,RigAugmenter.Result common,Set<String> passiveSource){
+        var strict=prepare(request,common,passiveSource);
+        if(strict.status()==Status.SUCCESS)return strict;
+        try {
+            if(!request.source().provider().equals("epicfight"))throw new IllegalArgumentException("affine source requires captured EF bind");
+            return new Preparation(Status.SUCCESS,Optional.of(build(request,common,Set.copyOf(passiveSource),true)),"bounded source affine bind-post geometry only");
+        }catch(Stop s){return new Preparation(s.status,Optional.empty(),s.getMessage());}
+        catch(IllegalArgumentException|ArithmeticException e){return new Preparation(Status.REJECTED,Optional.empty(),String.valueOf(e.getMessage()));}
+    }
+    private static Plan build(RigAugmenter.Request req,RigAugmenter.Result common,Set<String> passive,boolean affine){
         pending(common.status()==RigAugmenter.Status.SUCCESS,"common rig unresolved");
         ModelSnapshot raw=common.original();Rig s=req.source().rig(),t=common.rig().orElseThrow(),original=raw.rig();
         pending(req.source().sourceFrame().value().isPresent()&&raw.sourceFrame().value().isPresent(),"unknown coordinate frame");
@@ -167,7 +180,11 @@ public final class PoseRetargeter {
             pending(s.byId().get(pair.getKey()).role()!=Rig.Role.UNKNOWN&&t.byId().get(pair.getValue()).role()!=Rig.Role.UNKNOWN,"unknown mapped role");
         }
         // Initial finite scope: positive uniform static scales, no shear/reflection.
-        for(var j:s.joints()){uniform(j.localBind());uniform(s.modelBind().get(j.id()));}
+        AffineBindMotion affineSource=null;
+        if(affine){
+            pending(virtuals.isEmpty(),"affine source virtual orientation contract unresolved");
+            affineSource=new AffineBindMotion(s);
+        }else for(var j:s.joints()){uniform(j.localBind());uniform(s.modelBind().get(j.id()));}
         for(var j:t.joints()){
             pending(j.evidence().origin()!=Evidence.Origin.UNKNOWN,"unknown target bind");
             uniform(j.localBind());uniform(t.modelBind().get(j.id()));
@@ -194,7 +211,7 @@ public final class PoseRetargeter {
         }
         boolean identity=s.joints().equals(t.joints())&&m.size()==s.joints().size()
                 &&m.entrySet().stream().allMatch(e->e.getKey().equals(e.getValue()));
-        return new Plan(s,t,m,passive,bases,anchors,roots,ss,ts,identity);
+        return new Plan(s,t,m,passive,bases,anchors,roots,ss,ts,identity,affineSource);
     }
 
     /** Only transport consistent with authored source axes, the observed target owner basis,
@@ -242,10 +259,13 @@ public final class PoseRetargeter {
         boolean bind=true;
         double sourceDrift=0;
         for(var j:p.source.joints()){
-            AffineTransform local=source.local().get(j.id());Trs a=uniform(j.localBind()),b=uniform(local);
-            pending(near(a.scale(),b.scale()),"animated scale not certified");
-            uniform(source.model().get(j.id()));
-            if(!near(a.translation(),b.translation()))translated++;
+            AffineTransform local=source.local().get(j.id());
+            if(p.affineSource==null){
+                Trs a=uniform(j.localBind()),b=uniform(local);
+                pending(near(a.scale(),b.scale()),"animated scale not certified");
+                uniform(source.model().get(j.id()));
+            }else p.affineSource.delta(source,j.id());
+            if(!near(j.localBind().translation(),local.translation()))translated++;
             if(!near(local,j.localBind()))bind=false;
             if(p.passive.contains(j.id()))pending(near(local,j.localBind()),"unmapped source has pose action: "+j.id());
             String parent=parent(p.source,j.id());
@@ -256,7 +276,7 @@ public final class PoseRetargeter {
         Map<String,Quaternion> inheritedSource=new HashMap<>(),inheritedTarget=new HashMap<>();
         for(String id:p.source.parentFirst())if(p.mapping.containsKey(id)){
             String t=p.mapping.get(id);
-            Quaternion delta=rotation(source.model().get(id)).multiply(rotation(p.source.modelBind().get(id)).inverse());
+            Quaternion delta=p.affineSource==null?rotation(source.model().get(id)).multiply(rotation(p.source.modelBind().get(id)).inverse()):p.affineSource.delta(source,id);
             sourceDelta.put(id,delta);
             Quaternion td=delta;
             if(p.bases.containsKey(id)){
