@@ -161,6 +161,14 @@ public final class SegmentGraph {
         }
         return new Relations(out,false);
     }
+    /** Fully supported corner samples gained by combining a path, beyond
+     * independently fully supported samples of each joint. No weight discarded. */
+    public static int recoveredVertices(Graph graph,Region region){
+        if(region.chain.size()<2)return 0;
+        int individual=graph.regions.stream().filter(r->r.chain.size()==1&&region.chain.contains(r.chain.get(0)))
+            .mapToInt(Region::fullySupported).sum();
+        return Math.max(0,region.fullySupported-individual);
+    }
     private static double pivotCost(Graph a,Region x,Graph b,Region y){
         var ap=a.snapshot.rig().modelBind().get(x.chain.get(0)).translation();
         var bp=b.snapshot.rig().modelBind().get(y.chain.get(0)).translation();
@@ -201,6 +209,8 @@ public final class SegmentGraph {
         if(count>budget.comparisons)return new Search(a,b,List.of(),0,true,List.of(),0,true,"comparison budget");
         var relations=relational?relationships(b):new Relations(List.of(),false);
         if(relations.exhausted)return new Search(a,b,List.of(),0,true,List.of(),0,true,"relation evidence unavailable or budget");
+        var gains=new HashMap<List<String>,Integer>();
+        if(relational)for(var region:a.regions)gains.put(region.chain,recoveredVertices(a,region));
         var result=new ArrayList<Candidate>();int checks=0;long pointChecks=0;
         for(var y:b.regions)if(y.chain.size()==1){
             var row=new ArrayList<Candidate>();
@@ -225,6 +235,16 @@ public final class SegmentGraph {
                 int best=-1;double v=Double.POSITIVE_INFINITY;
                 for(int i=0;i<row.size();i++){
                     var c=row.get(i);double value=c.cost+pivotCost(a,c.source,b,c.target);
+                    if(value<v){v=value;best=i;}
+                }
+                if(best>=0)selected.add(best);
+                // Preserve a distinct hypothesis that restores split influences;
+                // geometry-only shortlist previously omitted such chains.
+                best=-1;v=Double.POSITIVE_INFINITY;
+                for(int i=0;i<row.size();i++){
+                    var c=row.get(i);
+                    if(gains.get(c.source.chain)==0)continue;
+                    double value=c.cost+pivotCost(a,c.source,b,c.target);
                     if(value<v){v=value;best=i;}
                 }
                 if(best>=0)selected.add(best);
@@ -280,6 +300,9 @@ public final class SegmentGraph {
         boolean compatible(Candidate c){
             if(c.state==State.CONFLICT||!Collections.disjoint(used,c.source.chain))return false;
             String x=c.source.chain.get(0),y=c.target.chain.get(0);
+            // Distinct primary-role assignment cannot be chosen from nested
+            // coincident geometry alone. Keep every hypothesis for evaluation.
+            if(relations.pairs.stream().anyMatch(p->p.kind==RelationKind.NESTED_COINCIDENT&&(p.first.equals(y)||p.second.equals(y))))return false;
             for(var q:picked){
                 String p=q.source.chain.get(0),t=q.target.chain.get(0);
                 if(relations.competing(t,y))return false;

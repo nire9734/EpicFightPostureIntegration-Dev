@@ -84,7 +84,7 @@ final class BasicPositiveProbe {
                             }
                         }
                     }
-                    SegmentDiagnostic.run(label,source,target,segmentSamples);
+                    SegmentDiagnostic.run(label,source,target,segmentSamples,match);
                     if(segmentOnly)continue;
                     var demand=clip.tracks().keySet().stream().map(id->new RigAugmenter.Required(id,id)).toList();
                     if(demand.stream().allMatch(d->match.mapping().stream().anyMatch(p->p.sourceId().equals(d.sourceId()))))mapped++;

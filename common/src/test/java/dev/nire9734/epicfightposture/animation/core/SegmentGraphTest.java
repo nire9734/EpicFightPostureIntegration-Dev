@@ -114,7 +114,7 @@ class SegmentGraphTest {
         assertEquals(SegmentGraph.RelationKind.NESTED_COINCIDENT,r.kind());assertFalse(r.inherited());
         assertEquals(2,g.target().regions().size());
         assertTrue(g.candidates().stream().allMatch(c->c.state()==SegmentGraph.State.AMBIGUOUS));
-        assertTrue(g.proposal().size()<=1);
+        assertTrue(g.proposal().isEmpty());
         assertEquals(fp,SnapshotFingerprint.of(s));
         assertTrue(g.candidates().stream().anyMatch(c->c.target().chain().contains("inner")));
         assertTrue(g.candidates().stream().anyMatch(c->c.target().chain().contains("outer")));
@@ -155,5 +155,10 @@ class SegmentGraphTest {
         var a=SegmentMotion.attribute(g,List.of(new SegmentMotion.Sample(0,Pose.bind(s.rig()),0),new SegmentMotion.Sample(1,new Pose(s.rig(),map),0)));
         var b=a.joints().stream().filter(x->x.joint().equals("b")).findFirst().orElseThrow();
         assertTrue(b.interaction()>1);assertEquals(0,b.outside(),1e-8);
+    }
+    @Test void sharedWeightsRecoveredOnlyAcrossActualChain(){
+        var g=search(fixture(true,false),fixture(false,false));
+        assertEquals(1,SegmentGraph.recoveredVertices(g.source(),chain(g).source()));
+        assertTrue(g.source().regions().stream().filter(r->r.chain().size()==1).allMatch(r->SegmentGraph.recoveredVertices(g.source(),r)==0));
     }
 }
