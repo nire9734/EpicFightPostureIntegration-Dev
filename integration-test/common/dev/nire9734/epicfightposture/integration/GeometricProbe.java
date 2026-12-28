@@ -30,7 +30,7 @@ final class GeometricProbe {
             // provider's real required-joint contract. One candidate at a time.
             var demands=clip.tracks().keySet().stream().map(id->new RigAugmenter.Required(id,id)).toList();
             var request=new RigAugmenter.Request(choice.action(),choice.key().stable(),src.model(),match,demands);
-            var augmentation=RigAugmenter.augment(target,List.of(request));
+            var augmentation=RigAugmenter.augmentTerminal(target,List.of(request));
             if(augmentation.status()!=RigAugmenter.Status.SUCCESS){log(target,choice,"AUGMENT "+augmentation.status()+" tracked="+demands.size()+" reason="+augmentation.reason());return;}
             var mesh=MeshSkinner.build(target,augmentation);
             if(mesh.status()!=MeshSkinner.Status.SUCCESS){log(target,choice,"MESH "+mesh.status()+" reason="+mesh.reason());return;}
@@ -66,6 +66,7 @@ final class GeometricProbe {
                     log(target,choice,"RAW_SCALE_SUMMARY time="+time+" worst="+worst+" rawDeviation="+maxRaw+" recoveredDeviation="+maxRecovered+" spread="+maxSpread+" recoveryDifference="+maxRecoveryDifference);
                 }
             }
+            if(plan.plan().orElseThrow().usesAffineSource())ScaleSensitivityProbe.run(src.model(),arm,raw,target,match);
             int count=0;double maxDrift=0,maxDirection=0,maxDisplacement=0,maxNative=0,maxInverse=0,maxSkin=0,maxNormal=0,maxArea=0;
             for(double time:selected){
                 var local=new LinkedHashMap<String,AffineTransform>();
@@ -134,3 +135,4 @@ final class GeometricProbe {
         return sum;
     }
 }
+

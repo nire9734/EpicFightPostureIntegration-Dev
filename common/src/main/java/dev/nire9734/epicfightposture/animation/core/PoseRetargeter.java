@@ -120,6 +120,7 @@ public final class PoseRetargeter {
         require(single.status()==RigAugmenter.Status.SUCCESS,single.status()==RigAugmenter.Status.REJECTED?Status.REJECTED:Status.PENDING,"request: "+single.reason());
         Map<String,RigAugmenter.Virtual> virtuals=new HashMap<>();
         for(var v:common.virtuals()){
+            pending(!v.terminal(),"terminal virtual orientation contract unresolved");
             valid(virtuals.putIfAbsent(v.id(),v)==null&&t.byId().containsKey(v.id())&&!original.byId().containsKey(v.id()),"invalid virtual ID");
             valid(original.byId().containsKey(v.parent())&&original.byId().containsKey(v.child())
                     &&Objects.equals(parent(original,v.child()),v.parent()),"invalid original virtual edge");
@@ -390,3 +391,4 @@ public final class PoseRetargeter {
         return new Continuity(d,r,l);
     }
 }
+

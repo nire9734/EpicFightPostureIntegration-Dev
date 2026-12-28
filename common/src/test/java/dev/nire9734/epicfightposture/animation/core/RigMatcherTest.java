@@ -212,4 +212,36 @@ class RigMatcherTest {
         }
     }
     static double sum(double[][] w,int[] a){double sum=0;for(int i=0;i<a.length;i++)if(a[i]>=0)sum+=w[i][a[i]];return sum;}
+
+    @Test void globalSearchDoesNotBindFlattenedBodyOrMirrorSides(){
+        var source=model("deep",j("r",null,0,.7,0),j("hipR","r",.125,0,0),j("hipL","r",-.125,0,0),
+                j("spine","r",0,.1,0),j("chest","spine",0,.3,0),j("head","chest",0,.4,0),
+                j("armR","chest",.375,.2,0),j("armL","chest",-.375,.2,0),
+                j("shinR","hipR",0,-.4,0),j("shinL","hipL",0,-.4,0),
+                j("handR","armR",0,-.4,0),j("handL","armL",0,-.4,0));
+        var c=new SnapshotCapture("fixture","flat",Evidence.Observation.absent(E),0,CoordinateFrame.CANONICAL,E);
+        c.joint("root","root",null,AffineTransform.translation(new Vec3(0,1.5,0)),E);
+        for(var n:List.of(j("skull","root",0,0,0),j("cross","root",0,-.2,0),j("body","root",0,0,0),
+                j("legR","root",.125,-.75,0),j("legL","root",-.125,-.75,0),j("armR","root",.3125,-.125,0),j("armL","root",-.3125,-.125,0)))
+            c.joint(n.id(),n.name(),"root",AffineTransform.translation(n.localBind().translation().add(new Vec3(0,1.5,0))),E);
+        // Bounds of independent actual face observations; not anatomical labels or full solids.
+        for(var pair:List.of("legR","legL","armR","armL")){
+            double x=pair.endsWith("R")?1:-1;boolean leg=pair.startsWith("leg");
+            double mid=x*(leg?.125:.3125),y=leg?0:.75;
+            MeshSkinnerTest.face(c,pair,List.of(new Vec3(mid-.1,y,0),new Vec3(mid+.1,y,0),new Vec3(mid+.1,y+.75,0),new Vec3(mid-.1,y+.75,0)),1);
+        }
+        MeshSkinnerTest.face(c,"skull",List.of(new Vec3(-.2,1.5,0),new Vec3(.2,1.5,0),new Vec3(.2,2.1,0),new Vec3(-.2,2.1,0)),2);
+        MeshSkinnerTest.face(c,"body",List.of(new Vec3(-.2,.7,0),new Vec3(.2,.7,0),new Vec3(.2,1.5,0),new Vec3(-.2,1.5,0)),3);
+        var target=c.finish();var m=RigMatcher.compare(source,target);
+        assertEquals(Map.of("r","root"),mapping(m));assertTrue(m.total().isEmpty());
+        assertTrue(node(m.sourceNodes(),"hipR").candidates().contains("legR"));
+        assertFalse(node(m.sourceNodes(),"hipR").candidates().contains("skull"));
+        assertFalse(node(m.sourceNodes(),"hipL").candidates().contains("cross"));
+        assertFalse(node(m.sourceNodes(),"armR").candidates().contains("armL"));
+        assertTrue(node(m.sourceNodes(),"armR").candidates().contains("armR"));
+        assertTrue(node(m.sourceNodes(),"head").candidates().contains("skull"));
+        assertTrue(node(m.sourceNodes(),"spine").candidates().contains("body"));
+        assertEquals(m,RigMatcher.compare(source,target));
+    }
 }
+

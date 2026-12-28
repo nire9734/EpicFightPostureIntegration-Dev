@@ -1,1 +1,1 @@
-I1 quantify raw scale source and recovery before pose rejection
+I1 global segment candidates and independent terminal geometry/scale audit

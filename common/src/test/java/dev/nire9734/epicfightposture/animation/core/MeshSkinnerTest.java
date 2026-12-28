@@ -175,4 +175,46 @@ class MeshSkinnerTest {
         vs.set(0,new Mesh.Vertex(v.position(),v.normal(),Evidence.Observation.unknown(U),v.color(),v.skin(),E));
         t=withMesh(t,vs,raw.faces());rejected(MeshSkinner.build(t,RigAugmenterTest.run(RigAugmenterTest.source(.5),t)),MeshSkinner.Status.PENDING);
     }
+
+    static ModelSnapshot terminalBox(boolean closed,boolean competing,boolean centered){
+        var c=new SnapshotCapture("fixture","terminal",Evidence.Observation.absent(E),0,CoordinateFrame.CANONICAL,E);
+        c.joint("root","root",null,AffineTransform.IDENTITY,E);
+        c.joint("a","a","root",AffineTransform.translation(new Vec3(0,centered?0:.1,0)),E);
+        if(competing)c.joint("other","other","root",AffineTransform.IDENTITY,E);
+        Vec3[] p={new Vec3(0,-.2,-.2),new Vec3(2,-.2,-.2),new Vec3(2,.2,-.2),new Vec3(0,.2,-.2),
+                new Vec3(0,-.2,.2),new Vec3(2,-.2,.2),new Vec3(2,.2,.2),new Vec3(0,.2,.2)};
+        int[][] fs={{0,1,2,3},{4,7,6,5},{0,4,5,1},{1,5,6,2},{2,6,7,3},{3,7,4,0}};
+        for(int i=0;i<(closed?6:5);i++)face(c,"a",Arrays.stream(fs[i]).mapToObj(k->p[k]).toList(),i);
+        if(competing)face(c,"other",List.of(new Vec3(1,-.1,-.1),new Vec3(1.5,.1,.1),new Vec3(1.8,.1,-.1)),7);
+        return c.finish();
+    }
+    @Test void terminalAnchorIsOptInAndPreservesBindMesh(){
+        var s=model("chain",j("root",null,0,0,0),j("a","root",0,0,0),j("mid","a",.5,0,0),j("tip","mid",.5,0,0));
+        var t=terminalBox(true,false,true);
+        var req=new Request(Action.GUARD_BREAK,"terminal",s,RigAugmenterTest.anchors(s,t,Map.of("root","root","a","a"),Set.of()),List.of(new Required("mid","bend")));
+        assertEquals(RigAugmenter.Status.PENDING,augment(t,List.of(req)).status());
+        var a=augmentTerminal(t,List.of(req));assertEquals(RigAugmenter.Status.SUCCESS,a.status(),a.reason());
+        var v=a.virtuals().get(0);assertTrue(v.terminal());assertEquals(new Vec3(2,0,0),v.terminalEnd().orElseThrow());
+        assertEquals(new Vec3(1,0,0),v.position());
+        var skin=build(t,a);var metrics=skin.metrics().orElseThrow();
+        assertEquals(0,metrics.maxBindPositionError(),1e-10);assertEquals(0,metrics.maxBindNormalError(),1e-10);
+        assertEquals(0,metrics.maxAreaError(),1e-10);assertTrue(metrics.splitFaces()>0);
+        assertEquals(PoseRetargeter.Status.PENDING,PoseRetargeter.prepare(req,a,Set.of()).status());
+        var mesh=skin.mesh().orElseThrow();var p=PoseRetargeterTest.rotate(mesh.rig(),v.id(),new Vec3(0,0,1),.3);
+        assertTrue(CpuSkinner.deform(mesh,p).maxDisplacement()>.1);
+        System.out.println("F4_TERMINAL synthetic "+metrics);
+    }
+    @Test void terminalWitnessRejectsOpenCompetingAndOffAxis(){
+        assertFalse(TerminalGeometry.inspect(terminalBox(false,false,true),"a").independent());
+        assertFalse(TerminalGeometry.inspect(terminalBox(true,true,true),"a").independent());
+        assertFalse(TerminalGeometry.inspect(terminalBox(true,false,false),"a").independent());
+        var valid=TerminalGeometry.inspect(terminalBox(true,false,true),"a");assertTrue(valid.independent(),valid.reason());
+    }
+    @Test void terminalAmbiguousSourceNotPromoted(){
+        var s=model("fork",j("root",null,0,0,0),j("a","root",0,0,0),j("mid","a",.5,0,0),j("tip","mid",.5,0,0),j("other","mid",.3,.3,0));
+        var t=terminalBox(true,false,true);
+        var req=new Request(Action.GUARD_BREAK,"terminal",s,RigAugmenterTest.anchors(s,t,Map.of("root","root","a","a"),Set.of()),List.of(new Required("mid","bend")));
+        assertEquals(RigAugmenter.Status.PENDING,augmentTerminal(t,List.of(req)).status());
+    }
 }
+

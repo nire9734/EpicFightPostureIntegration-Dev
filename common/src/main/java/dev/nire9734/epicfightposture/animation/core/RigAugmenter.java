@@ -17,8 +17,12 @@ public final class RigAugmenter {
         }
     }
     public record Binding(Action action,String candidate,String sourceId,String slot,String targetId) {}
-    public record Virtual(String id,String parent,String child,double fraction,Vec3 position,String geometryOwner,List<Integer> faceIndices) {
-        public Virtual { faceIndices=List.copyOf(faceIndices); }
+    public record Virtual(String id,String parent,String child,double fraction,Vec3 position,String geometryOwner,List<Integer> faceIndices,Optional<Vec3> terminalEnd) {
+        public Virtual { faceIndices=List.copyOf(faceIndices);Objects.requireNonNull(terminalEnd); }
+        public Virtual(String id,String parent,String child,double fraction,Vec3 position,String geometryOwner,List<Integer> faces){
+            this(id,parent,child,fraction,position,geometryOwner,faces,Optional.empty());
+        }
+        public boolean terminal(){return terminalEnd.isPresent();}
     }
     public record Result(Status status,ModelSnapshot original,Optional<Rig> rig,List<Binding> bindings,
                          List<Virtual> virtuals,String reason) {
@@ -31,7 +35,7 @@ public final class RigAugmenter {
     }
     private static final double EPS=1e-8;
     private record Edge(String parent,String child) {}
-    private record Location(String existing,Edge edge,double fraction,Vec3 point,SegmentGeometry.Witness witness) {}
+    private record Location(String existing,Edge edge,double fraction,Vec3 point,SegmentGeometry.Witness witness,Optional<Vec3> terminalEnd) {}
     private record Choice(Request request,Required required,Location location) {}
     private static final class Stop extends RuntimeException {
         final Status status;
@@ -41,13 +45,18 @@ public final class RigAugmenter {
 
     public static Result augment(ModelSnapshot target,List<Request> input) {
         Objects.requireNonNull(target);
-        try { return compute(target,List.copyOf(input)); }
+        return augment(target,input,false);
+    }
+    /** Opt-in; requires independently confirmed proximal pairing, not a global hypothesis. */
+    public static Result augmentTerminal(ModelSnapshot target,List<Request> input){return augment(target,input,true);}
+    private static Result augment(ModelSnapshot target,List<Request> input,boolean terminal){
+        try { return compute(target,List.copyOf(input),terminal); }
         catch(Stop s) { return new Result(s.status,target,Optional.empty(),List.of(),List.of(),s.getMessage()); }
         catch(IllegalArgumentException|ArithmeticException e) {
             return new Result(Status.REJECTED,target,Optional.empty(),List.of(),List.of(),String.valueOf(e.getMessage()));
         }
     }
-    private static Result compute(ModelSnapshot target,List<Request> input) {
+    private static Result compute(ModelSnapshot target,List<Request> input,boolean terminal) {
         require(!input.isEmpty(),Status.PENDING,"no candidate demands");
         List<Request> requests=input.stream().sorted(Comparator.comparing(Request::action).thenComparing(Request::candidate)).toList();
         Set<Action> actions=EnumSet.noneOf(Action.class);
@@ -64,10 +73,10 @@ public final class RigAugmenter {
                 require(states.containsKey(q.sourceId()),Status.REJECTED,"unknown required joint "+q.sourceId());
                 Location loc;
                 if(states.get(q.sourceId())==RigMatch.State.MATCHED)
-                    loc=new Location(pairs.get(q.sourceId()),null,0,null,null);
+                    loc=new Location(pairs.get(q.sourceId()),null,0,null,null,Optional.empty());
                 else {
                     require(states.get(q.sourceId())==RigMatch.State.SOURCE_ONLY,Status.PENDING,"unresolved source joint "+q.sourceId()+": "+states.get(q.sourceId()));
-                    loc=project(r.source(),target,q.sourceId(),pairs,states,states(r.match().targetNodes(),tr));
+                    loc=project(r.source(),target,q.sourceId(),pairs,states,states(r.match().targetNodes(),tr),terminal);
                 }
                 Location previous=slots.putIfAbsent(q.slot(),loc);
                 require(previous==null || equivalent(previous,loc),Status.CONFLICT,"incompatible shared slot "+q.slot());
@@ -95,7 +104,7 @@ public final class RigAugmenter {
                     Edge e=key.edge();
                     id="efpi:virtual:"+e.parent().length()+":"+e.parent()+":"+e.child().length()+":"+e.child()+":"+Double.toHexString(key.fraction());
                     require(!tr.byId().containsKey(id)&&!ids.containsValue(id),Status.CONFLICT,"virtual ID collision");
-                    var v=new Virtual(id,e.parent(),e.child(),key.fraction(),key.point(),key.witness().owner(),key.witness().faces());
+                    var v=new Virtual(id,e.parent(),e.child(),key.fraction(),key.point(),key.witness().owner(),key.witness().faces(),key.terminalEnd());
                     virtuals.add(v); byEdge.computeIfAbsent(e,k->new ArrayList<>()).add(v);
                 }
                 ids.put(key,id);
@@ -125,6 +134,18 @@ public final class RigAugmenter {
             joints.add(new Rig.Joint(original.id(),original.name(),Optional.of(parent),original.role(),
                     inverse.multiply(expected.get(original.id())),moved,original.evidence()));
         }
+        for(var e:byEdge.entrySet().stream().filter(x->x.getKey().parent().equals(x.getKey().child())).sorted(Comparator.comparing(x->x.getKey().parent())).toList()){
+            String owner=e.getKey().parent(),parent=owner;
+            AffineTransform basis=tr.modelBind().get(owner);
+            for(Virtual v:e.getValue().stream().sorted(Comparator.comparingDouble(Virtual::fraction)).toList()){
+                require(v.terminal(),Status.REJECTED,"missing terminal evidence");
+                AffineTransform global=AffineTransform.fromColumns(basis.columnX(),basis.columnY(),basis.columnZ(),v.position());
+                AffineTransform local=expected.get(parent).inverse().multiply(global);
+                Evidence ev=new Evidence(Evidence.Origin.VIRTUAL,"efpi:terminal","observed leaf solid; distal "+v.terminalEnd().orElseThrow());
+                joints.add(new Rig.Joint(v.id(),"",Optional.of(parent),Rig.Role.JOINT,local,Evidence.Observation.present(local.translation(),ev),ev));
+                expected.put(v.id(),global);parent=v.id();
+            }
+        }
         Rig expanded=virtuals.isEmpty()?tr:new Rig(joints);
         expected.forEach((id,m)->require(close(m,expanded.modelBind().get(id)),Status.REJECTED,"model bind drift: "+id));
         // Preserve ancestor order for all confirmed and newly required source joints.
@@ -140,7 +161,7 @@ public final class RigAugmenter {
     }
     private static boolean equivalent(Location a,Location b) {
         if(a.existing()!=null||b.existing()!=null) return a.existing()!=null&&a.existing().equals(b.existing());
-        return a.edge().equals(b.edge())&&Math.abs(a.fraction()-b.fraction())<=EPS&&a.point().subtract(b.point()).length()<=EPS;
+        return a.edge().equals(b.edge())&&a.terminalEnd().equals(b.terminalEnd())&&Math.abs(a.fraction()-b.fraction())<=EPS&&a.point().subtract(b.point()).length()<=EPS;
     }
     private static boolean close(AffineTransform a,AffineTransform b) {
         return close(a.columnX(),b.columnX())&&close(a.columnY(),b.columnY())&&close(a.columnZ(),b.columnZ())&&close(a.translation(),b.translation());
@@ -194,7 +215,33 @@ public final class RigAugmenter {
     private static double length(Rig r,List<String> p) {
         double total=0; for(int i=1;i<p.size();i++)total=Vec3.finite(total+distance(r,p.get(i-1),p.get(i))); return total;
     }
-    private static Location project(ModelSnapshot source,ModelSnapshot target,String id,Map<String,String> pairs,Map<String,RigMatch.State> states,Map<String,RigMatch.State> targetStates) {
+    private static Location terminalProject(ModelSnapshot source,ModelSnapshot target,String id,String upper,Map<String,String> pairs,Map<String,RigMatch.State> states){
+        String owner=pairs.get(upper);var sr=source.rig();
+        var o=TerminalGeometry.inspect(target,owner);
+        require(o.independent()&&o.candidate().isPresent(),Status.PENDING,"terminal witness "+owner+": "+o.reason());
+        var w=o.candidate().orElseThrow();
+        // A single straight, authored chain from a confirmed proximal joint to
+        // a genuine source leaf; no fork, helper guessing, coincident endpoint or tool role inference.
+        List<String> chain=new ArrayList<>();chain.add(upper);String at=upper;
+        while(!sr.children().get(at).isEmpty()){
+            require(sr.children().get(at).size()==1,Status.PENDING,"terminal source branch ambiguous");
+            at=sr.children().get(at).get(0);
+            require(states.get(at)==RigMatch.State.SOURCE_ONLY&&sr.byId().get(at).evidence().origin()==Evidence.Origin.AUTHORED,Status.PENDING,"terminal source chain unresolved");
+            chain.add(at);
+        }
+        require(chain.contains(id)&&chain.size()>=3&&!at.equals(id),Status.PENDING,"terminal source interior required; endpoint role unproven");
+        Vec3 sp=sr.modelBind().get(upper).translation(),end=sr.modelBind().get(at).translation(),d=end.subtract(sp),td=w.end().subtract(w.start());
+        require(d.length()>EPS&&td.length()>EPS&&d.normalized().dot(td.normalized())>.95,Status.PENDING,"terminal axis correspondence unresolved");
+        double previous=0,f=0;
+        for(String n:chain.subList(1,chain.size())){
+            Vec3 offset=sr.modelBind().get(n).translation().subtract(sp);double k=offset.dot(d)/d.dot(d);
+            require(k>previous+EPS&&offset.subtract(d.scale(k)).length()<=EPS*Math.max(1,d.length()),Status.PENDING,"nonstraight or degenerate terminal source chain");
+            if(n.equals(id))f=k;previous=k;
+        }
+        require(f>EPS&&f<1-EPS,Status.PENDING,"terminal fraction unresolved");
+        return new Location(null,new Edge(owner,owner),f,w.start().add(td.scale(f)),new SegmentGeometry.Witness(owner,w.faces()),Optional.of(w.end()));
+    }
+    private static Location project(ModelSnapshot source,ModelSnapshot target,String id,Map<String,String> pairs,Map<String,RigMatch.State> states,Map<String,RigMatch.State> targetStates,boolean terminal) {
         Rig sr=source.rig(),tr=target.rig();
         require(source.sourceFrame().value().isPresent()&&target.sourceFrame().value().isPresent(),Status.PENDING,"unknown coordinate frame");
         String upper=sr.byId().get(id).parentId().orElse(null);
@@ -213,6 +260,7 @@ public final class RigAugmenter {
                 pending.addAll(sr.children().get(n));
             }
         }
+        if(lower.isEmpty()&&terminal)return terminalProject(source,target,id,upper,pairs,states);
         require(lower.size()==1,Status.PENDING,"missing or ambiguous distal anchor for "+id);
         List<String> sp=path(sr,upper,lower.get(0)),tp=path(tr,pairs.get(upper),pairs.get(lower.get(0)));
         require(tp.stream().allMatch(n->targetStates.get(n)==RigMatch.State.MATCHED||targetStates.get(n)==RigMatch.State.TARGET_ONLY),Status.PENDING,"unresolved target path");
@@ -230,7 +278,7 @@ public final class RigAugmenter {
                 Vec3 point=p.add(q.subtract(p).scale(f));
                 var witness=SegmentGeometry.witness(target,a,b,point);
                 require(witness.isPresent(),Status.PENDING,"no observed closed segment geometry for "+id);
-                return new Location(null,new Edge(a,b),f,point,witness.orElseThrow());
+                return new Location(null,new Edge(a,b),f,point,witness.orElseThrow(),Optional.empty());
             }
             require(Math.abs(d-len)>EPS,Status.PENDING,"projection coincides with existing joint; correspondence unresolved");
             d-=len;
@@ -238,3 +286,4 @@ public final class RigAugmenter {
         throw new Stop(Status.REJECTED,"projection outside target path");
     }
 }
+

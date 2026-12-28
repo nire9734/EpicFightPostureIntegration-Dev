@@ -30,6 +30,7 @@ public final class RigMatcher {
             try {
                 work.prepare();
                 if(exact)work.identity();
+                else if(work.requiresGlobalSearch())work.global();
                 else work.run();
             } catch(BranchAssignment.Exhausted e) {
                 work.pendingAll("local assignment resource budget exceeded");
@@ -154,6 +155,111 @@ public final class RigMatcher {
         void pendingAll(String reason){notes.add(reason);
             for(String id:s.ids)sn.putIfAbsent(id,new Node(id,State.UNKNOWN,List.of(),true,reason));
             for(String id:t.ids)tn.putIfAbsent(id,new Node(id,State.UNKNOWN,List.of(),true,reason));
+        }
+        // A large depth mismatch makes greedy sibling-only assignments unsafe.
+        // Keep the old assignment for comparable hierarchies; the new route is
+        // deliberately candidate-only (even a unique spatial hypothesis is not proof).
+        boolean requiresGlobalSearch(){
+            return Math.abs(depth(s)-depth(t))>=2 &&
+                    (s.snapshot.mesh().value().isPresent()||t.snapshot.mesh().value().isPresent());
+        }
+        int depth(View v){
+            Map<String,Integer> depths=new HashMap<>();int max=0;
+            for(String id:v.rig.parentFirst()){
+                if(v.management.contains(id))continue;
+                String p=v.parent(id);int d=p==null?0:depths.get(p)+1;
+                depths.put(id,d);max=Math.max(max,d);
+            }
+            return max;
+        }
+        Bounds envelope(View v){
+            Bounds b=new Bounds();
+            for(String id:v.ids)if(v.jointKnown(id)&&!v.roots.contains(id))b.add(v.point(id));
+            for(Bounds x:v.shape.values())if(x.extent().isPresent()){
+                b.add(new Vec3(x.minX,x.minY,x.minZ));b.add(new Vec3(x.maxX,x.maxY,x.maxZ));
+            }
+            return b;
+        }
+        Vec3 bodyPoint(Bounds b,Vec3 p){
+            var e=b.extent().orElseThrow();double scale=e.length();
+            if(scale<=ZERO)throw new IllegalArgumentException("degenerate body envelope");
+            // Lateral and vertical fractions use observed body bounds, NOT a root pivot.
+            // Depth uses overall size so near-planar armatures do not amplify noise.
+            return new Vec3((p.x()-(b.minX+b.maxX)/2)/Math.max(e.x(),scale*.1),
+                    (p.y()-b.minY)/Math.max(e.y(),scale*.1),
+                    (p.z()-(b.minZ+b.maxZ)/2)/scale);
+        }
+        Vec3 direction(View v,String id){
+            Vec3 start=v.point(id),sum=Vec3.ZERO;int count=0;
+            for(String c:v.children(id))if(v.jointKnown(c)){
+                Vec3 d=v.point(c).subtract(start);
+                if(d.length()>ZERO){sum=sum.add(d.normalized());count++;}
+            }
+            if(count>0&&sum.length()>.8*count)return sum.normalized();
+            Bounds b=v.shape.get(id);
+            if(b!=null&&b.extent().isPresent()){
+                Vec3 d=new Vec3((b.minX+b.maxX)/2,(b.minY+b.maxY)/2,(b.minZ+b.maxZ)/2).subtract(start);
+                if(d.length()>ZERO)return d.normalized();
+            }
+            return Vec3.ZERO;
+        }
+        double boxDistance(View v,Bounds env,String id,Vec3 p){
+            Bounds b=v.shape.get(id);if(b==null||b.extent().isEmpty())return p.subtract(bodyPoint(env,v.point(id))).length();
+            Vec3 lo=bodyPoint(env,new Vec3(b.minX,b.minY,b.minZ)),hi=bodyPoint(env,new Vec3(b.maxX,b.maxY,b.maxZ));
+            return new Vec3(Math.max(0,Math.max(lo.x()-p.x(),p.x()-hi.x())),
+                    Math.max(0,Math.max(lo.y()-p.y(),p.y()-hi.y())),
+                    Math.max(0,Math.max(lo.z()-p.z(),p.z()-hi.z()))).length();
+        }
+        record Hypothesis(String source,String target,double cost,String evidence){}
+        void global(){
+            notes.add("global segment hypothesis route: hierarchy depth mismatch; no candidate promoted by similarity");
+            if((long)s.count()*t.count()>20000||!s.allKnown()||!t.allKnown()){
+                pendingAll("global segment evidence or budget unresolved");return;
+            }
+            Bounds se=envelope(s),te=envelope(t);
+            if(se.extent().isEmpty()||te.extent().isEmpty()){pendingAll("global body envelope unknown");return;}
+            if(s.roots.size()==1&&t.roots.size()==1)
+                pair(new Branch(s.roots.get(0),List.of()),new Branch(t.roots.get(0),List.of()),true,NONE,
+                        List.of("structural root only; global body origin independent"));
+            List<Hypothesis> candidates=new ArrayList<>();
+            for(String a:s.ids)if(!s.roots.contains(a))for(String b:t.ids)if(!t.roots.contains(b)){
+                Vec3 ap=bodyPoint(se,s.point(a)),bp=bodyPoint(te,t.point(b));
+                // Near-midline and clearly unilateral segments cannot replace each other.
+                // Side is a body-envelope observation, not a lexical left/right label.
+                int sa=ap.x()>.09?1:ap.x()<-.09?-1:0,sb=bp.x()>.09?1:bp.x()<-.09?-1:0;
+                if(sa!=sb)continue;
+                double box=boxDistance(t,te,b,ap),reverse=boxDistance(s,se,a,bp);
+                double delta=ap.subtract(bp).length();
+                if(box>.24||delta>.62)continue;
+                Vec3 av=direction(s,a),bv=direction(t,b);
+                double orientation=av.length()>ZERO&&bv.length()>ZERO?(1-av.dot(bv))*.5:.5;
+                double sl=s.children(a).stream().mapToDouble(k->s.point(k).subtract(s.point(a)).length()).max().orElse(0);
+                double tl=t.children(b).stream().mapToDouble(k->t.point(k).subtract(t.point(b)).length()).max().orElse(0);
+                if(tl<=ZERO&&t.shape.containsKey(b))tl=t.shape.get(b).extent().orElse(Vec3.ZERO).length();
+                double len=sl>ZERO&&tl>ZERO?1-similarCount(sl/se.extent().orElseThrow().length(),tl/te.extent().orElseThrow().length()):.5;
+                double shape=.5;
+                if(s.shape.containsKey(a)&&t.shape.containsKey(b)){
+                    Vec3 x=s.shape.get(a).extent().orElse(Vec3.ZERO).scale(1/se.extent().orElseThrow().length());
+                    Vec3 y=t.shape.get(b).extent().orElse(Vec3.ZERO).scale(1/te.extent().orElseThrow().length());
+                    shape=1-(similarCount(x.x(),y.x())+similarCount(x.y(),y.y())+similarCount(x.z(),y.z()))/3;
+                }
+                double ancestry=1-similarCount(s.descendants.get(a),t.descendants.get(b));
+                double cost=delta+box+reverse*.2+orientation*.15+len*.1+shape*.1+ancestry*.1;
+                candidates.add(new Hypothesis(a,b,cost,"side="+sa+" pivot="+delta+" region="+box+
+                        " direction="+orientation+" length="+len+" shape="+shape+" descendants="+ancestry));
+            }
+            // User of this result must establish injectivity, ancestor consistency and
+            // role/visibility from independent evidence; no local or global guess is bound.
+            for(String id:s.ids)if(!sn.containsKey(id)){
+                var cs=candidates.stream().filter(x->x.source.equals(id)).sorted(Comparator.comparingDouble(Hypothesis::cost).thenComparing(Hypothesis::target)).toList();
+                sn.put(id,new Node(id,cs.isEmpty()?State.UNKNOWN:State.AMBIGUOUS,cs.stream().map(Hypothesis::target).toList(),true,
+                        cs.isEmpty()?"no spatial segment evidence":"global hypotheses only: "+cs.stream().map(x->x.target+" "+x.evidence).toList()));
+            }
+            for(String id:t.ids)if(!tn.containsKey(id)){
+                var cs=candidates.stream().filter(x->x.target.equals(id)).sorted(Comparator.comparingDouble(Hypothesis::cost).thenComparing(Hypothesis::source)).toList();
+                tn.put(id,new Node(id,cs.isEmpty()?State.UNKNOWN:State.AMBIGUOUS,cs.stream().map(Hypothesis::source).toList(),true,
+                        "global segment evidence; role/ancestry not certified"));
+            }
         }
         void identity(){
             for(String id:s.rig.parentFirst())if(!s.management.contains(id))
@@ -332,3 +438,4 @@ public final class RigMatcher {
     private static void term(List<Double> values,List<String> reasons,String name,double value){values.add(value);reasons.add(name+"="+value);}
     private RigMatcher(){}
 }
+

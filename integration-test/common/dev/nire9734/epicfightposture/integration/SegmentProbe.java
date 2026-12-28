@@ -28,7 +28,8 @@ final class SegmentProbe {
         for(var pair:match.mapping())System.out.println("[EFPI-INTEGRATION] SEGMENT_PAIR "+pair);
         // Compare proximal arm/leg/head/torso hypotheses across hierarchy instead of
         // only sibling branches. Require side agreement as an observation, not a match.
-        Map<String,String> aliases=Map.of("Arm_R","right_arm","Arm_L","left_arm","Leg_R","right_leg","Leg_L","left_leg","Head","head","Torso","body");
+        Map<String,String> aliases=Map.of("Arm_R","right_arm","Arm_L","left_arm","Thigh_R","right_leg","Thigh_L","left_leg","Head","head","Torso","body");
+        int found=0;
         for(var e:new TreeMap<>(aliases).entrySet()){
             var s=source.rig().joints().stream().filter(j->j.name().equalsIgnoreCase(e.getKey())).toList();
             var t=target.rig().joints().stream().filter(j->j.name().equalsIgnoreCase(e.getValue())).toList();
@@ -36,7 +37,27 @@ final class SegmentProbe {
             var sj=s.get(0);var tj=t.get(0);
             var sp=source.rig().modelBind().get(sj.id()).translation();var tp=target.rig().modelBind().get(tj.id()).translation();
             boolean side=Math.abs(sp.x())>1e-4&&Math.abs(tp.x())>1e-4?Math.signum(sp.x())==Math.signum(tp.x()):false;
-            System.out.println("[EFPI-INTEGRATION] SEGMENT_HYPOTHESIS "+sj.name()+"->"+tj.name()+" source="+sp+" target="+tp+" lateralAgreement="+side+" confirmed=false distalGeometry=UNPROVEN");
+            var node=match.sourceNodes().stream().filter(n->n.id().equals(sj.id())).findFirst().orElseThrow();
+            boolean candidate=node.candidates().contains(tj.id());
+            if(candidate)found++;
+            boolean confirmed=match.mapping().stream().anyMatch(p->p.sourceId().equals(sj.id())&&p.targetId().equals(tj.id()));
+            System.out.println("[EFPI-INTEGRATION] SEGMENT_HYPOTHESIS "+sj.name()+"->"+tj.name()+" candidate="+candidate+" lateralAgreement="+side+" confirmed="+confirmed);
         }
+        long wrong=match.mapping().stream().filter(p->{
+            String a=source.rig().byId().get(p.sourceId()).name(),b=target.rig().byId().get(p.targetId()).name();
+            return a.startsWith("Thigh_")&&(b.equals("head")||b.equals("arms"));
+        }).count();
+        System.out.println("[EFPI-INTEGRATION] GLOBAL_CHECK candidates="+found+"/6 wrong="+wrong+" confirmed="+match.mapping().size());
+        if(wrong!=0||found!=6)throw new IllegalStateException("global segment candidate regression");
+        for(var j:target.rig().joints())if(target.rig().children().get(j.id()).isEmpty()){
+            var t=TerminalGeometry.inspect(target,j.id());
+            System.out.println("[EFPI-INTEGRATION] TERMINAL "+j.id()+" candidate="+t.candidate()+" independent="+t.independent()+" reason="+t.reason());
+        }
+        var bind=RigAugmenter.augment(target,List.of(new RigAugmenter.Request(RigAugmenter.Action.GUARD_BREAK,"identity-audit",target,RigMatcher.compare(target,target),List.of())));
+        var skin=MeshSkinner.build(target,bind);
+        System.out.println("[EFPI-INTEGRATION] TERMINAL_BIND_BASELINE "+skin.status()+" metrics="+skin.metrics()+" reason="+skin.reason());
+        if(skin.status()!=MeshSkinner.Status.SUCCESS)throw new IllegalStateException("target identity bind regression");
+        if(match.total().isPresent())throw new IllegalStateException("hypotheses promoted"); 
     }
 }
+

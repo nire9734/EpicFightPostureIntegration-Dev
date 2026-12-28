@@ -93,15 +93,21 @@ public final class MeshSkinner {
                     Status.REJECTED,"missing virtual provenance");
             require(!old.byId().containsKey(v.id())&&extra.putIfAbsent(v.id(),v)==null&&r.byId().containsKey(v.id()),Status.REJECTED,"invalid virtual identity");
             var child=old.byId().get(v.child());var parent=old.byId().get(v.parent());
-            require(child!=null&&parent!=null&&child.parentId().equals(Optional.of(v.parent())),Status.REJECTED,"not an original edge");
+            require(child!=null&&parent!=null&&(v.terminal()?v.parent().equals(v.child())&&old.children().get(v.parent()).isEmpty():child.parentId().equals(Optional.of(v.parent()))),Status.REJECTED,"not an original edge or leaf");
             require(Double.isFinite(v.fraction())&&v.fraction()>EPS&&v.fraction()<1-EPS,Status.REJECTED,"invalid virtual fraction");
-            Vec3 p=old.modelBind().get(v.parent()).translation(),q=old.modelBind().get(v.child()).translation();
+            Vec3 p=old.modelBind().get(v.parent()).translation(),q=v.terminalEnd().orElseGet(()->old.modelBind().get(v.child()).translation());
             require(near(p.add(q.subtract(p).scale(v.fraction())),v.position()),Status.REJECTED,"virtual off original edge");
             var m=r.modelBind().get(v.id());var basis=old.modelBind().get(v.parent());
             require(r.byId().get(v.id()).role()==Rig.Role.JOINT&&r.byId().get(v.id()).evidence().origin()==Evidence.Origin.VIRTUAL
                     &&near(m,AffineTransform.fromColumns(basis.columnX(),basis.columnY(),basis.columnZ(),v.position())),Status.REJECTED,"virtual bind/basis mismatch");
-            var w=SegmentGeometry.witness(s,v.parent(),v.child(),v.position());
-            require(w.isPresent()&&w.orElseThrow().owner().equals(v.geometryOwner())&&w.orElseThrow().faces().equals(v.faceIndices()),Status.PENDING,"geometry witness not reproduced");
+            if(v.terminal()){
+                var e=TerminalGeometry.inspect(s,v.parent());
+                require(e.independent()&&e.candidate().isPresent()&&e.candidate().orElseThrow().end().equals(v.terminalEnd().orElseThrow())
+                        &&v.geometryOwner().equals(v.parent())&&e.candidate().orElseThrow().faces().equals(v.faceIndices()),Status.PENDING,"terminal witness not reproduced");
+            }else{
+                var w=SegmentGeometry.witness(s,v.parent(),v.child(),v.position());
+                require(w.isPresent()&&w.orElseThrow().owner().equals(v.geometryOwner())&&w.orElseThrow().faces().equals(v.faceIndices()),Status.PENDING,"geometry witness not reproduced");
+            }
             edges.computeIfAbsent(new Edge(v.parent(),v.child()),k->new ArrayList<>()).add(v);
         }
         Set<String> ids=new HashSet<>(old.byId().keySet());ids.addAll(extra.keySet());
@@ -127,10 +133,18 @@ public final class MeshSkinner {
             require(vs.stream().allMatch(v->v.geometryOwner().equals(first.geometryOwner())&&v.faceIndices().equals(first.faceIndices())),
                     Status.PENDING,"multiple independent components on one edge");
             for(int face:first.faceIndices())require(occupied.add(face),Status.PENDING,"overlapping segment witnesses");
+            if(first.terminal()){
+                String prev=edge.parent();double fraction=0;
+                for(var v:vs.stream().sorted(Comparator.comparingDouble(RigAugmenter.Virtual::fraction)).toList()){
+                    require(v.terminalEnd().equals(first.terminalEnd())&&v.fraction()>fraction+EPS&&r.byId().get(v.id()).parentId().equals(Optional.of(prev)),Status.REJECTED,"terminal chain mismatch");
+                    prev=v.id();fraction=v.fraction();
+                }
+                require(r.children().get(prev).isEmpty(),Status.REJECTED,"unexpected terminal descendants");
+            }
             boolean forward=first.geometryOwner().equals(edge.parent());
             require(forward||first.geometryOwner().equals(edge.child()),Status.REJECTED,"unrelated witness owner");
             Vec3 start=old.modelBind().get(forward?edge.parent():edge.child()).translation();
-            Vec3 end=old.modelBind().get(forward?edge.child():edge.parent()).translation();
+            Vec3 end=first.terminalEnd().orElseGet(()->old.modelBind().get(forward?edge.child():edge.parent()).translation());
             Vec3 d=end.subtract(start);double len=d.length();
             require(len>EPS,Status.REJECTED,"zero segment");
             List<Knot> knots=new ArrayList<>();knots.add(new Knot(0,first.geometryOwner()));
@@ -318,3 +332,4 @@ public final class MeshSkinner {
         return new Mesh.Vertex(p,n,uv,color,g.skin(p),GENERATED);
     }
 }
+
