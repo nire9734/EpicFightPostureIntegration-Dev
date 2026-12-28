@@ -77,4 +77,21 @@ class SegmentGraphTest {
         var s=fixture(true,false);var g=search(s,fixture(false,false));var x=new SegmentMotion.Sample(0,Pose.bind(s.rig()),0);
         assertEquals(SegmentMotion.Status.PENDING,SegmentMotion.evaluate(g,chain(g),List.of(x,x)).status());
     }
+    @Test void branchesRemainExplicitAndGlobalProposalIsPartial(){
+        var original=fixture(true,false);
+        var joints=new ArrayList<>(original.rig().joints());
+        joints.add(joint("branch","a",new Vec3(0,0,1)));
+        var rig=new Rig(joints);var mesh=original.mesh().value().orElseThrow();
+        var source=new ModelSnapshot(original.provider(),original.modelId(),original.variant(),original.generation(),original.sourceFrame(),rig,
+                Evidence.Observation.present(new Mesh(rig,mesh.vertices(),mesh.faces(),E),E),E);
+        var g=search(source,fixture(false,false));
+        assertEquals(List.of("branch"),chain(g).source().externalChildren());
+        assertFalse(g.proposalExhausted());assertEquals(1,g.proposal().size());
+        assertEquals(List.of("a","b"),g.proposal().get(0).source().chain());
+    }
+    @Test void differentGenerationCannotProduceProposal(){
+        var s=fixture(true,false);var t=fixture(false,false);
+        var newer=new ModelSnapshot(t.provider(),t.modelId(),t.variant(),t.generation()+1,t.sourceFrame(),t.rig(),t.mesh(),t.evidence());
+        var g=search(s,newer);assertTrue(g.exhausted());assertTrue(g.proposal().isEmpty());
+    }
 }

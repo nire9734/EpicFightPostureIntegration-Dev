@@ -16,17 +16,18 @@ public final class SegmentGraph {
     public record Frame(Vec3 center,double diagonal) {
         Vec3 normalize(Vec3 p){return p.subtract(center).scale(1/diagonal);}
     }
-    public record Region(List<String> chain,List<Integer> vertices,Vec3 center,Vec3 extent,
+    public record Region(List<String> chain,List<String> externalChildren,List<Integer> vertices,Vec3 center,Vec3 extent,
                          double areaMass,double mixedMass,int fullySupported) {
-        public Region {chain=List.copyOf(chain);vertices=List.copyOf(vertices);}
+        public Region {chain=List.copyOf(chain);externalChildren=List.copyOf(externalChildren);vertices=List.copyOf(vertices);}
     }
     public record Graph(ModelSnapshot snapshot,SnapshotFingerprint fingerprint,Optional<Frame> frame,
                         List<Region> regions,int unsupportedJoints,double unknownArea,double inferredRigidArea,boolean complete,String reason) {
         public Graph {regions=List.copyOf(regions);}
     }
     public record Candidate(Region source,Region target,double cost,State state,String reason) {}
-    public record Search(Graph source,Graph target,List<Candidate> candidates,int comparisons,boolean exhausted,String reason) {
-        public Search {candidates=List.copyOf(candidates);}
+    public record Search(Graph source,Graph target,List<Candidate> candidates,int comparisons,boolean exhausted,
+                         List<Candidate> proposal,int proposalStates,boolean proposalExhausted,String reason) {
+        public Search {candidates=List.copyOf(candidates);proposal=List.copyOf(proposal);}
     }
     private static final double EPS=1e-8;
     private static boolean known(Evidence e){return e.origin()==Evidence.Origin.AUTHORED;}
@@ -79,8 +80,8 @@ public final class SegmentGraph {
             if(bounds.lo==null||bounds.extent().length()<=EPS)return pending(s,"empty surface");
             var frame=new Frame(bounds.center(),bounds.extent().length());
             var regions=new ArrayList<Region>();
-            // A contiguous path may include an unsupported intermediary; branching
-            // paths are not collapsed and there is no arbitrary joint subset search.
+            // A contiguous path may include an unsupported intermediary. A branch
+            // not on the path is explicitly retained, never silently made passive.
             for(String leaf:support.keySet()){
                 List<String> chain=new ArrayList<>();String id=leaf;int n=0;
                 while(id!=null&&n++<4){
@@ -95,10 +96,12 @@ public final class SegmentGraph {
                             rb.add(p);mass+=m;center=center.add(p.scale(m));
                             if(weight>=1-1e-6)full++;else mixed+=m;
                         }
-                        if(mass>0)regions.add(new Region(chain,new ArrayList<>(combined.keySet()),center.scale(1/mass),rb.extent(),mass,mixed,full));
+                        var external=new TreeSet<String>();
+                        for(String node:chain)for(String child:s.rig().children().get(node))if(!chain.contains(child))external.add(child);
+                        if(mass>0)regions.add(new Region(chain,new ArrayList<>(external),new ArrayList<>(combined.keySet()),center.scale(1/mass),rb.extent(),mass,mixed,full));
                     }
                     String parent=s.rig().byId().get(id).parentId().orElse(null);
-                    if(parent!=null&&(s.rig().children().get(parent).size()!=1||s.rig().byId().get(parent).role()==Rig.Role.MANAGEMENT_ROOT))break;
+                    if(parent!=null&&(s.rig().byId().get(parent).role()==Rig.Role.MANAGEMENT_ROOT))break;
                     id=parent;
                 }
             }
@@ -128,9 +131,10 @@ public final class SegmentGraph {
         return r.vertices.stream().map(i->g.frame.orElseThrow().normalize(mesh.vertices().get(i).position())).distinct().toList();
     }
     public static Search compare(Graph a,Graph b,Budget budget){
-        if(a.frame.isEmpty()||b.frame.isEmpty())return new Search(a,b,List.of(),0,true,"graph unavailable");
+        if(a.frame.isEmpty()||b.frame.isEmpty())return new Search(a,b,List.of(),0,true,List.of(),0,true,"graph unavailable");
+        if(a.snapshot.generation()!=b.snapshot.generation())return new Search(a,b,List.of(),0,true,List.of(),0,true,"generation mismatch");
         long count=(long)a.regions.size()*b.regions.stream().filter(r->r.chain.size()==1).count();
-        if(count>budget.comparisons)return new Search(a,b,List.of(),0,true,"comparison budget");
+        if(count>budget.comparisons)return new Search(a,b,List.of(),0,true,List.of(),0,true,"comparison budget");
         var result=new ArrayList<Candidate>();int checks=0;long pointChecks=0;
         for(var y:b.regions)if(y.chain.size()==1){
             var row=new ArrayList<Candidate>();
@@ -139,14 +143,19 @@ public final class SegmentGraph {
                 boolean exact=false;
                 if(c<=EPS&&x.vertices.size()<=128&&y.vertices.size()<=128){
                     pointChecks+=2L*x.vertices.size()*y.vertices.size();
-                    if(pointChecks>2_000_000)return new Search(a,b,List.of(),checks,true,"point comparison budget");
+                    if(pointChecks>2_000_000)return new Search(a,b,List.of(),checks,true,List.of(),0,true,"point comparison budget");
                     exact=sameSupport(a,x,b,y);
                 }
                 row.add(new Candidate(x,y,c,exact?State.CONFIRMED_GEOMETRY:State.INFERRED,"area-weighted support location/extent/mass; no role proof"));
             }
             row.sort(Comparator.comparingDouble(Candidate::cost).thenComparing(c->String.join("\u0001",c.source.chain)));
             long exact=row.stream().filter(c->c.state==State.CONFIRMED_GEOMETRY).count();
-            for(int i=0;i<Math.min(3,row.size());i++){
+            var selected=new TreeSet<Integer>();
+            for(int i=0;i<Math.min(3,row.size());i++)selected.add(i);
+            // Preserve at least one chain alternative when joint candidates
+            // dominate the geometry score. All are hypotheses.
+            for(int i=0;i<row.size();i++)if(row.get(i).source.chain.size()>1){selected.add(i);break;}
+            for(int i:selected){
                 var c=row.get(i);State state=c.state;
                 if(exact>1||i>0&&Math.abs(c.cost-row.get(i-1).cost)<=EPS||i+1<row.size()&&Math.abs(c.cost-row.get(i+1).cost)<=EPS)state=State.AMBIGUOUS;
                 result.add(new Candidate(c.source,c.target,c.cost,state,c.reason));
@@ -158,6 +167,62 @@ public final class SegmentGraph {
             for(int j=i+1;j<result.size();j++)if(result.get(j).state==State.CONFIRMED_GEOMETRY
                     &&!Collections.disjoint(result.get(i).source.chain,result.get(j).source.chain)){conflicts.add(i);conflicts.add(j);}
         for(int i:conflicts){var c=result.get(i);result.set(i,new Candidate(c.source,c.target,c.cost,State.CONFLICT,"overlapping source paths"));}
-        return new Search(a,b,result,checks,false,"bounded partial hypotheses, no forced assignment or runtime certification");
+        var g=new Proposal(a,b,result);
+        g.run();
+        return new Search(a,b,result,checks,false,g.exhausted||g.tied?List.of():g.best,g.states,g.exhausted,
+                g.exhausted?"global proposal budget":g.tied?"multiple equally ranked partial proposals":"finite ranking only; unmatched allowed, no runtime certification");
+    }
+    /** Restricted global partial assignment of retained hypotheses. Score is
+     * a search ordering only; uniqueness is not anatomical evidence. */
+    private static final class Proposal {
+        static final int LIMIT=50000;
+        final Graph source,target;
+        final List<List<Candidate>> rows=new ArrayList<>();
+        final List<Candidate> picked=new ArrayList<>();
+        final Set<String> used=new HashSet<>();
+        final double[] upper;
+        List<Candidate> best=List.of();
+        double score=-1;
+        int states;
+        boolean exhausted,tied;
+        Proposal(Graph a,Graph b,List<Candidate> in){
+            source=a;target=b;
+            var by=new TreeMap<String,List<Candidate>>();
+            for(var c:in)by.computeIfAbsent(c.target.chain.get(0),x->new ArrayList<>()).add(c);
+            rows.addAll(by.values());
+            upper=new double[rows.size()+1];
+            for(int i=rows.size()-1;i>=0;i--)upper[i]=upper[i+1]+rows.get(i).stream().mapToDouble(Proposal::reward).max().orElse(0);
+        }
+        static double reward(Candidate c){return 1/(1+c.cost);}
+        static boolean ancestor(Rig r,String a,String b){
+            for(String p=r.byId().get(b).parentId().orElse(null);p!=null;p=r.byId().get(p).parentId().orElse(null))if(p.equals(a))return true;
+            return false;
+        }
+        boolean compatible(Candidate c){
+            if(c.state==State.CONFLICT||!Collections.disjoint(used,c.source.chain))return false;
+            String x=c.source.chain.get(0),y=c.target.chain.get(0);
+            for(var q:picked){
+                String p=q.source.chain.get(0),t=q.target.chain.get(0);
+                if(ancestor(source.snapshot.rig(),x,p)&&ancestor(target.snapshot.rig(),t,y)
+                    ||ancestor(source.snapshot.rig(),p,x)&&ancestor(target.snapshot.rig(),y,t))return false;
+            }
+            return true;
+        }
+        void run(){if(rows.size()>32){exhausted=true;return;}visit(0,0);}
+        void visit(int i,double value){
+            if(exhausted)return;
+            if(++states>LIMIT){exhausted=true;return;}
+            if(value+upper[i]+EPS<score)return;
+            if(i==rows.size()){
+                if(value>score+EPS){score=value;best=List.copyOf(picked);tied=false;}
+                else if(Math.abs(value-score)<=EPS&&!best.equals(picked))tied=true;
+                return;
+            }
+            for(var c:rows.get(i))if(compatible(c)){
+                picked.add(c);used.addAll(c.source.chain);visit(i+1,value+reward(c));
+                picked.remove(picked.size()-1);used.removeAll(c.source.chain);
+            }
+            visit(i+1,value);
+        }
     }
 }

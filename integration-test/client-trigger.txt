@@ -1,1 +1,1 @@
-I1 segment graph support and finite rigid-carrier evidence
+I1 segment path branches, bounded global partial proposal and anchor hypotheses

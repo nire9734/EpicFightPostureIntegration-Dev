@@ -55,7 +55,7 @@ public final class SegmentMotion {
             if(work>MAX_WORK)return pending("motion work budget");
             String carrier=c.source().chain().get(0),target=c.target().chain().get(0);
             var anchor=TerminalGeometry.inspect(tg.snapshot(),target);
-            String anchorReason=anchor.independent()?"INDEPENDENT_TERMINAL_WITNESS":anchor.reason();
+            String anchorReason=anchor.independent()?"INDEPENDENT_TERMINAL_WITNESS"+anchorProposal(sm,c.source(),full,anchor):anchor.reason();
             double change=0,carrierError=0,maxTarget=0,bindError=0,targetReference=0;
             long checks=0;int targetSamples=0;boolean allRigid=true,rootUnknown=false;
             double numeric=EPS*Math.max(1,sg.frame().orElseThrow().diagonal());
@@ -114,5 +114,29 @@ public final class SegmentMotion {
             if(targetReference>EPS*Math.max(1,tf.diagonal()))return pending("transported reference mismatch");
             return new Result(Status.PREVIEW,samples.size(),full.size(),checks,change,carrierError,targetSamples,maxTarget,bindError,targetReference,anchorReason,"isolated leaf raw-knot CPU preview; no whole rig/clip/admission");
         }catch(IllegalArgumentException|ArithmeticException e){return pending("unresolved geometry or motion: "+e.getMessage());}
+    }
+    /** Candidate anchor fractions, never a RigAugmenter.Virtual. The actual
+     * target witness and source full-support projection must both exist. */
+    private static String anchorProposal(Mesh mesh,SegmentGraph.Region source,List<Integer> full,TerminalGeometry.Observation target){
+        if(source.chain().size()<2||target.candidate().isEmpty())return "";
+        Vec3 origin=mesh.rig().modelBind().get(source.chain().get(0)).translation();
+        Vec3 end=mesh.rig().modelBind().get(source.chain().get(source.chain().size()-1)).translation();
+        Vec3 chord=end.subtract(origin);
+        if(chord.length()<=EPS)return "; ANCHOR_PENDING coincident source pivots";
+        Vec3 axis=chord.normalized();double max=Double.NEGATIVE_INFINITY,min=Double.POSITIVE_INFINITY;
+        for(int i:full){
+            double p=mesh.vertices().get(i).position().subtract(origin).dot(axis);max=Math.max(max,p);min=Math.min(min,p);
+        }
+        if(min>EPS||max<=chord.length()+EPS)return "; ANCHOR_PENDING source support does not span internal pivots";
+        var witness=target.candidate().orElseThrow();var positions=new ArrayList<Vec3>();double prev=0;
+        for(int k=1;k<source.chain().size();k++){
+            Vec3 p=mesh.rig().modelBind().get(source.chain().get(k)).translation().subtract(origin);
+            double along=p.dot(axis);
+            if(along<=prev+EPS||p.subtract(axis.scale(along)).length()>EPS*Math.max(1,max))
+                return "; ANCHOR_PENDING non-collinear or unordered source path";
+            double fraction=along/max;
+            positions.add(witness.start().add(witness.end().subtract(witness.start()).scale(fraction)));prev=along;
+        }
+        return "; ANCHOR_HYPOTHESIS_ONLY "+positions;
     }
 }

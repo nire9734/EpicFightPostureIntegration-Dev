@@ -13,7 +13,7 @@ final class SegmentDiagnostic {
         System.out.println(prefix+"GRAPH sourceRegions="+s.regions().size()+" targetRegions="+t.regions().size()
                 +" sourceUnsupported="+s.unsupportedJoints()+" targetUnsupported="+t.unsupportedJoints()
                 +" sourceUnknownArea="+s.unknownArea()+" targetUnknownArea="+t.unknownArea()
-                +" sourceInferredArea="+s.inferredRigidArea()+" targetInferredArea="+t.inferredRigidArea()+" sourceReason="+s.reason()+" targetReason="+t.reason()+" comparisons="+search.comparisons()+" exhausted="+search.exhausted());
+                +" sourceInferredArea="+s.inferredRigidArea()+" targetInferredArea="+t.inferredRigidArea()+" sourceReason="+s.reason()+" targetReason="+t.reason()+" comparisons="+search.comparisons()+" exhausted="+search.exhausted()+" proposalStates="+search.proposalStates()+" proposalExhausted="+search.proposalExhausted()+" proposal="+search.proposal().stream().map(c->c.source().chain()+"->"+c.target().chain()).toList()+" proposalReason="+search.reason());
         int inferred=0,ambiguous=0,conflict=0,geometry=0,rigid=0,rejected=0,pending=0,preview=0,examined=0;
         long work=0;
         // Explicit shared evaluation budget. Rank is diagnostic only, no automatic
@@ -27,7 +27,7 @@ final class SegmentDiagnostic {
                 default -> {}
             }
             System.out.println(prefix+"CANDIDATE source="+c.source().chain()+" target="+c.target().chain()+" state="+c.state()+" cost="+c.cost()
-                    +" areaMass="+c.source().areaMass()+" mixedMass="+c.source().mixedMass()+" full="+c.source().fullySupported()+"/"+c.source().vertices().size());
+                    +" externalChildren="+c.source().externalChildren()+" areaMass="+c.source().areaMass()+" mixedMass="+c.source().mixedMass()+" full="+c.source().fullySupported()+"/"+c.source().vertices().size());
             long candidateWork=(long)samples.size()*(source.mesh().value().orElseThrow().vertices().size()+target.mesh().value().orElseThrow().vertices().size()+4096);
             if(examined>=24||work+candidateWork>2_000_000){pending++;continue;}
             work+=candidateWork;examined++;
