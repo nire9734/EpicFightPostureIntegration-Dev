@@ -24,6 +24,7 @@ public final class ReferenceRigFitter {
         double maxRawWeightError,
         double maxSocketGap,
         int invertedNormals,
+        int degenerateFaces,
         double maxRootOrientationError,
         double maxRootTranslationMagnitude,
         double maxInterRegionDrift,
@@ -64,8 +65,14 @@ public final class ReferenceRigFitter {
         Mesh fittedMesh,
         String sourceMotionRoot,
         Vec3 localTransScale,
-        Map<String, String> sourceToTargetPart
-    ) {}
+        Map<String, String> sourceToTargetPart,
+        Map<String, AffineTransform> bindAlignRotations
+    ) {
+        public FittedArtifact {
+            sourceToTargetPart = Map.copyOf(sourceToTargetPart);
+            bindAlignRotations = Map.copyOf(bindAlignRotations);
+        }
+    }
 
     private static Result pending(String reason) {
         return new Result("PENDING", reason, "", "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, List.of());
@@ -94,6 +101,134 @@ public final class ReferenceRigFitter {
         double dy = Math.max(0.0, Math.max(b[1] - p.y(), p.y() - b[4]));
         double dz = Math.max(0.0, Math.max(b[2] - p.z(), p.z() - b[5]));
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /** Returns true if the point cloud lies in a thin 2D plane (thickness <= 1e-4) with non-zero span. */
+    private static boolean isFlatPlanar(List<Vec3> pts) {
+        if (pts.size() < 3) return false;
+        double[] b = aabb(pts);
+        double sx = b[3] - b[0], sy = b[4] - b[1], sz = b[5] - b[2];
+        double minE = Math.min(sx, Math.min(sy, sz));
+        double maxE = Math.max(sx, Math.max(sy, sz));
+        if (maxE <= 1e-3) return false;
+        if (minE <= 1e-4) return true;
+        // Also detect tilted flat planes via smallest covariance eigenvalue.
+        Vec3[] axes = principalAxes(pts);
+        Vec3 c = Vec3.ZERO;
+        for (var p : pts) c = c.add(p);
+        c = c.scale(1.0 / pts.size());
+        double maxN = 0.0;
+        for (var p : pts) maxN = Math.max(maxN, Math.abs(p.subtract(c).dot(axes[0])));
+        return maxN <= 1e-4;
+    }
+
+    /**
+     * Symmetric 3x3 Jacobi eigendecomposition returning orthonormal eigenvectors
+     * ordered by ascending eigenvalue: [normal, shortInPlane, longSpan].
+     */
+    private static Vec3[] principalAxes(List<Vec3> pts) {
+        Vec3 c = Vec3.ZERO;
+        for (var p : pts) c = c.add(p);
+        c = c.scale(1.0 / pts.size());
+        double[][] a = new double[3][3];
+        for (var p : pts) {
+            double x = p.x() - c.x(), y = p.y() - c.y(), z = p.z() - c.z();
+            a[0][0] += x * x; a[0][1] += x * y; a[0][2] += x * z;
+            a[1][1] += y * y; a[1][2] += y * z;
+            a[2][2] += z * z;
+        }
+        a[1][0] = a[0][1]; a[2][0] = a[0][2]; a[2][1] = a[1][2];
+        double[][] v = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        for (int iter = 0; iter < 32; iter++) {
+            int p = 0, q = 1;
+            double maxOff = Math.abs(a[0][1]);
+            if (Math.abs(a[0][2]) > maxOff) { maxOff = Math.abs(a[0][2]); p = 0; q = 2; }
+            if (Math.abs(a[1][2]) > maxOff) { maxOff = Math.abs(a[1][2]); p = 1; q = 2; }
+            if (maxOff < 1e-18) break;
+            double diff = a[q][q] - a[p][p];
+            double t;
+            if (Math.abs(a[p][q]) < Math.abs(diff) * 1e-16) {
+                t = a[p][q] / diff;
+            } else {
+                double phi = diff / (2.0 * a[p][q]);
+                t = 1.0 / (Math.abs(phi) + Math.sqrt(phi * phi + 1.0));
+                if (phi < 0.0) t = -t;
+            }
+            double cs = 1.0 / Math.sqrt(1.0 + t * t);
+            double sn = t * cs;
+            double app = a[p][p], aqq = a[q][q], apq = a[p][q];
+            a[p][p] = cs * cs * app - 2.0 * sn * cs * apq + sn * sn * aqq;
+            a[q][q] = sn * sn * app + 2.0 * sn * cs * apq + cs * cs * aqq;
+            a[p][q] = a[q][p] = 0.0;
+            for (int r = 0; r < 3; r++) {
+                if (r != p && r != q) {
+                    double arp = a[r][p], arq = a[r][q];
+                    a[r][p] = a[p][r] = cs * arp - sn * arq;
+                    a[r][q] = a[q][r] = sn * arp + cs * arq;
+                }
+                double vrp = v[r][p], vrq = v[r][q];
+                v[r][p] = cs * vrp - sn * vrq;
+                v[r][q] = sn * vrp + cs * vrq;
+            }
+        }
+        int[] ord = {0, 1, 2};
+        for (int i = 0; i < 3; i++) {
+            for (int j = i + 1; j < 3; j++) {
+                if (a[ord[j]][ord[j]] < a[ord[i]][ord[i]]) {
+                    int tmp = ord[i]; ord[i] = ord[j]; ord[j] = tmp;
+                }
+            }
+        }
+        Vec3[] out = new Vec3[3];
+        for (int i = 0; i < 3; i++) {
+            int k = ord[i];
+            out[i] = new Vec3(v[0][k], v[1][k], v[2][k]).normalized();
+        }
+        return out;
+    }
+
+    /**
+     * Computes a proper SO(3) rotation aligning the target planar appendage's bind-pose
+     * orientation [span, chord, normal] to the source planar appendage's bind-pose
+     * orientation so rotation-invariant region matches preserve animated open/close direction.
+     */
+    private static AffineTransform computePlanarBindAlign(
+        List<Vec3> srcPts, Vec3 srcPivot, List<Vec3> tgtPts, Vec3 tgtPivot
+    ) {
+        if (!isFlatPlanar(srcPts) || !isFlatPlanar(tgtPts)) return AffineTransform.IDENTITY;
+        Vec3[] sAx = principalAxes(srcPts);
+        Vec3[] tAx = principalAxes(tgtPts);
+        Vec3 sC = Vec3.ZERO; for (var p : srcPts) sC = sC.add(p); sC = sC.scale(1.0 / srcPts.size());
+        Vec3 tC = Vec3.ZERO; for (var p : tgtPts) tC = tC.add(p); tC = tC.scale(1.0 / tgtPts.size());
+        Vec3 sSpan = sAx[2];
+        if (sSpan.dot(sC.subtract(srcPivot)) < 0.0) sSpan = sSpan.scale(-1.0);
+        Vec3 tSpan = tAx[2];
+        if (tSpan.dot(tC.subtract(tgtPivot)) < 0.0) tSpan = tSpan.scale(-1.0);
+        Vec3 sChord = sAx[1];
+        if (sChord.dot(new Vec3(0.0, 1.0, 0.0)) < -1e-6) sChord = sChord.scale(-1.0);
+        Vec3 tChord = tAx[1];
+        double wDot = tChord.dot(sChord);
+        if (Math.abs(wDot) > 1e-6) {
+            if (wDot < 0.0) tChord = tChord.scale(-1.0);
+        } else if (tChord.dot(new Vec3(0.0, 1.0, 0.0)) < -1e-6) {
+            tChord = tChord.scale(-1.0);
+        }
+        Vec3 sNorm = sSpan.cross(sChord).normalized();
+        Vec3 tNorm = tSpan.cross(tChord).normalized();
+        // R = S * T^T where columns of S are [sSpan, sChord, sNorm] and T are [tSpan, tChord, tNorm].
+        Vec3 c0 = new Vec3(
+            sSpan.x() * tSpan.x() + sChord.x() * tChord.x() + sNorm.x() * tNorm.x(),
+            sSpan.y() * tSpan.x() + sChord.y() * tChord.x() + sNorm.y() * tNorm.x(),
+            sSpan.z() * tSpan.x() + sChord.z() * tChord.x() + sNorm.z() * tNorm.x());
+        Vec3 c1 = new Vec3(
+            sSpan.x() * tSpan.y() + sChord.x() * tChord.y() + sNorm.x() * tNorm.y(),
+            sSpan.y() * tSpan.y() + sChord.y() * tChord.y() + sNorm.y() * tNorm.y(),
+            sSpan.z() * tSpan.y() + sChord.z() * tChord.y() + sNorm.z() * tNorm.y());
+        Vec3 c2 = new Vec3(
+            sSpan.x() * tSpan.z() + sChord.x() * tChord.z() + sNorm.x() * tNorm.z(),
+            sSpan.y() * tSpan.z() + sChord.y() * tChord.z() + sNorm.y() * tNorm.z(),
+            sSpan.z() * tSpan.z() + sChord.z() * tChord.z() + sNorm.z() * tNorm.z());
+        return AffineTransform.fromColumns(c0, c1, c2, Vec3.ZERO);
     }
 
     private static double rotDistance(AffineTransform a, AffineTransform b) {
@@ -273,12 +408,21 @@ public final class ReferenceRigFitter {
         String sourceMotionRoot, CommonBodyRigBuilder.RootTransferMode rootMode,
         Vec3 localTransScale
     ) {
+        return applySourcePose(fittedRig, sourceRig, sourcePose, sourceMotionRoot, rootMode, localTransScale, Map.of());
+    }
+
+    public static Pose applySourcePose(
+        Rig fittedRig, Rig sourceRig, Pose sourcePose,
+        String sourceMotionRoot, CommonBodyRigBuilder.RootTransferMode rootMode,
+        Vec3 localTransScale, Map<String, AffineTransform> bindAlignRotations
+    ) {
         var model = new LinkedHashMap<String, AffineTransform>();
         for (String jid : fittedRig.parentFirst()) {
             var bindJ = fittedRig.modelBind().get(jid);
             var sMot = sourcePose.model().get(jid).multiply(sourceRig.inverseModelBind().get(jid));
             var rMat = AffineBindMotion.factor(sMot).rotation().rotationMatrix();
-            var rot = rMat.multiply(bindJ);
+            var bindAlign = bindAlignRotations.getOrDefault(jid, AffineTransform.IDENTITY);
+            var rot = rMat.multiply(bindAlign).multiply(bindJ);
             Vec3 trans;
             if (jid.equals(sourceMotionRoot)) {
                 trans = bindJ.translation();
@@ -314,10 +458,10 @@ public final class ReferenceRigFitter {
         long t0 = System.nanoTime();
         try {
             if (!"FULL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state())) {
-                return new FittedArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", Vec3.ONE, Map.of());
+                return new FittedArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", Vec3.ONE, Map.of(), Map.of());
             }
             if (target.mesh().value().isEmpty() || actions.isEmpty()) {
-                return new FittedArtifact(pending("missing target mesh or actions"), null, null, "", Vec3.ONE, Map.of());
+                return new FittedArtifact(pending("missing target mesh or actions"), null, null, "", Vec3.ONE, Map.of(), Map.of());
             }
             var tm = target.mesh().value().orElseThrow();
             var refMesh = actions.get(0).source().mesh().value().orElseThrow();
@@ -325,10 +469,10 @@ public final class ReferenceRigFitter {
             String srcRigFp = SnapshotFingerprint.rigOf(refRig);
             for (var a : actions) {
                 if (!SnapshotFingerprint.rigOf(a.source().rig()).equals(srcRigFp)) {
-                    return new FittedArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, "", Vec3.ONE, Map.of());
+                    return new FittedArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, "", Vec3.ONE, Map.of(), Map.of());
                 }
                 if (a.samples().isEmpty()) {
-                    return new FittedArtifact(pending("empty samples in action: " + a.actionName()), null, null, "", Vec3.ONE, Map.of());
+                    return new FittedArtifact(pending("empty samples in action: " + a.actionName()), null, null, "", Vec3.ONE, Map.of(), Map.of());
                 }
             }
 
@@ -434,6 +578,36 @@ public final class ReferenceRigFitter {
                 }
             }
 
+            // Compute bind-pose orientation alignments for rotation-invariant 2D planar appendage matches
+            // so both hinge pivot placement and animated open/close direction remain accurate even when
+            // target rest pose is folded relative to source.
+            var bindAlignRotations = new LinkedHashMap<String, AffineTransform>();
+            var planarTgtPartOfSrc = new LinkedHashMap<String, String>();
+            for (var entry : targetToSrcJoints.entrySet()) {
+                if (entry.getValue().size() != 1) continue;
+                String tPart = entry.getKey();
+                String sJoint = entry.getValue().get(0);
+                var sPts = new ArrayList<Vec3>();
+                for (var f : refMesh.faces()) {
+                    if (f.ownerJoint().value().filter(sJoint::equals).isPresent()) {
+                        for (int vi : f.indices()) sPts.add(refMesh.vertices().get(vi).position());
+                    }
+                }
+                var tPts = new ArrayList<Vec3>();
+                for (var f : tm.faces()) {
+                    if (f.ownerJoint().value().filter(tPart::equals).isPresent()) {
+                        for (int vi : f.indices()) tPts.add(tm.vertices().get(vi).position());
+                    }
+                }
+                var align = computePlanarBindAlign(
+                    sPts, refRig.modelBind().get(sJoint).translation(),
+                    tPts, tm.rig().modelBind().get(tPart).translation());
+                if (rotDistance(align, AffineTransform.IDENTITY) > 1e-6) {
+                    bindAlignRotations.put(sJoint, align);
+                    planarTgtPartOfSrc.put(sJoint, tPart);
+                }
+            }
+
             // Fit EVERY joint of the reference skeleton onto the target's proportions (preserving 100% of source tree!).
             var fittedGlobal = new LinkedHashMap<String, AffineTransform>();
             int mappedCount = 0;
@@ -447,7 +621,10 @@ public final class ReferenceRigFitter {
                     // hip vs knee, centered shoulders/hips) even under extreme limb-to-torso proportion ratios.
                     double[] tb = partBoxes.get(mappedPart);
                     double[] sb = targetToSrcBox.get(mappedPart);
-                    if (sb != null) {
+                    if (planarTgtPartOfSrc.containsKey(jid)) {
+                        // Preserve the target planar appendage's own hinge pivot when rest orientations differ.
+                        fitP = tm.rig().modelBind().get(mappedPart).translation();
+                    } else if (sb != null) {
                         fitP = mapPoint(sBind.translation(), sb, tb);
                     } else {
                         fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
@@ -566,9 +743,9 @@ public final class ReferenceRigFitter {
                 long e0 = System.nanoTime();
                 double maxDisp = 0, maxLen = 0, maxW = 0, maxGap = 0, maxRootErr = 0, maxRootTrans = 0, maxConn = 0;
                 double maxAuthTr = 0, maxPairErr = 0;
-                int inv = 0;
+                int inv = 0, degen = 0;
                 for (var s : action.samples()) {
-                    var pose = applySourcePose(fittedRig, refRig, s.pose(), sourceMotionRoot, rootMode, localTransScale);
+                    var pose = applySourcePose(fittedRig, refRig, s.pose(), sourceMotionRoot, rootMode, localTransScale, bindAlignRotations);
                     var model = pose.model();
 
                     var srcRootMot = s.pose().model().get(sourceMotionRoot).multiply(refRig.inverseModelBind().get(sourceMotionRoot));
@@ -667,11 +844,22 @@ public final class ReferenceRigFitter {
                         Vec3 a = deformed.vertices().get(ix.get(0)).position();
                         Vec3 b = deformed.vertices().get(ix.get(1)).position();
                         Vec3 c = deformed.vertices().get(ix.get(2)).position();
-                        if (b.subtract(a).cross(c.subtract(a)).length() <= EPS) inv++;
+                        Vec3 geomN = b.subtract(a).cross(c.subtract(a));
+                        if (geomN.length() <= EPS) {
+                            degen++;
+                        } else {
+                            Vec3 avgN = Vec3.ZERO;
+                            int nc = 0;
+                            for (int vi : ix) {
+                                var no = deformed.vertices().get(vi).normal().value();
+                                if (no.isPresent()) { avgN = avgN.add(no.get()); nc++; }
+                            }
+                            if (nc > 0 && avgN.length() > EPS && geomN.dot(avgN) < -EPS) inv++;
+                        }
                     }
                 }
                 reports.add(new ActionReport(action.actionName(), action.samples().size(),
-                    maxDisp, maxLen, maxW, maxGap, inv, maxRootErr, maxRootTrans, maxConn,
+                    maxDisp, maxLen, maxW, maxGap, inv, degen, maxRootErr, maxRootTrans, maxConn,
                     maxAuthTr, maxPairErr, System.nanoTime() - e0));
             }
 
@@ -681,9 +869,9 @@ public final class ReferenceRigFitter {
                     srcRigFp, fittedRigFp, fittedMeshFp, refRig.joints().size(), fittedRig.joints().size(),
                     mappedCount, fittedRig.joints().size() - mappedCount, socketed, nested,
                     newVs.size(), newFs.size(), attrCounts[0], unskinnedBound, bindPosErr, bindNormErr, buildNanos, reports),
-                fittedRig, fittedMesh, sourceMotionRoot, localTransScale, Map.copyOf(srcToTargetPart));
+                fittedRig, fittedMesh, sourceMotionRoot, localTransScale, Map.copyOf(srcToTargetPart), Map.copyOf(bindAlignRotations));
         } catch (IllegalArgumentException | ArithmeticException | NoSuchElementException ex) {
-            return new FittedArtifact(pending("reference rig fit refusal: " + ex.getMessage()), null, null, "", Vec3.ONE, Map.of());
+            return new FittedArtifact(pending("reference rig fit refusal: " + ex.getMessage()), null, null, "", Vec3.ONE, Map.of(), Map.of());
         }
     }
 }

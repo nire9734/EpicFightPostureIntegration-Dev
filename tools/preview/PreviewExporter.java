@@ -349,7 +349,7 @@ public final class PreviewExporter {
                         var sp = Pose.fromModel(sr, sModel);
                         var pB = ReferenceRigFitter.applySourcePose(artB.fittedRig(), sr, sp,
                             artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
-                            artB.localTransScale());
+                            artB.localTransScale(), artB.bindAlignRotations());
                         for (var j : artB.fittedRig().joints()) {
                             if (j.parentId().isEmpty()) continue;
                             String par = j.parentId().get();

@@ -382,14 +382,15 @@ class SegmentGraphTest {
         };
         String[] owners={"torso","arm","hat"};
         int[][] qidx={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
+        Vec3[] qn={new Vec3(0,0,-1),new Vec3(0,0,1),new Vec3(0,-1,0),new Vec3(0,1,0),new Vec3(-1,0,0),new Vec3(1,0,0)};
         for(int bi=0;bi<3;bi++){
             double[] b=boxes[bi];
             Vec3[] c={new Vec3(b[0],b[1],b[2]),new Vec3(b[3],b[1],b[2]),new Vec3(b[3],b[4],b[2]),new Vec3(b[0],b[4],b[2]),
                       new Vec3(b[0],b[1],b[5]),new Vec3(b[3],b[1],b[5]),new Vec3(b[3],b[4],b[5]),new Vec3(b[0],b[4],b[5])};
             var skin=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence(owners[bi],1.0)),ev);
-            for(var q:qidx){
+            for(int qi=0;qi<qidx.length;qi++){
                 var idx=new ArrayList<Integer>();
-                for(int k:q){idx.add(vs.size());vs.add(new Mesh.Vertex(c[k],Evidence.Observation.present(new Vec3(0,0,1),ev),Evidence.Observation.absent(ev),Evidence.Observation.absent(ev),skin,ev));}
+                for(int k:qidx[qi]){idx.add(vs.size());vs.add(new Mesh.Vertex(c[k],Evidence.Observation.present(qn[qi],ev),Evidence.Observation.absent(ev),Evidence.Observation.absent(ev),skin,ev));}
                 fs.add(new Mesh.Face(idx,Evidence.Observation.present(owners[bi],ev),Evidence.Observation.absent(ev),Evidence.Observation.absent(ev),ev));
             }
         }
@@ -435,5 +436,116 @@ class SegmentGraphTest {
             assertTrue(ar.maxVertexDisplacement()>0.05);
         }
         assertEquals("PENDING",ReferenceRigFitter.fit(t,bm,List.of(),CommonBodyRigBuilder.RootTransferMode.ROTATION_ONLY).result().state());
+    }
+
+    private static ModelSnapshot synthPlanarModel(String id, boolean wingAlongX, AffineTransform wingLocalRot){
+        var rootJ=new Rig.Joint("r","r",Optional.empty(),Rig.Role.JOINT,AffineTransform.IDENTITY,Evidence.Observation.present(Vec3.ZERO,E),E);
+        var bodyJ=new Rig.Joint("body","body",Optional.of("r"),Rig.Role.JOINT,AffineTransform.IDENTITY,Evidence.Observation.present(Vec3.ZERO,E),E);
+        var wPosR=wingAlongX?new Vec3(0.20,0.5,0.0):new Vec3(0.20,0.5,0.20);
+        var wPosL=wingAlongX?new Vec3(-0.20,0.5,0.0):new Vec3(-0.20,0.5,0.20);
+        var wLocalR=AffineTransform.fromColumns(wingLocalRot.columnX(),wingLocalRot.columnY(),wingLocalRot.columnZ(),wPosR);
+        var wLocalL=AffineTransform.fromColumns(wingLocalRot.columnX(),wingLocalRot.columnY(),wingLocalRot.columnZ(),wPosL);
+        var wingR=new Rig.Joint("flap_r","flap_r",Optional.of("body"),Rig.Role.JOINT,wLocalR,Evidence.Observation.present(wPosR,E),E);
+        var wingL=new Rig.Joint("flap_l","flap_l",Optional.of("body"),Rig.Role.JOINT,wLocalL,Evidence.Observation.present(wPosL,E),E);
+        var rig=new Rig(List.of(rootJ,bodyJ,wingR,wingL));
+        var vs=new ArrayList<Mesh.Vertex>();var fs=new ArrayList<Mesh.Face>();
+        var bodyS=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence("body",1.0)),E);
+        var wingRS=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence("flap_r",1.0)),E);
+        var wingLS=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence("flap_l",1.0)),E);
+        // 3D solid body box [-0.2,0.2] x [0,1] x [-0.2,0.2]
+        Vec3[] c={new Vec3(-0.2,0,-0.2),new Vec3(0.2,0,-0.2),new Vec3(0.2,1,-0.2),new Vec3(-0.2,1,-0.2),
+                  new Vec3(-0.2,0,0.2),new Vec3(0.2,0,0.2),new Vec3(0.2,1,0.2),new Vec3(-0.2,1,0.2)};
+        int[][] qidx={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
+        Vec3[] qn={new Vec3(0,0,-1),new Vec3(0,0,1),new Vec3(0,-1,0),new Vec3(0,1,0),new Vec3(-1,0,0),new Vec3(1,0,0)};
+        for(int qi=0;qi<qidx.length;qi++){
+            var idx=new ArrayList<Integer>();
+            for(int k:qidx[qi]){idx.add(vs.size());vs.add(new Mesh.Vertex(c[k],Evidence.Observation.present(qn[qi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),bodyS,E));}
+            fs.add(new Mesh.Face(idx,Evidence.Observation.present("body",E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+        }
+        // Right & left flat 2D planar appendages with one zero-area degenerate side quad on flap_r.
+        double[] sides={1.0,-1.0};
+        String[] names={"flap_r","flap_l"};
+        Mesh.Skin[] skins={wingRS,wingLS};
+        for(int si=0;si<2;si++){
+            double s=sides[si];
+            var nrm=wingAlongX?new Vec3(0,0,s):new Vec3(s,0,0);
+            int base=vs.size();
+            if(wingAlongX){
+                vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.3,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                vs.add(new Mesh.Vertex(new Vec3(1.00*s,0.3,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                vs.add(new Mesh.Vertex(new Vec3(1.00*s,0.7,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.7,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                fs.add(new Mesh.Face(s>0?List.of(base,base+1,base+2,base+3):List.of(base,base+3,base+2,base+1),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+            }else{
+                vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.3,0.20),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.3,1.00),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.7,1.00),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.7,0.20),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
+                fs.add(new Mesh.Face(s>0?List.of(base,base+3,base+2,base+1):List.of(base,base+1,base+2,base+3),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+            }
+            if(si==0){
+                fs.add(new Mesh.Face(List.of(base,base,base+1,base+1),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+            }
+        }
+        var mesh=new Mesh(rig,vs,fs,E);
+        return new ModelSnapshot("test",id,Evidence.Observation.absent(E),0,Evidence.Observation.absent(E),rig,Evidence.Observation.present(mesh,E),E);
+    }
+
+    @Test void planarBindAlignmentPreservesMotionDirectionAcrossFrames(){
+        // Source appendages extend along +-X with a rotated local joint frame; target rests along +Z (90 deg offset).
+        var srcFrame=AffineTransform.fromColumns(new Vec3(0,0,1),new Vec3(1,0,0),new Vec3(0,1,0),Vec3.ZERO);
+        var src=synthPlanarModel("src",true,srcFrame);
+        var tgt=synthPlanarModel("tgt",false,AffineTransform.IDENTITY);
+        var bm=BodyRegionMatcher.match(src,tgt);
+        assertEquals("FULL_BODY_DIAGNOSTIC_PENDING",bm.state(),bm.reason());
+
+        // Animate right appendage from -90 deg (closed along +Z) to 0 deg (open along +X) in model space around +Y.
+        var sr=src.rig();
+        var sSamples=new ArrayList<SegmentMotion.Sample>();
+        double[] angles={-Math.PI/2.0,-Math.PI/4.0,0.0};
+        for(int i=0;i<angles.length;i++){
+            double half=angles[i]*0.5;
+            var yawR=new Quaternion(0,Math.sin(half),0,Math.cos(half)).rotationMatrix();
+            var yawL=new Quaternion(0,Math.sin(-half),0,Math.cos(-half)).rotationMatrix();
+            var m=new LinkedHashMap<>(Pose.bind(sr).model());
+            var bR=sr.modelBind().get("flap_r");
+            var rR=yawR.multiply(bR);
+            m.put("flap_r",AffineTransform.fromColumns(rR.columnX(),rR.columnY(),rR.columnZ(),bR.translation()));
+            var bL=sr.modelBind().get("flap_l");
+            var rL=yawL.multiply(bL);
+            m.put("flap_l",AffineTransform.fromColumns(rL.columnX(),rL.columnY(),rL.columnZ(),bL.translation()));
+            sSamples.add(new SegmentMotion.Sample(i,Pose.fromModel(sr,m),0));
+        }
+
+        var art=ReferenceRigFitter.fit(tgt,bm,
+            List.of(new CommonBodyRigBuilder.ActionInput("FLAP",src,sSamples)),
+            CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+        assertEquals("REF_FIT_3ACTION_DIAGNOSTIC_PENDING",art.result().state(),art.result().reason());
+        assertEquals(2,art.bindAlignRotations().size(),"expected planar bind alignment rotations for both wings");
+        assertEquals(0.0,art.result().bindPositionError(),1e-12);
+        var ar=art.result().actionReports().get(0);
+        assertEquals(0,ar.invertedNormals(),"non-degenerate faces must not report normal inversion");
+        assertTrue(ar.degenerateFaces()>0,"degenerate zero-area face must be reported separately");
+
+        var sm=src.mesh().value().orElseThrow();
+        var fm=art.fittedMesh();
+        for(String wj:List.of("flap_r","flap_l")){
+            for(var s:sSamples){
+                var sDef=CpuSkinner.deform(sm,s.pose());
+                var fPose=ReferenceRigFitter.applySourcePose(art.fittedRig(),sr,s.pose(),
+                    art.sourceMotionRoot(),CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
+                    art.localTransScale(),art.bindAlignRotations());
+                var fDef=CpuSkinner.deform(fm,fPose);
+                Vec3 sPivot=s.pose().model().get(wj).translation();
+                Vec3 fPivot=fPose.model().get(wj).translation();
+                Vec3 sDir=Vec3.ZERO; int sc=0;
+                for(var f:sm.faces())if(f.ownerJoint().value().filter(wj::equals).isPresent())for(int vi:f.indices()){sDir=sDir.add(sDef.vertices().get(vi).position().subtract(sPivot));sc++;}
+                Vec3 fDir=Vec3.ZERO; int fc=0;
+                for(var f:fm.faces())if(f.ownerJoint().value().filter(wj::equals).isPresent())for(int vi:f.indices()){fDir=fDir.add(fDef.vertices().get(vi).position().subtract(fPivot));fc++;}
+                sDir=sDir.scale(1.0/sc).normalized();
+                fDir=fDir.scale(1.0/fc).normalized();
+                assertTrue(sDir.dot(fDir)>0.99,"expected "+wj+" direction to match source, dot="+sDir.dot(fDir));
+            }
+        }
     }
 }
