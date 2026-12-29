@@ -417,5 +417,23 @@ class SegmentGraphTest {
         }
         // Empty action list must fail closed.
         assertEquals("PENDING",CommonBodyRigBuilder.build(snap,bm2,List.of()).state());
+
+        // Approach B (ReferenceRigFitter) preserves exact source hierarchy and DOFs on identical input.
+        var fitB=ReferenceRigFitter.fit(snap,bm2,List.of(
+            new CommonBodyRigBuilder.ActionInput("GUARD_BREAK",snap,samples),
+            new CommonBodyRigBuilder.ActionInput("EXECUTION",snap,samples),
+            new CommonBodyRigBuilder.ActionInput("ASSASSINATION",snap,samples)),
+            CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET).result();
+        assertEquals("REF_FIT_3ACTION_DIAGNOSTIC_PENDING",fitB.state(),fitB.toString());
+        assertEquals(rig.joints().size(),fitB.fittedJoints());
+        assertEquals(0,fitB.bindPositionError(),1e-12);
+        assertEquals(0,fitB.bindNormalError(),1e-12);
+        for(var ar:fitB.actionReports()){
+            assertEquals(0,ar.invertedNormals());
+            assertEquals(0,ar.maxJointLengthDrift(),1e-12);
+            assertEquals(0,ar.maxRawWeightError(),1e-12);
+            assertTrue(ar.maxVertexDisplacement()>0.05);
+        }
+        assertEquals("PENDING",ReferenceRigFitter.fit(t,bm,List.of(),CommonBodyRigBuilder.RootTransferMode.ROTATION_ONLY).result().state());
     }
 }

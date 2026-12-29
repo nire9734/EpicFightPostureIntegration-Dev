@@ -1,0 +1,472 @@
+package dev.nire9734.epicfightposture.animation.core;
+
+import java.util.*;
+
+/**
+ * Read-only reference skeleton fitting experiment (Approach B).
+ * Preserves the complete reference source skeleton hierarchy and DOFs while
+ * fitting joint pivots, bone lengths, and bind matrices to the target model's
+ * actual body proportions derived from BodyRegionMatcher (zero joint names,
+ * zero Mob IDs, zero humanoid hardcoding).
+ *
+ * Compared objectively against Approach A (CommonBodyRigBuilder target
+ * augmentation) on identical captured inputs. Never grants runtime admission.
+ */
+public final class ReferenceRigFitter {
+    private ReferenceRigFitter() {}
+    private static final double EPS = 1e-8;
+
+    public record ActionReport(
+        String actionName,
+        int samples,
+        double maxVertexDisplacement,
+        double maxJointLengthDrift,
+        double maxRawWeightError,
+        double maxSocketGap,
+        int invertedNormals,
+        double maxRootOrientationError,
+        double maxRootTranslationMagnitude,
+        double maxInterRegionDrift,
+        long evalNanos
+    ) {}
+
+    public record Result(
+        String state,
+        String reason,
+        String sourceRigFingerprint,
+        String fittedRigFingerprint,
+        String fittedMeshFingerprint,
+        int sourceJoints,
+        int fittedJoints,
+        int mappedJoints,
+        int unmappedPreservedJoints,
+        int socketedParts,
+        int nestedAttached,
+        int totalVertices,
+        int totalFaces,
+        int facesWithUv,
+        double bindPositionError,
+        double bindNormalError,
+        long buildNanos,
+        List<ActionReport> actionReports
+    ) {
+        public Result {
+            actionReports = List.copyOf(actionReports);
+        }
+    }
+
+    public record FittedArtifact(
+        Result result,
+        Rig fittedRig,
+        Mesh fittedMesh,
+        String sourceMotionRoot,
+        Map<String, String> sourceToTargetPart
+    ) {}
+
+    private static Result pending(String reason) {
+        return new Result("PENDING", reason, "", "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, List.of());
+    }
+
+    private static double[] aabb(Collection<Vec3> pts) {
+        double x0 = 1e18, y0 = 1e18, z0 = 1e18, x1 = -1e18, y1 = -1e18, z1 = -1e18;
+        for (var p : pts) {
+            x0 = Math.min(x0, p.x()); y0 = Math.min(y0, p.y()); z0 = Math.min(z0, p.z());
+            x1 = Math.max(x1, p.x()); y1 = Math.max(y1, p.y()); z1 = Math.max(z1, p.z());
+        }
+        return new double[]{x0, y0, z0, x1, y1, z1};
+    }
+
+    private static Vec3 mapPoint(Vec3 p, double[] srcBox, double[] tgtBox) {
+        double sx = srcBox[3] - srcBox[0], sy = srcBox[4] - srcBox[1], sz = srcBox[5] - srcBox[2];
+        double tx = tgtBox[3] - tgtBox[0], ty = tgtBox[4] - tgtBox[1], tz = tgtBox[5] - tgtBox[2];
+        double rx = sx > EPS ? (p.x() - srcBox[0]) / sx : 0.5;
+        double ry = sy > EPS ? (p.y() - srcBox[1]) / sy : 0.5;
+        double rz = sz > EPS ? (p.z() - srcBox[2]) / sz : 0.5;
+        return new Vec3(tgtBox[0] + rx * tx, tgtBox[1] + ry * ty, tgtBox[2] + rz * tz);
+    }
+
+    private static double pointToBoxDist(Vec3 p, double[] b) {
+        double dx = Math.max(0.0, Math.max(b[0] - p.x(), p.x() - b[3]));
+        double dy = Math.max(0.0, Math.max(b[1] - p.y(), p.y() - b[4]));
+        double dz = Math.max(0.0, Math.max(b[2] - p.z(), p.z() - b[5]));
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static double rotDistance(AffineTransform a, AffineTransform b) {
+        double dx = a.columnX().subtract(b.columnX()).length();
+        double dy = a.columnY().subtract(b.columnY()).length();
+        double dz = a.columnZ().subtract(b.columnZ()).length();
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static Mesh.Face findTemplateFace(Mesh targetMesh, String ownerJoint, Vec3 desiredNormal) {
+        Mesh.Face best = null;
+        double bestDot = -2.0;
+        for (var f : targetMesh.faces()) {
+            if (!f.ownerJoint().value().filter(ownerJoint::equals).isPresent()) continue;
+            var ix = f.indices();
+            if (ix.size() < 3) continue;
+            Vec3 a = targetMesh.vertices().get(ix.get(0)).position();
+            Vec3 b = targetMesh.vertices().get(ix.get(1)).position();
+            Vec3 c = targetMesh.vertices().get(ix.get(2)).position();
+            Vec3 n = b.subtract(a).cross(c.subtract(a));
+            double len = n.length();
+            if (len <= EPS) continue;
+            double d = n.scale(1.0 / len).dot(desiredNormal);
+            if (d > bestDot) { bestDot = d; best = f; }
+        }
+        return best;
+    }
+
+    private static List<Mesh.Face> buildBoxFaces(
+        double[] b, String skinJointId, String sourceOwnerJoint, Mesh targetMesh,
+        List<Mesh.Vertex> vs, Evidence ev, int[] attrCounts
+    ) {
+        Vec3[] c = {
+            new Vec3(b[0], b[1], b[2]), new Vec3(b[3], b[1], b[2]),
+            new Vec3(b[3], b[4], b[2]), new Vec3(b[0], b[4], b[2]),
+            new Vec3(b[0], b[1], b[5]), new Vec3(b[3], b[1], b[5]),
+            new Vec3(b[3], b[4], b[5]), new Vec3(b[0], b[4], b[5])
+        };
+        int[][] quads = {
+            {0, 3, 2, 1}, {4, 5, 6, 7},
+            {0, 1, 5, 4}, {3, 7, 6, 2},
+            {0, 4, 7, 3}, {1, 2, 6, 5}
+        };
+        Vec3[] normals = {
+            new Vec3(0, 0, -1), new Vec3(0, 0, 1),
+            new Vec3(0, -1, 0), new Vec3(0, 1, 0),
+            new Vec3(-1, 0, 0), new Vec3(1, 0, 0)
+        };
+        var skin = new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED, List.of(new Mesh.Influence(skinJointId, 1.0)), ev);
+        var faces = new ArrayList<Mesh.Face>(6);
+        var uvAbsent = Evidence.Observation.<List<Mesh.Uv>>absent(ev);
+        var colAbsent = Evidence.Observation.<Mesh.Color>absent(ev);
+        var matAbsent = Evidence.Observation.<String>absent(ev);
+        for (int q = 0; q < 6; q++) {
+            var tmpl = findTemplateFace(targetMesh, sourceOwnerJoint, normals[q]);
+            var matObs = tmpl != null ? tmpl.material() : matAbsent;
+            var texObs = tmpl != null ? tmpl.textureLayer() : matAbsent;
+            boolean anyUv = false;
+            var nObs = Evidence.Observation.present(normals[q], ev);
+            var idx = new ArrayList<Integer>(4);
+            for (int k = 0; k < 4; k++) {
+                var uvObs = uvAbsent;
+                var colObs = colAbsent;
+                if (tmpl != null && k < tmpl.indices().size()) {
+                    var srcV = targetMesh.vertices().get(tmpl.indices().get(k));
+                    uvObs = srcV.uvSets();
+                    colObs = srcV.color();
+                    if (uvObs.value().isPresent()) anyUv = true;
+                }
+                idx.add(vs.size());
+                vs.add(new Mesh.Vertex(c[quads[q][k]], nObs, uvObs, colObs, skin, ev));
+            }
+            if (anyUv) attrCounts[0]++;
+            faces.add(new Mesh.Face(idx, Evidence.Observation.present(skinJointId, ev), matObs, texObs, ev));
+        }
+        return faces;
+    }
+
+    /**
+     * Applies a reference source pose directly to the fitted rig with ZERO
+     * reparenting and ZERO missing-joint heuristics: every joint in the fitted
+     * rig corresponds 1:1 with the reference source rig!
+     */
+    public static Pose applySourcePose(
+        Rig fittedRig, Rig sourceRig, Pose sourcePose,
+        String sourceMotionRoot, CommonBodyRigBuilder.RootTransferMode rootMode
+    ) {
+        var model = new LinkedHashMap<String, AffineTransform>();
+        for (String jid : fittedRig.parentFirst()) {
+            var bindJ = fittedRig.modelBind().get(jid);
+            var sMot = sourcePose.model().get(jid).multiply(sourceRig.inverseModelBind().get(jid));
+            var rMat = AffineBindMotion.factor(sMot).rotation().rotationMatrix();
+            var rot = rMat.multiply(bindJ);
+            Vec3 trans;
+            if (jid.equals(sourceMotionRoot)) {
+                trans = bindJ.translation();
+                if (rootMode == CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET) {
+                    Vec3 srcBindP = sourceRig.modelBind().get(jid).translation();
+                    Vec3 srcCurP = sourcePose.model().get(jid).translation();
+                    // Unscaled visual delta: never amplified by target/source ratio.
+                    trans = trans.add(srcCurP.subtract(srcBindP));
+                }
+            } else {
+                String par = fittedRig.byId().get(jid).parentId().orElseThrow();
+                trans = model.get(par).transformPoint(fittedRig.byId().get(jid).localBind().translation());
+            }
+            model.put(jid, AffineTransform.fromColumns(rot.columnX(), rot.columnY(), rot.columnZ(), trans));
+        }
+        return Pose.fromModel(fittedRig, model);
+    }
+
+    public static FittedArtifact fit(
+        ModelSnapshot target,
+        BodyRegionMatcher.Result matchResult,
+        List<CommonBodyRigBuilder.ActionInput> actions,
+        CommonBodyRigBuilder.RootTransferMode rootMode
+    ) {
+        long t0 = System.nanoTime();
+        try {
+            if (!"FULL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state())) {
+                return new FittedArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", Map.of());
+            }
+            if (target.mesh().value().isEmpty() || actions.isEmpty()) {
+                return new FittedArtifact(pending("missing target mesh or actions"), null, null, "", Map.of());
+            }
+            var tm = target.mesh().value().orElseThrow();
+            var refMesh = actions.get(0).source().mesh().value().orElseThrow();
+            var refRig = refMesh.rig();
+            String srcRigFp = SnapshotFingerprint.rigOf(refRig);
+            for (var a : actions) {
+                if (!SnapshotFingerprint.rigOf(a.source().rig()).equals(srcRigFp)) {
+                    return new FittedArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, "", Map.of());
+                }
+                if (a.samples().isEmpty()) {
+                    return new FittedArtifact(pending("empty samples in action: " + a.actionName()), null, null, "", Map.of());
+                }
+            }
+
+            var ev = new Evidence(Evidence.Origin.VIRTUAL, "efpi:reference-rig-fit",
+                "fitted reference skeleton preserving exact source hierarchy and DOFs; not admitted");
+
+            // Full-body bounding boxes for generic fallback fitting of unmapped/root/helper joints.
+            var srcAllBox = aabb(refMesh.vertices().stream().map(Mesh.Vertex::position).toList());
+            var tgtAllBox = aabb(tm.vertices().stream().map(Mesh.Vertex::position).toList());
+
+            // Collect target part boxes and nested accessory hosts.
+            var partBoxes = new LinkedHashMap<String, double[]>();
+            var hostOfNested = new LinkedHashMap<String, String>();
+            for (var tp : matchResult.targetParts()) {
+                if (tp.kind() == BodyRegionMatcher.PartKind.EMPTY) continue;
+                partBoxes.put(tp.jointId(), new double[]{
+                    tp.min().x(), tp.min().y(), tp.min().z(),
+                    tp.max().x(), tp.max().y(), tp.max().z()
+                });
+                if (tp.kind() == BodyRegionMatcher.PartKind.NESTED_ACCESSORY && !tp.hostJointId().isEmpty()) {
+                    hostOfNested.put(tp.jointId(), tp.hostJointId());
+                }
+            }
+
+            // Collect initial source->target mapping and check which source parents sit inside the same solid.
+            var srcToTargetPart = new LinkedHashMap<String, String>();
+            var targetToSrcJoints = new LinkedHashMap<String, List<String>>();
+            var initialSrcMap = new HashMap<String, String>();
+            for (var m : matchResult.matches()) {
+                initialSrcMap.put(m.sourceRoot(), m.targetJoint());
+            }
+            String sourceMotionRoot = refRig.parentFirst().get(0);
+
+            for (var m : matchResult.matches()) {
+                String tPart = m.targetJoint();
+                String sChild = m.sourceRoot();
+                String sPar = refRig.byId().get(sChild).parentId().orElse("");
+                var list = new ArrayList<String>();
+                // Include unmapped non-root direct parent inside the same target solid (naturally captures
+                // torso waist->chest, upper-arm->forearm, thigh->shin WITHOUT any shape-ratio cutoff!).
+                if (!sPar.isEmpty() && !sPar.equals(sourceMotionRoot)
+                    && !initialSrcMap.containsKey(sPar)
+                    && refRig.byId().get(sPar).parentId().isPresent()
+                    && refRig.children().get(sPar).size() <= 3) {
+                    list.add(sPar);
+                    srcToTargetPart.put(sPar, tPart);
+                }
+                list.add(sChild);
+                srcToTargetPart.put(sChild, tPart);
+                targetToSrcJoints.put(tPart, list);
+            }
+
+            // Fit EVERY joint of the reference skeleton onto the target's proportions (preserving 100% of source tree!).
+            var fittedGlobal = new LinkedHashMap<String, AffineTransform>();
+            int mappedCount = 0;
+            for (String jid : refRig.parentFirst()) {
+                var sBind = refRig.modelBind().get(jid);
+                var rMat = AffineBindMotion.factor(sBind).rotation().rotationMatrix();
+                Vec3 fitP;
+                String mappedPart = srcToTargetPart.get(jid);
+                if (mappedPart != null) {
+                    // Fit mapped joint strictly inside its target solid box relative to full-body span.
+                    double[] tb = partBoxes.get(mappedPart);
+                    fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                    fitP = new Vec3(
+                        Math.max(tb[0], Math.min(tb[3], fitP.x())),
+                        Math.max(tb[1], Math.min(tb[4], fitP.y())),
+                        Math.max(tb[2], Math.min(tb[5], fitP.z())));
+                    mappedCount++;
+                } else {
+                    // Unmapped/helper/root joint: fit proportionally within full-body box.
+                    fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                }
+                fittedGlobal.put(jid, AffineTransform.fromColumns(rMat.columnX(), rMat.columnY(), rMat.columnZ(), fitP));
+            }
+
+            // Reconstruct exact localBind matrices from fitted globals while preserving EVERY source parent pointer.
+            var fittedJoints = new ArrayList<Rig.Joint>(refRig.joints().size());
+            for (String jid : refRig.parentFirst()) {
+                var sj = refRig.byId().get(jid);
+                var g = fittedGlobal.get(jid);
+                AffineTransform local = sj.parentId().isPresent()
+                    ? fittedGlobal.get(sj.parentId().get()).inverse().multiply(g)
+                    : g;
+                fittedJoints.add(new Rig.Joint(jid, sj.name(), sj.parentId(), sj.role(), local,
+                    Evidence.Observation.present(local.translation(), ev), ev));
+            }
+            var fittedRig = new Rig(fittedJoints);
+
+            // Build target mesh bound directly to the fitted reference skeleton (same Socket rule for fair A/B compare).
+            var newVs = new ArrayList<Mesh.Vertex>();
+            var newFs = new ArrayList<Mesh.Face>();
+            int[] attrCounts = new int[3];
+            int socketed = 0, nested = 0;
+
+            var targetPrimaryToSkin = new LinkedHashMap<String, String>();
+            for (var entry : targetToSrcJoints.entrySet()) {
+                String tPart = entry.getKey();
+                var sList = entry.getValue();
+                double[] b = partBoxes.get(tPart);
+                if (sList.size() == 2) {
+                    String sProx = sList.get(0);
+                    String sDist = sList.get(1);
+                    double dirY = fittedRig.modelBind().get(sDist).translation().y()
+                        - fittedRig.modelBind().get(sProx).translation().y();
+                    boolean distAbove = dirY >= 0.0;
+                    double halfW = 0.5 * Math.max(b[3] - b[0], b[5] - b[2]);
+                    double cutY = 0.5 * (b[1] + b[4]);
+                    double subLen = b[4] - cutY;
+                    double delta = Math.min(halfW, 0.5 * subLen);
+                    double[] lowerBox = {b[0], b[1], b[2], b[3], cutY + delta, b[5]};
+                    double[] upperBox = {b[0], cutY - delta, b[2], b[3], b[4], b[5]};
+                    double[] proxBox = distAbove ? lowerBox : upperBox;
+                    double[] distBox = distAbove ? upperBox : lowerBox;
+                    newFs.addAll(buildBoxFaces(proxBox, sProx, tPart, tm, newVs, ev, attrCounts));
+                    newFs.addAll(buildBoxFaces(distBox, sDist, tPart, tm, newVs, ev, attrCounts));
+                    targetPrimaryToSkin.put(tPart, sDist);
+                    socketed++;
+                } else {
+                    String skinJoint = sList.get(0);
+                    newFs.addAll(buildBoxFaces(b, skinJoint, tPart, tm, newVs, ev, attrCounts));
+                    targetPrimaryToSkin.put(tPart, skinJoint);
+                }
+            }
+            for (var e : hostOfNested.entrySet()) {
+                String acc = e.getKey();
+                String host = e.getValue();
+                String skinJoint = targetPrimaryToSkin.getOrDefault(host, sourceMotionRoot);
+                newFs.addAll(buildBoxFaces(partBoxes.get(acc), skinJoint, acc, tm, newVs, ev, attrCounts));
+                nested++;
+            }
+
+            var fittedMesh = new Mesh(fittedRig, newVs, newFs, ev);
+            String fittedRigFp = SnapshotFingerprint.rigOf(fittedRig);
+            String fittedMeshFp = SnapshotFingerprint.of(new ModelSnapshot(
+                "efpi:reference-fit", target.modelId(), target.variant(), target.generation(),
+                target.sourceFrame(), fittedRig, Evidence.Observation.present(fittedMesh, ev), ev)).mesh();
+
+            // Verify Bind Pose fidelity.
+            var bindRes = CpuSkinner.deform(fittedMesh, Pose.bind(fittedRig));
+            double bindPosErr = 0.0, bindNormErr = 0.0;
+            for (int i = 0; i < newVs.size(); i++) {
+                bindPosErr = Math.max(bindPosErr, bindRes.vertices().get(i).position().subtract(newVs.get(i).position()).length());
+                if (newVs.get(i).normal().value().isPresent() && bindRes.vertices().get(i).normal().value().isPresent()) {
+                    bindNormErr = Math.max(bindNormErr,
+                        bindRes.vertices().get(i).normal().value().orElseThrow()
+                            .subtract(newVs.get(i).normal().value().orElseThrow()).length());
+                }
+            }
+
+            long buildNanos = System.nanoTime() - t0;
+
+            // Evaluate every action clip directly on the fitted reference skeleton.
+            var reports = new ArrayList<ActionReport>(actions.size());
+            var edgeBind = new LinkedHashMap<String, Double>();
+            for (var j : fittedRig.joints()) {
+                if (j.parentId().isEmpty()) continue;
+                String p = j.parentId().get();
+                edgeBind.put(p + "->" + j.id(),
+                    fittedRig.modelBind().get(j.id()).translation()
+                        .subtract(fittedRig.modelBind().get(p).translation()).length());
+            }
+
+            for (var action : actions) {
+                long e0 = System.nanoTime();
+                double maxDisp = 0, maxLen = 0, maxW = 0, maxGap = 0, maxRootErr = 0, maxRootTrans = 0, maxConn = 0;
+                int inv = 0;
+                for (var s : action.samples()) {
+                    var pose = applySourcePose(fittedRig, refRig, s.pose(), sourceMotionRoot, rootMode);
+                    var model = pose.model();
+
+                    var srcRootMot = s.pose().model().get(sourceMotionRoot).multiply(refRig.inverseModelBind().get(sourceMotionRoot));
+                    var expRot = AffineBindMotion.factor(srcRootMot).rotation().rotationMatrix();
+                    var actRot = model.get(sourceMotionRoot).multiply(fittedRig.inverseModelBind().get(sourceMotionRoot));
+                    maxRootErr = Math.max(maxRootErr, rotDistance(expRot, actRot));
+                    maxRootTrans = Math.max(maxRootTrans,
+                        model.get(sourceMotionRoot).translation().subtract(fittedRig.modelBind().get(sourceMotionRoot).translation()).length());
+
+                    for (var j : fittedRig.joints()) {
+                        if (j.parentId().isEmpty()) continue;
+                        String p = j.parentId().get();
+                        double cur = model.get(j.id()).translation().subtract(model.get(p).translation()).length();
+                        double drift = Math.abs(cur - edgeBind.get(p + "->" + j.id()));
+                        maxConn = Math.max(maxConn, drift);
+                        maxLen = Math.max(maxLen, drift);
+                    }
+
+                    var deformed = CpuSkinner.deform(fittedMesh, pose);
+                    maxW = Math.max(maxW, deformed.maxRawWeightError());
+                    for (int i = 0; i < newVs.size(); i++) {
+                        maxDisp = Math.max(maxDisp, deformed.vertices().get(i).position().subtract(newVs.get(i).position()).length());
+                    }
+
+                    for (var entry : targetToSrcJoints.entrySet()) {
+                        var sList = entry.getValue();
+                        if (sList.size() != 2) continue;
+                        String tPart = entry.getKey();
+                        String sProx = sList.get(0), sDist = sList.get(1);
+                        boolean distAbove = (fittedRig.modelBind().get(sDist).translation().y()
+                            - fittedRig.modelBind().get(sProx).translation().y()) >= 0.0;
+                        double[] b = partBoxes.get(tPart);
+                        double halfW = 0.5 * Math.max(b[3] - b[0], b[5] - b[2]);
+                        double cutY = 0.5 * (b[1] + b[4]);
+                        double subLen = b[4] - cutY;
+                        double delta = Math.min(halfW, 0.5 * subLen);
+                        double[] pBox = distAbove
+                            ? new double[]{b[0], b[1], b[2], b[3], cutY + delta, b[5]}
+                            : new double[]{b[0], cutY - delta, b[2], b[3], b[4], b[5]};
+                        Vec3 center = new Vec3(0.5 * (b[0] + b[3]), cutY, 0.5 * (b[2] + b[5]));
+                        var pRot = AffineBindMotion.factor(model.get(sProx).multiply(fittedRig.inverseModelBind().get(sProx))).rotation().rotationMatrix();
+                        var dRot = AffineBindMotion.factor(model.get(sDist).multiply(fittedRig.inverseModelBind().get(sDist))).rotation().rotationMatrix();
+                        var pRotT = new AffineTransform(pRot.m00(), pRot.m10(), pRot.m20(), 0, pRot.m01(), pRot.m11(), pRot.m21(), 0, pRot.m02(), pRot.m12(), pRot.m22(), 0);
+                        var relRot = pRotT.multiply(dRot);
+                        for (double cx : new double[]{b[0], b[3]}) {
+                            for (double cz : new double[]{b[2], b[5]}) {
+                                Vec3 relPt = center.add(relRot.transformDirection(new Vec3(cx, cutY, cz).subtract(center)));
+                                maxGap = Math.max(maxGap, pointToBoxDist(relPt, pBox));
+                            }
+                        }
+                    }
+
+                    for (var f : newFs) {
+                        var ix = f.indices();
+                        Vec3 a = deformed.vertices().get(ix.get(0)).position();
+                        Vec3 b = deformed.vertices().get(ix.get(1)).position();
+                        Vec3 c = deformed.vertices().get(ix.get(2)).position();
+                        if (b.subtract(a).cross(c.subtract(a)).length() <= EPS) inv++;
+                    }
+                }
+                reports.add(new ActionReport(action.actionName(), action.samples().size(),
+                    maxDisp, maxLen, maxW, maxGap, inv, maxRootErr, maxRootTrans, maxConn, System.nanoTime() - e0));
+            }
+
+            return new FittedArtifact(
+                new Result("REF_FIT_3ACTION_DIAGNOSTIC_PENDING",
+                    "fitted reference skeleton preserving exact source hierarchy/DOFs; target-proportioned pivots; not admitted",
+                    srcRigFp, fittedRigFp, fittedMeshFp, refRig.joints().size(), fittedRig.joints().size(),
+                    mappedCount, fittedRig.joints().size() - mappedCount, socketed, nested,
+                    newVs.size(), newFs.size(), attrCounts[0], bindPosErr, bindNormErr, buildNanos, reports),
+                fittedRig, fittedMesh, sourceMotionRoot, Map.copyOf(srcToTargetPart));
+        } catch (IllegalArgumentException | ArithmeticException | NoSuchElementException ex) {
+            return new FittedArtifact(pending("reference rig fit refusal: " + ex.getMessage()), null, null, "", Map.of());
+        }
+    }
+}

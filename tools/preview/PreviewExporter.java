@@ -6,12 +6,11 @@ import java.nio.file.*;
 import java.util.*;
 
 /**
- * Local-only research preview exporter. Reads captured .efpireplay fixtures
- * and writes a self-contained, offline HTML5 Canvas 3D viewer with a true
- * per-pixel software Z-buffer comparing:
- *   1. Source EF reference mesh + armature
- *   2. Original target mesh + armature (bind reference)
- *   3. Reconstructed CommonBodyRigBuilder mesh + armature (root + hierarchy + socket)
+ * Local-only 3-way A/B research preview exporter. Compares side-by-side at
+ * identical timestamps and camera angles using a per-pixel software Z-buffer:
+ *   Left:   EF Source (reference mesh + skeleton)
+ *   Center: Approach A — Target Augment (CommonBodyRigBuilder)
+ *   Right:  Approach B — Reference Fit (ReferenceRigFitter)
  *
  * Output MUST remain under .efpi-local/ (third-party geometry/pose data is local-only).
  */
@@ -94,8 +93,7 @@ public final class PreviewExporter {
         }
         Path outPath = Path.of(args[0]);
         var inputs = new ArrayList<LocalReplay.Input>();
-        ModelSnapshot target = null;
-        ModelSnapshot refSource = null;
+        ModelSnapshot target = null, refSource = null;
         for (int i = 1; i < args.length; i++) {
             var in = LocalReplay.read(Path.of(args[i]));
             if (in.target().modelId().equals("diagnostic:basic") && !in.label().contains("spider")) {
@@ -111,87 +109,74 @@ public final class PreviewExporter {
         var actions = inputs.stream()
             .map(in -> new CommonBodyRigBuilder.ActionInput(in.label(), in.source(), in.samples()))
             .toList();
-        var art = CommonBodyRigBuilder.buildArtifact(target, bm, actions,
+        var artA = CommonBodyRigBuilder.buildArtifact(target, bm, actions,
             CommonBodyRigBuilder.MeshRebuildStrategy.SOCKETED_RIGID_HINGE,
             CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
-        if (!"COMMON_3ACTION_BODY_DIAGNOSTIC_PENDING".equals(art.result().state())) {
-            throw new IllegalStateException("Build failed: " + art.result().state() + " / " + art.result().reason());
+        var artB = ReferenceRigFitter.fit(target, bm, actions,
+            CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+
+        if (!"COMMON_3ACTION_BODY_DIAGNOSTIC_PENDING".equals(artA.result().state())
+            || !"REF_FIT_3ACTION_DIAGNOSTIC_PENDING".equals(artB.result().state())) {
+            throw new IllegalStateException("Build failed: A=" + artA.result().state() + " B=" + artB.result().state());
         }
 
         var srcRig = refSource.rig();
-        var tgtMesh = target.mesh().value().orElseThrow();
-        var tgtRig = target.rig();
-        var rebRig = art.commonRig();
-        var rebMesh = art.commonMesh();
         var srcIdx = indexJoints(srcRig);
-        var tgtIdx = indexJoints(tgtRig);
-        var rebIdx = indexJoints(rebRig);
-        var virtualIds = new HashSet<>(art.virtualDistId().values());
+        var idxA = indexJoints(artA.commonRig());
+        var idxB = indexJoints(artB.fittedRig());
+        var virtA = new HashSet<>(artA.virtualDistId().values());
 
-        // Print reconstructed hierarchy and full connectivity summary to stdout.
-        System.out.println("=== RECONSTRUCTED HIERARCHY ===");
-        for (var j : rebRig.joints()) {
-            System.out.printf("  %-38s <- %s%n", j.id(), j.parentId().orElse("(management root)"));
-        }
-        System.out.printf("reparented=%d origJoints=%d virtJoints=%d facesUv=%d/%d bindPos=%.2e%n",
-            art.result().reparentedJoints(), art.result().originalJoints(), art.result().virtualJoints(),
-            art.result().facesWithUv(), art.result().totalFaces(), art.result().bindPositionError());
-
-        var json = new StringBuilder(512 * 1024);
+        var json = new StringBuilder(1024 * 1024);
         json.append("{\"meta\":{")
-            .append("\"state\":\"").append(esc(art.result().state())).append("\",")
-            .append("\"strategy\":\"").append(esc(art.result().strategy().name())).append("\",")
-            .append("\"rootMode\":\"").append(esc(art.result().rootMode().name())).append("\",")
-            .append("\"rigFp\":\"").append(esc(art.result().commonRigFingerprint())).append("\",")
-            .append("\"meshFp\":\"").append(esc(art.result().commonMeshFingerprint())).append("\",")
-            .append("\"origJoints\":").append(art.result().originalJoints()).append(",")
-            .append("\"virtJoints\":").append(art.result().virtualJoints()).append(",")
-            .append("\"reparented\":").append(art.result().reparentedJoints()).append(",")
-            .append("\"faces\":").append(art.result().totalFaces()).append(",")
-            .append("\"facesUv\":").append(art.result().facesWithUv())
-            .append("},\"targetBind\":{\"faces\":");
-        appendMeshFaces(json, tgtMesh, CpuSkinner.deform(tgtMesh, Pose.bind(tgtRig)).vertices(), tgtIdx);
-        json.append(",\"bones\":");
-        appendRigBones(json, tgtRig, tgtRig.modelBind(), Set.of(), "");
-        json.append("},\"clips\":[");
+            .append("\"jA\":\"").append(artA.result().originalJoints()).append("+").append(artA.result().virtualJoints()).append("v\",")
+            .append("\"jB\":").append(artB.result().fittedJoints()).append(",")
+            .append("\"uvA\":\"").append(artA.result().facesWithUv()).append("/").append(artA.result().totalFaces()).append("\",")
+            .append("\"uvB\":\"").append(artB.result().facesWithUv()).append("/").append(artB.result().totalFaces()).append("\",")
+            .append("\"buildBms\":").append(String.format(Locale.ROOT, "%.2f", artB.result().buildNanos() / 1e6))
+            .append("},\"clips\":[");
 
         for (int ci = 0; ci < inputs.size(); ci++) {
             var in = inputs.get(ci);
-            var rep = art.result().actionReports().get(ci);
+            var repA = artA.result().actionReports().get(ci);
+            var repB = artB.result().actionReports().get(ci);
             if (ci > 0) json.append(',');
             String shortLabel = in.label()
                 .replace("9:epicfightepicfight:", "")
                 .replace("16:combat_evolutioncombat_evolution:", "");
-            System.out.printf("  %-46s rootErr=%.1e rootTrans=%.3f connDrift=%.1e gap=%.5f inv=%d%n",
-                shortLabel, rep.maxRootOrientationError(), rep.maxRootTranslationMagnitude(),
-                rep.maxInterRegionDrift(), rep.maxSocketGap(), rep.invertedNormals());
             json.append("{\"name\":\"").append(esc(shortLabel)).append("\",")
-                .append("\"maxDisp\":").append(fmt(rep.maxVertexDisplacement())).append(",")
-                .append("\"lenDrift\":\"").append(String.format(Locale.ROOT, "%.1e", rep.maxJointLengthDrift())).append("\",")
-                .append("\"connDrift\":\"").append(String.format(Locale.ROOT, "%.1e", rep.maxInterRegionDrift())).append("\",")
-                .append("\"rootErr\":\"").append(String.format(Locale.ROOT, "%.1e", rep.maxRootOrientationError())).append("\",")
-                .append("\"rootTrans\":").append(fmt(rep.maxRootTranslationMagnitude())).append(",")
-                .append("\"socketGap\":").append(fmt(rep.maxSocketGap())).append(",")
-                .append("\"inv\":").append(rep.invertedNormals()).append(",\"frames\":[");
+                .append("\"gapA\":").append(fmt(repA.maxSocketGap())).append(",")
+                .append("\"gapB\":").append(fmt(repB.maxSocketGap())).append(",")
+                .append("\"connA\":\"").append(String.format(Locale.ROOT, "%.1e", repA.maxInterRegionDrift())).append("\",")
+                .append("\"connB\":\"").append(String.format(Locale.ROOT, "%.1e", repB.maxInterRegionDrift())).append("\",")
+                .append("\"invA\":").append(repA.invertedNormals()).append(",")
+                .append("\"invB\":").append(repB.invertedNormals()).append(",\"frames\":[");
             for (int fi = 0; fi < in.samples().size(); fi++) {
                 var s = in.samples().get(fi);
                 if (fi > 0) json.append(',');
                 var sp = s.pose();
                 var clipSrcMesh = in.source().mesh().value().orElseThrow();
                 var srcDeform = CpuSkinner.deform(clipSrcMesh, sp);
-                var rp = CommonBodyRigBuilder.retargetPose(rebRig, srcRig, sp,
-                    art.sourceMotionRoot(), art.managementRoot(),
-                    art.targetToProx(), art.targetToDist(), art.virtualDistId(),
+                var pA = CommonBodyRigBuilder.retargetPose(artA.commonRig(), srcRig, sp,
+                    artA.sourceMotionRoot(), artA.managementRoot(),
+                    artA.targetToProx(), artA.targetToDist(), artA.virtualDistId(),
                     CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
-                var rebDeform = CpuSkinner.deform(rebMesh, rp);
+                var dA = CpuSkinner.deform(artA.commonMesh(), pA);
+                var pB = ReferenceRigFitter.applySourcePose(artB.fittedRig(), srcRig, sp,
+                    artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+                var dB = CpuSkinner.deform(artB.fittedMesh(), pB);
+
                 json.append("{\"t\":").append(fmt(s.time())).append(",\"src\":{\"faces\":");
                 appendMeshFaces(json, clipSrcMesh, srcDeform.vertices(), srcIdx);
                 json.append(",\"bones\":");
-                appendRigBones(json, clipSrcMesh.rig(), sp.model(), Set.of(), art.sourceMotionRoot());
-                json.append("},\"reb\":{\"faces\":");
-                appendMeshFaces(json, rebMesh, rebDeform.vertices(), rebIdx);
+                appendRigBones(json, clipSrcMesh.rig(), sp.model(), Set.of(), artB.sourceMotionRoot());
+                json.append("},\"mA\":{\"faces\":");
+                appendMeshFaces(json, artA.commonMesh(), dA.vertices(), idxA);
                 json.append(",\"bones\":");
-                appendRigBones(json, rebRig, rp.model(), virtualIds, CommonBodyRigBuilder.MOTION_ROOT_ID);
+                appendRigBones(json, artA.commonRig(), pA.model(), virtA, CommonBodyRigBuilder.MOTION_ROOT_ID);
+                json.append("},\"mB\":{\"faces\":");
+                appendMeshFaces(json, artB.fittedMesh(), dB.vertices(), idxB);
+                json.append(",\"bones\":");
+                appendRigBones(json, artB.fittedRig(), pB.model(), Set.of(), artB.sourceMotionRoot());
                 json.append("}}");
             }
             json.append("]}");
@@ -201,8 +186,7 @@ public final class PreviewExporter {
         String html = TEMPLATE.replace("__EFPI_DATA__", json.toString());
         Files.createDirectories(outPath.getParent());
         Files.writeString(outPath, html, StandardCharsets.UTF_8);
-        System.out.printf("Wrote local preview: %s (%d bytes, %d clips, facesUv=%d/%d)%n",
-            outPath, html.length(), inputs.size(), art.result().facesWithUv(), art.result().totalFaces());
+        System.out.printf("Wrote 3-way A/B preview: %s (%d bytes, %d clips)%n", outPath, html.length(), inputs.size());
     }
 
     private static final String TEMPLATE = """
@@ -210,7 +194,7 @@ public final class PreviewExporter {
 <html lang="ja">
 <head>
 <meta charset="utf-8"/>
-<title>EFPI 4.0.0 — Local 3-Action Research Preview (Z-Buffer)</title>
+<title>EFPI 4.0.0 — A/B Comparison Preview (Source vs Target Augment vs Reference Fit)</title>
 <style>
   body { margin:0; font-family: system-ui, sans-serif; background:#111418; color:#e6edf3; display:flex; flex-direction:column; height:100vh; overflow:hidden; }
   header { padding:8px 14px; background:#161b22; border-bottom:1px solid #30363d; display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; }
@@ -218,8 +202,8 @@ public final class PreviewExporter {
   header button:hover { background:#30363d; cursor:pointer; }
   #hud { padding:6px 14px; background:#0d1117; border-bottom:1px solid #21262d; font-family: ui-monospace, monospace; font-size:11px; color:#8b949e; display:flex; flex-wrap:wrap; gap:12px; }
   #hud b { color:#58a6ff; }
-  #hud .warn { color:#f85149; }
   #hud .ok { color:#3fb950; }
+  #hud .warn { color:#f85149; }
   main { flex:1; position:relative; min-height:0; }
   canvas { width:100%; height:100%; display:block; cursor:grab; }
   canvas:active { cursor:grabbing; }
@@ -228,7 +212,7 @@ public final class PreviewExporter {
 </head>
 <body>
 <header>
-  <strong>EFPI I1 Preview</strong>
+  <strong>EFPI A/B Compare</strong>
   <select id="clipSel"></select>
   <button id="playBtn">Pause</button>
   <input id="frameRange" type="range" min="0" max="8" value="0" style="width:120px"/>
@@ -244,12 +228,12 @@ public final class PreviewExporter {
     <option value="uv">UV Checker</option>
     <option value="normal">Normal RGB</option>
   </select>
-  <label><input type="checkbox" id="zbufChk" checked/>Z-Buffer</label>
+  <label><input type="checkbox" id="zbufChk" checked/>Z-Buf</label>
   <label><input type="checkbox" id="wireChk" checked/>Wire</label>
   <label><input type="checkbox" id="boneChk" checked/>Armature</label>
   <label><input type="checkbox" id="srcChk" checked/>EF Source</label>
-  <label><input type="checkbox" id="tgtChk" checked/>Target Orig</label>
-  <label><input type="checkbox" id="rebChk" checked/>Rebuilt</label>
+  <label><input type="checkbox" id="aChk" checked/>A: Augment</label>
+  <label><input type="checkbox" id="bChk" checked/>B: Ref Fit</label>
   <button id="camFront">Front</button>
   <button id="camSide">Side</button>
   <button id="camTop">Top</button>
@@ -258,7 +242,7 @@ public final class PreviewExporter {
 <div id="hud"></div>
 <main>
   <canvas id="cv"></canvas>
-  <div class="legend">左: EF Source ／ 中: Target Original (Bind) ／ 右: Rebuilt Common Rig (Root+階層+Socket)　|　ドラッグ: 回転・ホイール: 拡大　|　<span style="color:#38bdf8">■</span>元関節 <span style="color:#22c55e">■</span>MotionRoot <span style="color:#f59e0b">■</span>仮想ヒンジ</div>
+  <div class="legend">左: EF Source ／ 中: A Target Augment (14関節) ／ 右: B Reference Fit (20関節・基準階層保持)　|　ドラッグ: 回転・ホイール: 拡大　|　<span style="color:#38bdf8">■</span>関節 <span style="color:#22c55e">■</span>MotionRoot <span style="color:#f59e0b">■</span>仮想ヒンジ</div>
 </main>
 <script>
 const DATA = __EFPI_DATA__;
@@ -277,7 +261,7 @@ DATA.clips.forEach((c, i) => {
   clipSel.appendChild(o);
 });
 
-let yaw = 0.55, pitch = 0.25, zoom = 165, playing = true, clipIdx = 0, playT = 0, lastNow = performance.now();
+let yaw = 0.55, pitch = 0.25, zoom = 160, playing = true, clipIdx = 0, playT = 0, lastNow = performance.now();
 let dragging = false, lx = 0, ly = 0;
 
 cv.onmousedown = e => { dragging = true; lx = e.clientX; ly = e.clientY; };
@@ -293,7 +277,7 @@ cv.onwheel = e => { e.preventDefault(); zoom = Math.max(50, Math.min(500, zoom *
 document.getElementById('camFront').onclick = () => { yaw = 0; pitch = 0.1; };
 document.getElementById('camSide').onclick = () => { yaw = Math.PI/2; pitch = 0.1; };
 document.getElementById('camTop').onclick = () => { yaw = 0; pitch = 1.35; };
-document.getElementById('camReset').onclick = () => { yaw = 0.55; pitch = 0.25; zoom = 165; };
+document.getElementById('camReset').onclick = () => { yaw = 0.55; pitch = 0.25; zoom = 160; };
 playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play'; };
 clipSel.onchange = () => { clipIdx = +clipSel.value; playT = 0; frameRange.max = DATA.clips[clipIdx].frames.length - 1; };
 frameRange.oninput = () => { playing = false; playBtn.textContent = 'Play'; playT = +frameRange.value; };
@@ -303,15 +287,15 @@ function hashRgb(i) {
   const h = PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length];
   return [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
 }
-function project(p, ox, oy, oz, W, H, zScale) {
-  const x = p[0] + ox, y = p[1] - 0.85 + oy, z = p[2] + oz;
+function project(p, ox, W, H, zScale) {
+  const x = p[0] + ox, y = p[1] - 0.85, z = p[2];
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const x1 = x * cy - z * sy;
   const z1 = x * sy + z * cy;
   const y2 = y * cp - z1 * sp;
-  const z2 = y * sp + z1 * cp + 7.5;
-  const f = zScale * (6.5 / Math.max(0.8, z2));
+  const z2 = y * sp + z1 * cp + 8.0;
+  const f = zScale * (7.0 / Math.max(0.8, z2));
   return [W * 0.5 + x1 * f, H * 0.54 - y2 * f, z2];
 }
 function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
@@ -329,7 +313,6 @@ function faceColor(f, shade, tint, n, nl) {
   return [Math.round(tint[0]*nl), Math.round(tint[1]*nl), Math.round(tint[2]*nl)];
 }
 
-// True per-pixel software Z-buffer rasterizer (eliminates painter average-Z artifacts).
 let zBuf = new Float32Array(0);
 let imgData = null;
 function rasterTri(data, W, H, p0, p1, p2, r, g, b) {
@@ -341,8 +324,7 @@ function rasterTri(data, W, H, p0, p1, p2, r, g, b) {
   if (Math.abs(area) < 1e-4) return;
   const invA = 1.0 / area;
   for (let y = minY; y <= maxY; y++) {
-    const py = y + 0.5;
-    const row = y * W;
+    const py = y + 0.5, row = y * W;
     for (let x = minX; x <= maxX; x++) {
       const px = x + 0.5;
       const w0 = ((p1[0] - px) * (p2[1] - py) - (p2[0] - px) * (p1[1] - py)) * invA;
@@ -351,11 +333,7 @@ function rasterTri(data, W, H, p0, p1, p2, r, g, b) {
       if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
       const z = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
       const idx = row + x;
-      if (z < zBuf[idx]) {
-        zBuf[idx] = z;
-        const o = idx * 4;
-        data[o] = r; data[o+1] = g; data[o+2] = b; data[o+3] = 255;
-      }
+      if (z < zBuf[idx]) { zBuf[idx] = z; const o = idx * 4; data[o] = r; data[o+1] = g; data[o+2] = b; data[o+3] = 255; }
     }
   }
 }
@@ -365,10 +343,9 @@ function drawOverlays(models, W, H, zScale) {
   const showBone = document.getElementById('boneChk').checked;
   for (const {model, ox, label} of models) {
     if (wire) {
-      ctx.strokeStyle = 'rgba(0,0,0,0.40)';
-      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = 'rgba(0,0,0,0.40)'; ctx.lineWidth = 0.7;
       for (const f of model.faces) {
-        const pts = f.p.map(p => project(p, ox, 0, 0, W, H, zScale));
+        const pts = f.p.map(p => project(p, ox, W, H, zScale));
         ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
         ctx.closePath(); ctx.stroke();
@@ -376,8 +353,8 @@ function drawOverlays(models, W, H, zScale) {
     }
     if (showBone) {
       for (const b of model.bones) {
-        const a = project(b.a, ox, 0, 0, W, H, zScale);
-        const e = project(b.b, ox, 0, 0, W, H, zScale);
+        const a = project(b.a, ox, W, H, zScale);
+        const e = project(b.b, ox, W, H, zScale);
         const col = b.v === 2 ? '#22c55e' : (b.v === 1 ? '#f59e0b' : '#38bdf8');
         ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(e[0], e[1]);
         ctx.strokeStyle = col; ctx.lineWidth = b.v ? 2.2 : 1.5; ctx.stroke();
@@ -385,10 +362,8 @@ function drawOverlays(models, W, H, zScale) {
         ctx.fillStyle = col; ctx.fill();
       }
     }
-    const lp = project([0, -0.35, 0], ox, 0, 0, W, H, zScale);
-    ctx.fillStyle = '#e6edf3';
-    ctx.font = 'bold 12px system-ui, sans-serif';
-    ctx.textAlign = 'center';
+    const lp = project([0, -0.35, 0], ox, W, H, zScale);
+    ctx.fillStyle = '#e6edf3'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(label, lp[0], Math.min(H - 36, lp[1] + 18));
   }
 }
@@ -396,8 +371,7 @@ function drawOverlays(models, W, H, zScale) {
 function tick(now) {
   requestAnimationFrame(tick);
   try {
-    const dt = Math.max(0, Math.min(0.1, (now - lastNow) / 1000));
-    lastNow = now;
+    const dt = Math.max(0, Math.min(0.1, (now - lastNow) / 1000)); lastNow = now;
     const clip = DATA.clips[clipIdx];
     const nFrames = clip.frames.length;
     if (!nFrames) return;
@@ -412,27 +386,23 @@ function tick(now) {
     const W = Math.max(1, Math.floor(cv.clientWidth));
     const H = Math.max(1, Math.floor(cv.clientHeight));
     if (cv.width !== W || cv.height !== H) {
-      cv.width = W; cv.height = H;
-      zBuf = new Float32Array(W * H);
-      imgData = ctx.createImageData(W, H);
+      cv.width = W; cv.height = H; zBuf = new Float32Array(W * H); imgData = ctx.createImageData(W, H);
     }
-
-    const zScale = zoom * Math.min(1.0, W / 960);
+    const zScale = zoom * Math.min(1.0, W / 1020);
     const shade = shadeSel.value;
     const useZBuf = document.getElementById('zbufChk').checked;
     const light = norm([0.45, 0.85, 0.65]);
     const active = [];
-    if (document.getElementById('srcChk').checked) active.push({model: fr.src, ox: -2.15, label: 'EF Source', tint: [120, 175, 220]});
-    if (document.getElementById('tgtChk').checked) active.push({model: DATA.targetBind, ox: 0, label: 'Target Orig (Bind)', tint: [150, 185, 140]});
-    if (document.getElementById('rebChk').checked) active.push({model: fr.reb, ox: 2.15, label: 'Rebuilt (Root+階層+Socket)', tint: [220, 170, 120]});
+    if (document.getElementById('srcChk').checked) active.push({model: fr.src, ox: -2.25, label: 'EF Source (20)', tint: [120, 175, 220]});
+    if (document.getElementById('aChk').checked) active.push({model: fr.mA, ox: 0.0, label: 'A: Target Augment (14)', tint: [220, 170, 120]});
+    if (document.getElementById('bChk').checked) active.push({model: fr.mB, ox: 2.25, label: 'B: Reference Fit (20)', tint: [145, 210, 160]});
 
     if (useZBuf) {
-      const data = imgData.data;
-      zBuf.fill(1e9);
+      const data = imgData.data; zBuf.fill(1e9);
       for (let i = 0; i < data.length; i += 4) { data[i] = 17; data[i+1] = 20; data[i+2] = 24; data[i+3] = 255; }
       for (const {model, ox, tint} of active) {
         for (const f of model.faces) {
-          const pts = f.p.map(p => project(p, ox, 0, 0, W, H, zScale));
+          const pts = f.p.map(p => project(p, ox, W, H, zScale));
           const n = norm(cross(sub(f.p[1], f.p[0]), sub(f.p[2], f.p[0])));
           const nl = Math.max(0.20, Math.min(1.0, 0.25 + 0.75 * Math.abs(dot(n, light))));
           const [r, g, b] = faceColor(f, shade, tint, n, nl);
@@ -445,7 +415,7 @@ function tick(now) {
       const drawFaces = [];
       for (const {model, ox, tint} of active) {
         for (const f of model.faces) {
-          const pts = f.p.map(p => project(p, ox, 0, 0, W, H, zScale));
+          const pts = f.p.map(p => project(p, ox, W, H, zScale));
           const zAvg = pts.reduce((s, p) => s + p[2], 0) / pts.length;
           const n = norm(cross(sub(f.p[1], f.p[0]), sub(f.p[2], f.p[0])));
           const nl = Math.max(0.20, Math.min(1.0, 0.25 + 0.75 * Math.abs(dot(n, light))));
@@ -456,9 +426,7 @@ function tick(now) {
       for (const {pts, rgb} of drawFaces) {
         ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-        ctx.closePath();
-        ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-        ctx.fill();
+        ctx.closePath(); ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`; ctx.fill();
       }
     }
     drawOverlays(active, W, H, zScale);
@@ -467,13 +435,9 @@ function tick(now) {
     hud.innerHTML =
       `<span>clip: <b>${clip.name}</b></span>` +
       `<span>f: <b>${fi+1}/${nFrames}</b> (${fr.t.toFixed(3)}s)</span>` +
-      `<span>joints: <b>${m.origJoints}+${m.virtJoints}v</b> (repar=${m.reparented})</span>` +
-      `<span>rootErr: <b class="ok">${clip.rootErr}</b></span>` +
-      `<span>rootTrans: <b>${clip.rootTrans.toFixed(3)}</b></span>` +
-      `<span>connDrift: <b class="ok">${clip.connDrift}</b></span>` +
-      `<span>gap: <b class="${clip.socketGap<=0.001?'ok':'warn'}">${clip.socketGap.toFixed(5)}</b></span>` +
-      `<span>len: <b>${clip.lenDrift}</b></span>` +
-      `<span>inv: <b class="${clip.inv===0?'ok':'warn'}">${clip.inv}</b></span>`;
+      `<span>A: <b>${m.jA}</b> uv=${m.uvA} conn=<b class="ok">${clip.connA}</b> inv=<b class="ok">${clip.invA}</b></span>` +
+      `<span>B: <b>${m.jB}j</b> uv=${m.uvB} build=<b>${m.buildBms}ms</b> conn=<b class="ok">${clip.connB}</b> inv=<b class="ok">${clip.invB}</b></span>` +
+      `<span>gapA/B: <b>${clip.gapA.toFixed(5)} / ${clip.gapB.toFixed(5)}</b></span>`;
   } catch (err) {
     hud.innerHTML = `<span class="warn">Render error: ${err && err.message ? err.message : err}</span>`;
     console.error(err);
