@@ -29,6 +29,14 @@ neoForge {
             if (project.hasProperty('efpiIntegrationClient')) {
                 gameDirectory = project.file(project.property('efpiIntegrationDir'))
                 systemProperty 'efpi.integrationClient', 'true'
+                if (project.hasProperty('efpiLocalReplayDir')) {
+                    def capture = project.file(project.property('efpiLocalReplayDir')).canonicalFile
+                    def localRoot = project.file('../.efpi-local').canonicalFile
+                    if (!capture.toPath().startsWith(localRoot.toPath()) || capture == localRoot) {
+                        throw new GradleException('Local replay input must remain below .efpi-local')
+                    }
+                    systemProperty 'efpi.localReplayDir', capture.absolutePath
+                }
                 jvmArgument '-Xmx2G'
                 jvmArgument '-XX:ActiveProcessorCount=4'
             }

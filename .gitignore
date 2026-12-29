@@ -14,3 +14,9 @@ out/
 .project
 .settings/
 *.log
+
+# Local research inputs and results: may contain third-party derived data.
+.efpi-local/
+*.efpireplay
+__pycache__/
+*.pyc

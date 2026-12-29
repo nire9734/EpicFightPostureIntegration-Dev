@@ -6,6 +6,7 @@ import java.util.*;
 /** Read-only evidence from actual source skin and target baked geometry. */
 final class SegmentDiagnostic {
     static void run(String label,ModelSnapshot source,ModelSnapshot target,List<SegmentMotion.Sample> samples,RigMatch jointMatch){
+        LocalReplay.capture(label,source,target,samples);
         String prefix="[EFPI-INTEGRATION] SEGMENT "+target.modelId()+" "+label+" ";
         var b=SegmentGraph.Budget.diagnostic();
         var s=SegmentGraph.extract(source,b);var t=SegmentGraph.extract(target,b);
@@ -89,3 +90,4 @@ final class SegmentDiagnostic {
                 " recovered="+recovered+" recoveredExamined="+recoveredExamined+" gatePending="+gatePending+" branchFitAttempts="+branchFitAttempts+" virtuals=0 composition=false admission=PENDING");
     }
 }
+

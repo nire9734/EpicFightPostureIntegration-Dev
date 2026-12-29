@@ -1,0 +1,35 @@
+// Standalone Java 17 lab. No Minecraft/loader plugin or third-party mod dependencies.
+plugins { id 'java' }
+repositories { mavenCentral() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+def core = 'dev/nire9734/epicfightposture/animation/core'
+def integration = 'dev/nire9734/epicfightposture/integration'
+sourceSets {
+    main { java {
+        srcDirs = ['../../common/src/main/java', '../../integration-test/common']
+        include "${core}/**", "${integration}/SegmentDiagnostic.java", "${integration}/LocalReplay.java"
+    } }
+    test { java {
+        srcDirs = ['../../common/src/test/java', 'src/test/java']
+        // Explicit pure tests only; loader/API input tests remain in formal loader builds.
+        ['CoreMathTest', 'CoreRigPoseTest', 'CoreMeshEvidenceTest', 'SnapshotCaptureTest',
+         'RigMatcherTest', 'RigAugmenterTest', 'PoseRetargeterTest', 'PoseClipTest',
+         'MeshSkinnerTest', 'CommonActionPlannerTest', 'FoundationIntegrationTest', 'SegmentGraphTest'].each {
+            include "${core}/${it}.java"
+        }
+        include "${integration}/LocalReplayTest.java"
+    } }
+}
+dependencies {
+    testImplementation platform('org.junit:junit-bom:5.10.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test { useJUnitPlatform() }
+tasks.register('replay', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.nire9734.epicfightposture.integration.LocalReplay'
+    maxHeapSize = '1g'
+    if (project.hasProperty('fixture')) args project.property('fixture')
+}

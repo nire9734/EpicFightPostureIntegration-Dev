@@ -54,6 +54,14 @@ minecraft {
             if (project.hasProperty('efpiIntegrationClient')) {
                 workingDirectory project.file(project.property('efpiIntegrationDir'))
                 property 'efpi.integrationClient', 'true'
+                if (project.hasProperty('efpiLocalReplayDir')) {
+                    def capture = project.file(project.property('efpiLocalReplayDir')).canonicalFile
+                    def localRoot = project.file('../.efpi-local').canonicalFile
+                    if (!capture.toPath().startsWith(localRoot.toPath()) || capture == localRoot) {
+                        throw new GradleException('Local replay input must remain below .efpi-local')
+                    }
+                    property 'efpi.localReplayDir', capture.absolutePath
+                }
                 jvmArg '-Xmx2G'
                 jvmArg '-XX:ActiveProcessorCount=4'
             }
