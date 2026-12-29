@@ -101,6 +101,19 @@ public final class BodyRegionMatcher {
         }
     }
 
+    private static double endCapSeparation(Box a, Box b) {
+        Vec3 ca = a.center(), cb = b.center();
+        Vec3 sa = a.size(), sb = b.size();
+        double best = 0.0;
+        double sx = 0.5 * (sa.x() + sb.x());
+        double sy = 0.5 * (sa.y() + sb.y());
+        double sz = 0.5 * (sa.z() + sb.z());
+        if (sx > EPS) best = Math.max(best, Math.abs(ca.x() - cb.x()) / sx);
+        if (sy > EPS) best = Math.max(best, Math.abs(ca.y() - cb.y()) / sy);
+        if (sz > EPS) best = Math.max(best, Math.abs(ca.z() - cb.z()) / sz);
+        return best;
+    }
+
     private static boolean isFlatPlane(Box b) {
         var s = b.size();
         return s.x() <= 1e-4 || s.y() <= 1e-4 || s.z() <= 1e-4;
@@ -383,6 +396,10 @@ public final class BodyRegionMatcher {
                     && rig.byId().get(jid).parentId().equals(rig.byId().get(other).parentId())) {
                     // Distinct radial sibling limbs diverging from a shared hub (only touching at the socket),
                     // NOT parallel overlapping variant layers (Illusioner/Silverfish).
+                    continue;
+                } else if (ratioMin < 0.20 && endCapSeparation(b, ob) >= 0.65) {
+                    // Flattened sibling parts whose outer end-caps barely touch/interpenetrate
+                    // (centers >= 65% of summed half-extents apart), NOT concentric/interior visibility variants.
                     continue;
                 } else if (ratioMin > TOUCH_OVERLAP_MAX) {
                     // Significant non-nested overlap -> mark as potential visibility/variant conflict.
