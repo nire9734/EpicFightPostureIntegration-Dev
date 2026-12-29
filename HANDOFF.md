@@ -1,14 +1,15 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`21c1285`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`ca21875`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合（`computePlanarBindAlign`）・ヒンジピボット保持・退化面と法線反転の診断分離。
   - `93d0708`：`Dragon`/`Wither` 実資産取得＆評価・`fitPreservingUnmatched`・Lionfish API再利用監査。
-  - `57b6060`：`Cataclysm` 3体（`Ignis`/`Maledictus`/`Scylla`）実モデル検証・`fitPreservingUnmatched` の複数部位階層保持。
-  - `1e475c5`：外れ値耐性 `solidCoreFrame`・読取専用 `ConflictTopology`・`LionfishSnapshotAdapter` 未初期化部位診断改善。
-  - `21c1285`：**端面ソケット接触判定（`endCapSeparation >= 0.65 && ratioMin < 0.20`）で `Wither → Wither` 競合0・基本リターゲティング成立**。
+  - `57b6060`：`Cataclysm` 3体検証・`fitPreservingUnmatched` の複数部位階層保持。
+  - `1e475c5`：外れ値耐性 `solidCoreFrame`・読取専用 `ConflictTopology`・`LionfishSnapshotAdapter` 診断改善。
+  - `21c1285`：端面ソケット接触判定（`endCapSeparation >= 0.65 && ratioMin < 0.20`）で `Wither` 競合0。
+  - `ca21875`：**候補A完了：`Ignis` 全階層取得成立（53j, 2112v/528f）・Pass 2 残余直接頂点対応で `Wither` 全5可動関節一致（`Torso↔ribcage cost=0.081`）**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
@@ -32,17 +33,18 @@
   - 未対応部位を `tm.rig().parentFirst()` 順に処理し、`ext:<child>` を `ext:<parent>` 配下に接続して内部階層を完全保持（`body -> ext:extra_tail -> ext:extra_tail_tip`）。`core-lab` **179/179 pass**（`bind=0`, `drift=0`, `inv=0`）。
 - **回帰検証**：30組 `PreviewExporter` **`okPairs=14, held=16`** 完全維持。
 
-## 今回実施した必須検証対象5組の進展（`21c1285`）
-- **`Wither → Wither`：基本リターゲティング成立**（`TOUCH_OVERLAP_MAX=0.10` 無変更・閾値緩和なし）：
-  - 無次元幾何条件 `ratioMin < 0.20 && endCapSeparation >= 0.65`（外端ソケット接触のみ）により、`Wither` の平坦兄弟間接触（`heads↔shoulders` `ov=0.117, sep=0.692` / `ribcage↔tail` `ov=0.172, sep=0.734`）が競合0に解消。
-  - `MATCH`：`PARTIAL_BODY_DIAGNOSTIC_PENDING` (`conflicts=0`, `4/6`: `Tail 0.075` / `Head_R 0.079` / `Head_L 0.079` / `Head_M 0.105`)。
-  - `FIT (preserveExtra)`：`REF_FIT_WITH_PRESERVED_EXTRA_PENDING`, `extra=2` (`ribcage`・`shoulders` を `Root` 配下で受動保持), `j=8/6`, `uv=60/60`, `bind=2.3e-16`, `conn=4.4e-16`, `inv=0`, `degen=0`, `disp=3.308`, `build=37.3ms`（`GUARD_BREAK` のみ検証、3動作資格とは区別）。
-- **既存回帰・安全保留**：`core-lab` **179/179 pass**、30組 `PreviewExporter` **`okPairs=14, held=16`** 完全維持。`Illusioner` (`conf=9`)・`Silverfish` (`conf=1`, `ov=0.250`) 安全保留完全維持。
-- **残り4体の実際の技術的阻害要因（根拠確定・安全保留維持）**：
-  1. **`Dragon → Dragon`**：`conflicts` が `6 → 4` に減ったが、`EnderDragonRenderer` が単一 `neck` を首5回・尾12回手続き的に描画するため静的 `ModelLayer`（21j）に38関節構造が欠如（`neck↔head ov=1.000`, `body↔neck ov=0.500`, `front_leg↔body ov=0.250`）。専用手続き展開Providerが必要。
-  2. **`Cataclysm: Ignis`**：`Ignis_Model.getAllParts()` が一部子 `AdvancedModelBox` を漏らすため `updateDefaultPose()` 後も `defaultscale==0` が残る。推測補完禁止のため `LionfishSnapshotAdapter` が安全拒否。
-  3. **`Cataclysm: Maledictus`**（58j, `conf=20, rotLeaf=4`）**＆ `Scylla`**（123j, `conf=52, rotLeaf=3`）：Blockbench回転装飾・武器サブCube重複（`0.50–1.00`）が `Illusioner`/`Silverfish` の排他バリアント重複域と重なるため、幾何閾値のみでは分離不能（実行時可視状態／剛体装飾集約証拠が必要）。
+## 今回実施した候補A・`Wither` 胴体運動伝達（`ca21875`）
+- **1. 候補A完了：`LionfishSnapshotAdapter.captureFullTree` + `Ignis` 実モデル取得成立**：
+  - `Ignis_Model.getAllParts()` は到達可能53個中 `23` 個しか列挙せず **30個の子 `AdvancedModelBox` を漏らしていた**ことを実測証明。
+  - 全30個に有限正の `xScale/yScale/zScale` と有効な初期位置・角度があることを確認したうえで、Lionfish自身の `updateDefaultPose()` を適用（推測補完ゼロ）。`captureFullTree` で **`Ignis` 53j, 2112v/528f** の取得に成功（`prim=18, nest=7, conf=25, empty=3`）。
+  - 既存の厳格 `LionfishSnapshotAdapter.capture(...)` は無変更で維持。
+- **2. `Wither → Wither` 胴体運動伝達の確認・改善（Pass 2 残余直接頂点マッチング）**：
+  - `EF Wither` の実運動振幅を計測：`ef:0 Root (15.8°)` / `ef:1 Head_M (67.0°)` / `ef:2 Head_R (110.7°)` / `ef:3 Head_L (82.6°)` / **`ef:4 Torso (28.1°)`** / `ef:5 Tail (85.3°)`。
+  - Pass 1 で子（`Tail ↔ tail`）が一致済みの場合に、親（`Torso`）自身の未消費直接頂点のみで残余ターゲットと照合する Pass 2 を追加。
+  - **`Wither → Wither` 全5可動関節が直接一致（`5/6`, `cov=0.83`, `conflicts=0`）**：`Tail 0.075` / `Head_R 0.079` / `Head_L 0.079` / `Head_M 0.105` / **`Torso ↔ ribcage 0.081`**。`shoulders` のみ `ef:0 Root` 配下で受動保持。`j=7/6, uv=54/54, bind=2.2e-16, conn=3.7e-16, inv=0, degen=0, disp=3.308, build=40.3ms`（`GUARD_BREAK` のみ）。
+- **3. 回帰検証**：`core-lab` **179/179 pass**、30組 `PreviewExporter` **`okPairs=14, held=16`** 完全維持。
 
 ## 残存課題・次の作業
-1. `Dragon` 手続き的描画展開Provider、`Lionfish` 子パーツ走査契約（`Ignis`）、`Maledictus`/`Scylla` の剛体装飾集約・可視状態証拠。
-2. **`INTEGRATION.1` 最小本番接続・正式FULL/Client CI**（未承認の間は未接続維持）。
+1. **候補C**：`Ignis`（53j, `conf=25`）・`Maledictus`（58j, `conf=20`）・`Scylla`（123j, `conf=52`）の**剛体回転子パーツ非破壊集約**（`rotatedLeafChildren` 含む親直下の剛体装飾を元メッシュ・階層・UVを壊さず解析上集約）。
+2. **候補B**：`EnderDragon` 手続き的描画（単一 `neck` の首5・尾12インスタンス展開）取得Provider実装。
+3. **`INTEGRATION.1` 最小本番接続・正式FULL/Client CI**（未承認の間は未接続維持）。
