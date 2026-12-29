@@ -655,7 +655,9 @@ public final class ReferenceRigFitter {
                     // hip vs knee, centered shoulders/hips) even under extreme limb-to-torso proportion ratios.
                     double[] tb = partBoxes.get(mappedPart);
                     double[] sb = targetToSrcBox.get(mappedPart);
-                    if (planarTgtPartOfSrc.containsKey(jid)) {
+                    if (tb == null) {
+                        fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                    } else if (planarTgtPartOfSrc.containsKey(jid)) {
                         // Preserve the target planar appendage's own hinge pivot when rest orientations differ.
                         fitP = tm.rig().modelBind().get(mappedPart).translation();
                     } else if (sb != null) {
@@ -663,10 +665,12 @@ public final class ReferenceRigFitter {
                     } else {
                         fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
                     }
-                    fitP = new Vec3(
-                        Math.max(tb[0], Math.min(tb[3], fitP.x())),
-                        Math.max(tb[1], Math.min(tb[4], fitP.y())),
-                        Math.max(tb[2], Math.min(tb[5], fitP.z())));
+                    if (tb != null) {
+                        fitP = new Vec3(
+                            Math.max(tb[0], Math.min(tb[3], fitP.x())),
+                            Math.max(tb[1], Math.min(tb[4], fitP.y())),
+                            Math.max(tb[2], Math.min(tb[5], fitP.z())));
+                    }
                     mappedCount++;
                 } else {
                     // Unmapped/helper/root joint: fit proportionally within full-body box.
@@ -732,7 +736,7 @@ public final class ReferenceRigFitter {
                 String tPart = entry.getKey();
                 var sList = entry.getValue();
                 double[] b = partBoxes.get(tPart);
-                if (sList.size() == 2) {
+                if (sList.size() == 2 && b != null) {
                     String sProx = sList.get(0);
                     String sDist = sList.get(1);
                     double dirY = fittedRig.modelBind().get(sDist).translation().y()
@@ -891,10 +895,11 @@ public final class ReferenceRigFitter {
                         var sList = entry.getValue();
                         if (sList.size() != 2) continue;
                         String tPart = entry.getKey();
+                        double[] b = partBoxes.get(tPart);
+                        if (b == null) continue;
                         String sProx = sList.get(0), sDist = sList.get(1);
                         boolean distAbove = (fittedRig.modelBind().get(sDist).translation().y()
                             - fittedRig.modelBind().get(sProx).translation().y()) >= 0.0;
-                        double[] b = partBoxes.get(tPart);
                         double halfW = 0.5 * Math.max(b[3] - b[0], b[5] - b[2]);
                         double cutY = 0.5 * (b[1] + b[4]);
                         double subLen = b[4] - cutY;
