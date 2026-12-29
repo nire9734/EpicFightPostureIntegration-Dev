@@ -316,9 +316,10 @@ public final class CataclysmABPreviewExporter {
         sb.append("]}");
     }
 
-    private static void appendPoseFrames(StringBuilder sb, ReferenceRigFitter.FittedArtifact art, Rig srcRig, DenseClip dc) {
+    private static void appendPoseFrames(StringBuilder sb, ReferenceRigFitter.FittedArtifact art, Rig srcRig,
+                                         DenseClip dc, MotionQualityReport quality) throws IOException {
         var fr = art.fittedRig();
-        var sj = srcRig.joints();
+        var qualityClip = quality == null ? null : quality.clip(dc.label());
         sb.append('[');
         for (int fi = 0; fi < dc.times().size(); fi++) {
             if (fi > 0) sb.append(',');
@@ -328,9 +329,8 @@ public final class CataclysmABPreviewExporter {
                 sMap.put(dc.jointOrder().get(ji), rawList.get(ji));
             }
             var sp = Pose.fromModel(srcRig, sMap);
-            var fp = ReferenceRigFitter.applySourcePose(fr, srcRig, sp, art.sourceMotionRoot(),
-                CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
-                art.localTransScale(), art.bindAlignRotations());
+            var fp = MotionQualityReport.transfer(art, sp);
+            if (qualityClip != null) qualityClip.sample(fi, dc.times().get(fi)[0], fp);
             sb.append('[');
             var fj = fr.joints();
             for (int ji = 0; ji < fj.size(); ji++) {
@@ -343,9 +343,22 @@ public final class CataclysmABPreviewExporter {
             sb.append(']');
         }
         sb.append(']');
+        if (qualityClip != null) qualityClip.finish();
     }
 
     public static void main(String[] args) throws Exception {
+        if (!Boolean.getBoolean("efpi.motionQuality")) {
+            export(args, null);
+            return;
+        }
+        Path report = Path.of(args[0]).toAbsolutePath().resolveSibling("cataclysm_motion_quality.jsonl");
+        Files.createDirectories(report.getParent());
+        try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
+            export(args, writer);
+        }
+    }
+
+    private static void export(String[] args, Writer qualityOutput) throws Exception {
         long t0 = System.nanoTime();
         Path outHtml = Path.of(args[0]);
         Path outDir = outHtml.getParent();
@@ -406,6 +419,7 @@ public final class CataclysmABPreviewExporter {
         var sJIdx = new HashMap<String, Integer>();
         for (int i = 0; i < bipedRig.joints().size(); i++) sJIdx.put(bipedRig.joints().get(i).id(), i);
         appendMeshJson(htmlData, bipedMesh, bipedRig, sJIdx);
+        var sourceQuality = qualityOutput == null ? null : new MotionQualityReport(qualityOutput, "biped|source", bipedMesh);
         htmlData.append(",\"clips\":[");
         for (int ci = 0; ci < denseClips.size(); ci++) {
             var dc = denseClips.get(ci);
@@ -419,6 +433,7 @@ public final class CataclysmABPreviewExporter {
                 if (fi > 0) htmlData.append(',');
                 htmlData.append(f4(dc.times().get(fi)[0]));
             }
+            var sourceClip = sourceQuality == null ? null : sourceQuality.clip(dc.label());
             htmlData.append("],\"s\":[");
             for (int fi = 0; fi < dc.times().size(); fi++) {
                 if (fi > 0) htmlData.append(',');
@@ -426,6 +441,7 @@ public final class CataclysmABPreviewExporter {
                 var raw = dc.models().get(fi);
                 var sMap = new HashMap<String, AffineTransform>();
                 for (int ji = 0; ji < dc.jointOrder().size(); ji++) sMap.put(dc.jointOrder().get(ji), raw.get(ji));
+                if (sourceClip != null) sourceClip.sample(fi, dc.times().get(fi)[0], Pose.fromModel(bipedRig, sMap));
                 for (int ji = 0; ji < bipedRig.joints().size(); ji++) {
                     if (ji > 0) htmlData.append(',');
                     var m = sMap.getOrDefault(bipedRig.joints().get(ji).id(), AffineTransform.IDENTITY);
@@ -435,6 +451,7 @@ public final class CataclysmABPreviewExporter {
                 }
                 htmlData.append(']');
             }
+            if (sourceClip != null) sourceClip.finish();
             htmlData.append("]}");
         }
         htmlData.append("],\"bosses\":{");
@@ -524,6 +541,17 @@ public final class CataclysmABPreviewExporter {
             md.append("\n");
             mapJson.append("]}");
 
+            var qualityB = qualityOutput == null || artB == null ? null
+                : new MotionQualityReport(qualityOutput, boss + "|B", artB.fittedMesh());
+            var qualityC = qualityOutput == null ? null
+                : new MotionQualityReport(qualityOutput, boss + "|C", artC.fittedMesh());
+            if (qualityB != null) qualityB.probe(bipedRig, tgt, artB);
+            if (qualityC != null) qualityC.probe(bipedRig, tgt, artC);
+
+            if (qualityOutput != null && Boolean.getBoolean("efpi.graphExperiment")) {
+                analyzeGraph(qualityOutput, boss, tgt, bipedRig, sRegs, actions, denseClips);
+            }
+
             // Write HTML boss payload
             htmlData.append('"').append(boss).append("\":{\"tex\":\"").append(encodeTexture(texDir.resolve(boss + ".png")))
                     .append("\",\"testBStatus\":\"").append(artB != null ? "OK_DIAG" : "HELD")
@@ -539,7 +567,7 @@ public final class CataclysmABPreviewExporter {
                 htmlData.append(",\"p\":[");
                 for (int ci = 0; ci < denseClips.size(); ci++) {
                     if (ci > 0) htmlData.append(',');
-                    appendPoseFrames(htmlData, artB, bipedRig, denseClips.get(ci));
+                    appendPoseFrames(htmlData, artB, bipedRig, denseClips.get(ci), qualityB);
                 }
                 htmlData.append("]}");
             } else {
@@ -555,7 +583,7 @@ public final class CataclysmABPreviewExporter {
             htmlData.append(",\"p\":[");
             for (int ci = 0; ci < denseClips.size(); ci++) {
                 if (ci > 0) htmlData.append(',');
-                appendPoseFrames(htmlData, artC, bipedRig, denseClips.get(ci));
+                appendPoseFrames(htmlData, artC, bipedRig, denseClips.get(ci), qualityC);
             }
             htmlData.append("]}}");
         }
@@ -570,6 +598,36 @@ public final class CataclysmABPreviewExporter {
         double mb = Files.size(outHtml) / (1024.0 * 1024.0);
         System.out.printf("Wrote %s (%.2f MB, %.2fs)%n", outHtml, mb, (System.nanoTime() - t0) / 1e9);
         System.out.printf("Wrote %s & %s%n", outJson, outMd);
+    }
+
+    private static void analyzeGraph(Writer output, String boss, ModelSnapshot target, Rig source,
+                                     List<BodyRegionMatcher.SourceRegion> regions,
+                                     List<CommonBodyRigBuilder.ActionInput> actions, List<DenseClip> clips) throws IOException {
+        var hypotheses = RegionGraphExperiment.search(source, target.rig(), regions,
+            BodyRegionMatcher.analyzeAggregated(target).parts());
+        var best = hypotheses.get(0);
+        if (best.matches().size() < 2) {
+            System.out.printf("GRAPH %s held with %d matches%n", boss, best.matches().size());
+            return;
+        }
+        var fit = buildArt(target, actions, best.matches(), regions);
+        System.out.printf(Locale.ROOT, "GRAPH %s %s matches=%d cost=%.4f next=%.4f%n",
+            boss, fit.result().state(), best.matches().size(), best.cost(), hypotheses.get(1).cost());
+        if (fit.fittedMesh() == null) return;
+        var report = new MotionQualityReport(output, boss + "|graph", fit.fittedMesh());
+        report.probe(source, target, fit);
+        for (var dc : clips) {
+            var qualityClip = report.clip(dc.label());
+            for (int frame = 0; frame < dc.times().size(); frame++) {
+                var model = new LinkedHashMap<String, AffineTransform>();
+                for (int j = 0; j < dc.jointOrder().size(); j++) {
+                    model.put(dc.jointOrder().get(j), dc.models().get(frame).get(j));
+                }
+                qualityClip.sample(frame, dc.times().get(frame)[0],
+                    MotionQualityReport.transfer(fit, Pose.fromModel(source, model)));
+            }
+            qualityClip.finish();
+        }
     }
 
     private static String buildHtml(String dataJson) {

@@ -8,7 +8,7 @@ def integration = 'dev/nire9734/epicfightposture/integration'
 sourceSets {
     main { java {
         srcDirs = ['../../common/src/main/java', '../../integration-test/common']
-        include "${core}/**", "${integration}/SegmentDiagnostic.java", "${integration}/LocalReplay.java"
+        include "${core}/**", "${integration}/SegmentDiagnostic.java", "${integration}/LocalReplay.java", "${integration}/MotionQualityReport.java"
     } }
     test { java {
         srcDirs = ['../../common/src/test/java', 'src/test/java']
@@ -18,7 +18,7 @@ sourceSets {
          'MeshSkinnerTest', 'CommonActionPlannerTest', 'FoundationIntegrationTest', 'SegmentGraphTest'].each {
             include "${core}/${it}.java"
         }
-        include "${integration}/LocalReplayTest.java"
+        include "${integration}/LocalReplayTest.java", "${integration}/MotionQualityReportTest.java"
     } }
 }
 dependencies {

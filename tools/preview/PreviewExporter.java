@@ -170,6 +170,18 @@ public final class PreviewExporter {
     private record RefBundle(String name, String texFile, ModelSnapshot source, List<LocalReplay.Input> clipInputs, List<DenseClip> denseClips) {}
 
     public static void main(String[] args) throws Exception {
+        if (args.length < 3 || !Boolean.getBoolean("efpi.motionQuality")) {
+            export(args, null);
+            return;
+        }
+        Path report = Path.of(args[0]).toAbsolutePath().resolveSibling("matrix_motion_quality.jsonl");
+        Files.createDirectories(report.getParent());
+        try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
+            export(args, writer);
+        }
+    }
+
+    private static void export(String[] args, Writer qualityOutput) throws Exception {
         long tStart = System.nanoTime();
         if (args.length < 3) {
             System.err.println("Usage: PreviewExporter <output.html> <denseDir> <fixture1.efpireplay> [fixture2...]");
@@ -330,7 +342,20 @@ public final class PreviewExporter {
             json.append("]}");
         }
 
-        // Emit all 30 matrix pairs (key = "<ref>|<target>").
+        if (qualityOutput != null) {
+            for (var rb : refs.values()) {
+                var report = new MotionQualityReport(qualityOutput, rb.name + "|source", rb.source.mesh().value().orElseThrow());
+                for (var dc : rb.denseClips) {
+                    var qualityClip = report.clip(dc.label());
+                    for (int frame = 0; frame < dc.times().size(); frame++) {
+                        qualityClip.sample(frame, dc.times().get(frame)[0], sourcePose(rb.source.rig(), dc, frame));
+                    }
+                    qualityClip.finish();
+                }
+            }
+        }
+
+        // Emit matrix pairs (key = "<ref>|<target>").
         json.append("},\"pairs\":{");
         int pIdx = 0, okPairs = 0, heldPairs = 0, totalFrames = 0;
         for (var re : refs.entrySet()) {
@@ -444,6 +469,17 @@ public final class PreviewExporter {
                     json.append(",\"ok\":false,\"reason\":\"").append(esc(artB == null ? "null fit" : artB.result().reason())).append("\"}");
                     continue;
                 }
+                var quality = qualityOutput == null ? null : new MotionQualityReport(qualityOutput, key, artB.fittedMesh());
+                if (quality != null) quality.probe(sr, target, artB);
+                var pivotTrial = quality != null && key.equals(System.getProperty("efpi.authoredPivotPair"))
+                    ? AuthoredPivotExperiment.moveOneToOnePivots(target, artB) : null;
+                var pivotQuality = pivotTrial == null ? null
+                    : new MotionQualityReport(qualityOutput, key + "|authoredPivot", pivotTrial);
+                var baselineFit = artB;
+                if (pivotQuality != null) {
+                    pivotQuality.probe(sr, target, artB.sourceToTargetPart(),
+                        pose -> AuthoredPivotExperiment.transfer(pivotTrial, baselineFit, pose));
+                }
                 if (!diagOnly) okPairs++;
                 json.append(",\"ok\":true,\"diagOnly\":").append(diagOnly)
                     .append(",\"diagNote\":\"").append(esc(diagNote))
@@ -455,18 +491,19 @@ public final class PreviewExporter {
                 for (int ci = 0; ci < rb.denseClips.size(); ci++) {
                     if (ci > 0) json.append(',');
                     var dc = rb.denseClips.get(ci);
+                    var qualityClip = quality == null ? null : quality.clip(dc.label());
+                    var pivotClip = pivotQuality == null ? null : pivotQuality.clip(dc.label());
                     double maxConn = 0;
                     var fSb = new StringBuilder(dc.times().size() * 480);
                     for (int fi = 0; fi < dc.times().size(); fi++) {
                         totalFrames++;
                         if (fi > 0) fSb.append(',');
-                        var sModel = new LinkedHashMap<String, AffineTransform>();
-                        var rawList = dc.models().get(fi);
-                        for (int j = 0; j < dc.jointOrder().size(); j++) sModel.put(dc.jointOrder().get(j), rawList.get(j));
-                        var sp = Pose.fromModel(sr, sModel);
-                        var pB = ReferenceRigFitter.applySourcePose(artB.fittedRig(), sr, sp,
-                            artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
-                            artB.localTransScale(), artB.bindAlignRotations());
+                        var sp = sourcePose(sr, dc, fi);
+                        var pB = MotionQualityReport.transfer(artB, sp);
+                        if (qualityClip != null) qualityClip.sample(fi, dc.times().get(fi)[0], pB);
+                        if (pivotClip != null) {
+                            pivotClip.sample(fi, dc.times().get(fi)[0], AuthoredPivotExperiment.transfer(pivotTrial, artB, sp));
+                        }
                         for (var j : artB.fittedRig().joints()) {
                             if (j.parentId().isEmpty() || !sr.byId().containsKey(j.id())) continue;
                             String par = j.parentId().get();
@@ -483,6 +520,8 @@ public final class PreviewExporter {
                         for (int j = 0; j < bj.size(); j++) { if (j > 0) fSb.append(','); appendMat12(fSb, pB.model().get(bj.get(j).id())); }
                         fSb.append(']');
                     }
+                    if (qualityClip != null) qualityClip.finish();
+                    if (pivotClip != null) pivotClip.finish();
                     json.append("{\"connB\":\"").append(String.format(Locale.ROOT, "%.1e", maxConn))
                         .append("\",\"b\":[").append(fSb).append("]}");
                 }
@@ -497,6 +536,13 @@ public final class PreviewExporter {
         Files.writeString(outPath, html, StandardCharsets.UTF_8);
         System.out.printf("Wrote cross-rig 60fps preview: %s (%.2f MB, okPairs=%d, held=%d, frames=%d, %.2fs)%n",
             outPath, html.length() / (1024.0 * 1024.0), okPairs, heldPairs, totalFrames, (System.nanoTime() - tStart) / 1e9);
+    }
+
+    private static Pose sourcePose(Rig rig, DenseClip clip, int frame) {
+        var model = new LinkedHashMap<String, AffineTransform>();
+        var transforms = clip.models().get(frame);
+        for (int i = 0; i < clip.jointOrder().size(); i++) model.put(clip.jointOrder().get(i), transforms.get(i));
+        return Pose.fromModel(rig, model);
     }
 
     private static final String TEMPLATE = """
