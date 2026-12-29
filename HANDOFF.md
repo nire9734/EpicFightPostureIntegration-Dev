@@ -1,7 +1,7 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`f30fc2f`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`94c82f9`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合・ヒンジピボット保持・退化面と法線反転の診断分離。
@@ -16,7 +16,8 @@
   - `0b11d1c`：`Dragon` 頭部/下顎回復（`32/36, nested=0, conf=0`）・7×11テクスチャ付きプレビュー拡張（19組再生可能）。
   - `c49efd4`：3.4.0読取専用参照比較・`localTransScale` 高さ比クランプ・有向 `chainSplit`（Pass 1/2）＋`Wither` 維持（`j=7/6, uv=54/54`）。
   - `bfd128f`：3.4.0 A/B/C 分離検証・コア領域正規化＆空ホルダ元Pivot保持（`Maledictus` Test B 頂点離隔 `+5.570 → +0.211`）・対称祖先整合＆AP順整合（`Dragon` `30/36`・4脚整合、`Spider` `11/11` 維持）。
-  - `f30fc2f`：**Cataclysm 3体 Test B（3.4.0由来）vs Test C（4.0.0自動）60fps比較プレビュー＋パーツ対応表エクスポータ追加（`Ignis` リフレクション名復元で 3/3 すべて Test B 成立）**。
+  - `f30fc2f`：Cataclysm 3体 Test B（3.4.0由来）vs Test C（4.0.0自動）60fps比較プレビュー＋パーツ対応表エクスポータ追加（`Ignis` リフレクション名復元で 3/3 すべて Test B 成立）。
+  - `94c82f9`：**`CataclysmABPreviewExporter` 埋め込みJSONルート閉じ括弧 `}` 欠落を修正・再生成＆実ブラウザ検証完了（コンソールエラー0・9クリップ・3モデル描画・再生時間進行確認）**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
