@@ -52,8 +52,78 @@ final class SurfaceRebuild {
         }
     }
 
-    // Fixed midpoint/full-width trial, selected independently of clip metrics.
+    // Search in isolation, then validate the combined result on dense clips.
+    void optimize(List<Pose> train) {
+        double limit=Boolean.getBoolean("efpi.strictContacts")?1e-6:.03;
+        replacement.clear();
+        replaced.clear();
+        var selected=new ArrayList<Run>();
+        for (var base:runs) {
+            if (!base.method.equals("current")) continue;
+            var choices=new ArrayList<Run>();
+            for (var r:runs) if (r.a.equals(base.a)) choices.add(new Run(r.a,r.b,r.method,r.mesh));
+            var control=choices.get(0);
+            for (var pose:train) control.sample(pose);
+            if (control.gap<1e-6 || control.response<1e-8) continue;
+            var pins=new FixedContact(fit.fittedMesh(),fit.fittedMesh(),fit.sourceToTargetPart()).pins(Set.of(base.a,base.b));
+            var axis=center(base.mesh,base.b).subtract(center(base.mesh,base.a)).normalized();
+            for (double alpha:new double[]{.125,.25,.5,.75,1}) {
+                var mesh=blend(base,axis,alpha,Set.of());
+                choices.add(new Run(base.a,base.b,"mix"+alpha,mesh));
+                if (!pins.isEmpty() && !Boolean.getBoolean("efpi.noPins"))
+                    choices.add(new Run(base.a,base.b,"pin"+alpha,blend(base,axis,alpha,pins)));
+            }
+            double best=control.gap;
+            Run winner=null;
+            for (var r:choices) {
+                if (r==control || r.seams.isEmpty()) continue;
+                var check=new FixedContact(fit.fittedMesh(),assemble(List.of(r.mesh),Set.of(r.a,r.b)).fittedMesh(),
+                    fit.sourceToTargetPart());
+                for (var pose:train) { r.sample(pose); check.sample(pose); }
+                double loss=check.regression(), drift=Math.abs(r.response/control.response-1);
+                double cost=r.gap+control.gap*(.5*r.stretch+drift)+loss;
+                System.out.printf(Locale.ROOT,"COST %s %s %s gap=%.6f edge=%.6f drift=%.6f loss=%.6f cost=%.6f%n",
+                    label,r.a,r.method,r.gap,r.stretch,drift,loss,cost);
+                if (loss<=limit && drift<=.15 && r.stretch<=.35 && cost<best) {
+                    winner=r;
+                    best=cost;
+                }
+            }
+            if (winner!=null) {
+                replacement.add(winner.mesh);
+                replaced.add(base.a);
+                replaced.add(base.b);
+                selected.add(new Run(base.a,base.b,"local-"+winner.method,winner.mesh));
+            }
+            System.out.println("SELECT "+label+" "+base.a+" "+(winner==null?"current":winner.method));
+        }
+        runs.addAll(selected);
+    }
+
+    // Original corners retain their owner-specific discontinuity in proportion to 1-alpha.
+    private static Mesh blend(Run base,Vec3 axis,double alpha,Set<Vec3> pins) {
+        var range=base.mesh.vertices().stream().mapToDouble(v->v.position().dot(axis)).summaryStatistics();
+        var vertices=new ArrayList<Vertex>();
+        for (var v:base.mesh.vertices()) {
+            if (pins.contains(v.position())) { vertices.add(v); continue; }
+            double z=(v.position().dot(axis)-range.getMin())/(range.getMax()-range.getMin());
+            double w=lerp(weight(v,base.b),z,alpha);
+            var skin=new Skin(Skin.Kind.WEIGHTED,List.of(new Influence(base.a,1-w),new Influence(base.b,w)),EV);
+            vertices.add(new Vertex(v.position(),v.normal(),v.uvSets(),v.color(),skin,EV));
+        }
+        return new Mesh(base.mesh.rig(),vertices,base.mesh.faces(),EV);
+    }
+
+    private static double weight(Vertex v,String id) {
+        return v.skin().influences().stream().filter(i->id.equals(i.jointId())).mapToDouble(Influence::weight).sum();
+    }
+
+    // Defaults to the midpoint/full-width trial unless optimize() was requested.
     ReferenceRigFitter.FittedArtifact assembled() {
+        return assemble(replacement,replaced);
+    }
+
+    private ReferenceRigFitter.FittedArtifact assemble(List<Mesh> replacement,Set<String> replaced) {
         var vertices=new ArrayList<Vertex>();
         var faces=new ArrayList<Face>();
         var pieces=new ArrayList<>(replacement);

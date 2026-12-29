@@ -3,7 +3,7 @@ package dev.nire9734.epicfightposture.integration;
 import dev.nire9734.epicfightposture.animation.core.*;
 import java.util.*;
 
-/** All four branches are load-bearing limbs by construction. No target labels used by the classifier. */
+/** Synthetic limb and accessory controls. No target labels used by the classifier. */
 public final class RepeatedLimbCheck {
     private static Rig.Joint joint(String id,String parent) {
         var e=new Evidence(Evidence.Origin.AUTHORED,"control","synthetic repeated limb");
@@ -70,7 +70,37 @@ public final class RepeatedLimbCheck {
         return rig;
     }
 
+    // Isolate the protection stage. Four identical two-link accessory chains are
+    // already detected; only the availability of another mobile route changes.
+    private static void accessories(boolean activeSibling) {
+        var joints=new ArrayList<Rig.Joint>();
+        var organs=new TreeSet<String>();
+        var moving=new TreeSet<String>();
+        joints.add(joint("hub",null));
+        for (int i=0;i<4;i++) {
+            String mount="m"+i;
+            joints.add(joint(mount,"hub"));
+            joints.add(joint("x"+i,mount));
+            joints.add(joint("y"+i,"x"+i));
+            joints.add(joint("p"+i,mount));
+            joints.add(joint("q"+i,"p"+i));
+            organs.add("x"+i);
+            organs.add("y"+i);
+            if (activeSibling) moving.add("q"+i);
+        }
+        moving.addAll(organs);
+        var target=new Rig(joints);
+        var votes=new WindowConsensus();
+        for (int i=0;i<5;i++) votes.add(organs,moving);
+        int released=organs.size()-votes.guard(2,target,reference(4,2)).size();
+        System.out.printf("ACCESSORY activeSibling=%s falseRelease=%d/8%n",activeSibling,released);
+        // Characterize the known ambiguity, not an acceptance test for correctness.
+        if (released!=(activeSibling?0:8)) throw new AssertionError("accessory control changed");
+    }
+
     public static void main(String[] args) {
+        accessories(false);
+        accessories(true);
         for (int span:new int[]{16,24,32}) {
             run(false,true,false,false,false,span,0,null);
             run(true,false,false,false,false,span,0,null);

@@ -356,7 +356,8 @@ public final class CataclysmABPreviewExporter {
         if (System.getProperty("efpi.observations")!=null && Boolean.getBoolean("efpi.branchExperiment")) filename = "branch_motion_quality.jsonl";
         if (Boolean.getBoolean("efpi.ordered")) filename="ordered_motion_quality.jsonl";
         if (Boolean.getBoolean("efpi.autoPivot")) filename="pivot_quality.jsonl";
-        if (Boolean.getBoolean("efpi.rebuild")) filename="rebuild_quality.jsonl";
+        if (Boolean.getBoolean("efpi.rebuild")) filename=Boolean.getBoolean("efpi.localWeights")
+            ?"local_weight_quality.jsonl":"rebuild_quality.jsonl";
         Path report = Path.of(args[0]).toAbsolutePath().resolveSibling(filename);
         Files.createDirectories(report.getParent());
         try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
@@ -419,6 +420,8 @@ public final class CataclysmABPreviewExporter {
         // Build per-boss Test B & Test C + per-part mapping table JSON & Markdown.
         String observations = System.getProperty("efpi.observations");
         boolean pivot=Boolean.getBoolean("efpi.autoPivot"), rebuild=Boolean.getBoolean("efpi.rebuild");
+        if (Boolean.getBoolean("efpi.localWeights") && !rebuild)
+            throw new IllegalArgumentException("localWeights requires rebuild");
         if ((pivot || rebuild) && (observations==null || !Boolean.getBoolean("efpi.branchExperiment")
             || (pivot && !Boolean.getBoolean("efpi.ordered")) || (pivot && rebuild)))
             throw new IllegalArgumentException("select one trial with observations and branchExperiment; autoPivot requires ordered");
@@ -514,6 +517,18 @@ public final class CataclysmABPreviewExporter {
                 if (Boolean.getBoolean("efpi.rebuild")) {
                     var original=buildArt(tgt,actions,alternatives.get("NAME_HOLD"),sRegs);
                     var patch=new SurfaceRebuild(boss,tgt,original);
+                    if (Boolean.getBoolean("efpi.localWeights")) {
+                        var train=new ArrayList<Pose>();
+                        for (var dc:denseClips) {
+                            if (!(dc.label().startsWith("ASSASSINATION ") || dc.label().startsWith("GUARD_BREAK "))) continue;
+                            for (int t=0;t<dc.models().size();t+=10) {
+                                var model=new LinkedHashMap<String,AffineTransform>();
+                                for (int j=0;j<dc.jointOrder().size();j++) model.put(dc.jointOrder().get(j),dc.models().get(t).get(j));
+                                train.add(MotionQualityReport.transfer(original,Pose.fromModel(bipedRig,model)));
+                            }
+                        }
+                        patch.optimize(train);
+                    }
                     var assembled=patch.assembled();
                     var fixed=new FixedContact(original.fittedMesh(),assembled.fittedMesh(),original.sourceToTargetPart());
                     for (var dc:denseClips) {

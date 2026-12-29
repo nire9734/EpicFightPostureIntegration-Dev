@@ -10,7 +10,7 @@ final class FixedContact {
             return verts.get(a).position().scale(1-u-v).add(verts.get(b).position().scale(u)).add(verts.get(c).position().scale(v));
         }
     }
-    private record Link(String region,int i,int j,double rest,Point x,Point y) {}
+    private record Link(String region,String parent,int i,int j,double rest,Point x,Point y) {}
     private final List<Link> links=new ArrayList<>();
     private final Mesh before,after;
     private final Map<String,Double> oldPeak=new TreeMap<>(),newPeak=new TreeMap<>();
@@ -36,7 +36,7 @@ final class FixedContact {
             var a=find(child,bind(before,i),bindings);
             var b=find(parent,bind(before,j),bindings);
             if (a==null || b==null) missing++;
-            else links.add(new Link(child,i,j,min,a,b));
+            else links.add(new Link(child,parent,i,j,min,a,b));
         }
     }
 
@@ -75,12 +75,31 @@ final class FixedContact {
         }
     }
 
+    // Preserve original material points at contacts crossing this patch boundary.
+    Set<Vec3> pins(Set<String> patch) {
+        var result=new HashSet<Vec3>();
+        for (var l:links) {
+            boolean inside=patch.contains(l.region);
+            if (inside!=patch.contains(l.parent)) result.add(bind(before,inside?l.i:l.j));
+        }
+        return result;
+    }
+
+    double regression() {
+        if (missing!=0 || oldPeak.isEmpty()) throw new IllegalStateException("missing contacts");
+        return oldPeak.keySet().stream().mapToDouble(k->newPeak.get(k)-oldPeak.get(k)).max().orElseThrow();
+    }
+
     void finish(String label,String clip) {
         int better=0,worse=0;
         double increase=0;
         for (var key:oldPeak.keySet()) {
             double diff=newPeak.get(key)-oldPeak.get(key);
-            if (diff>1e-6) worse++;
+            if (diff>1e-6) {
+                worse++;
+                System.out.printf(Locale.ROOT,"LOSS %s %s %.6f %.6f %.6f %s%n",label,key,
+                    oldPeak.get(key),newPeak.get(key),diff,clip);
+            }
             if (diff< -1e-6) better++;
             increase=Math.max(increase,diff);
         }
