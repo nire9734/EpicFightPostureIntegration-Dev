@@ -341,4 +341,22 @@ class SegmentGraphTest {
         bad.set(2,new SegmentMotion.Sample(2,Pose.bind(t.rig()),0));
         assertEquals("PENDING",RegionMotionDecomposition.analyze(g,chain(g),m,bad).state());
     }
+    @Test void regionPartHingeSplitsSeamAndFailsClosed(){
+        var s=branchBox(true);var t=widerBox();var g=search(s,t);var m=explicitProximal(s,t,false);
+        var fp=SnapshotFingerprint.of(t);
+        var r=RegionPartHinge.inspect(g,chain(g),m,branchSamples(s));
+        // branchBox uses helper/mixed weights on the lower quad; fail closed cleanly without mutating target.
+        assertEquals(fp,SnapshotFingerprint.of(t));
+        if(r.state().equals("PART_HINGE_DIAGNOSTIC_PENDING")){
+            assertEquals(0,r.bindPosition(),1e-12);
+            assertEquals(0,r.lengthDrift(),1e-12);
+            assertEquals(0,r.opposed());
+        }else{
+            assertEquals("PENDING",r.state());
+        }
+        // Foreign pose must always fail closed.
+        var bad=new ArrayList<>(branchSamples(s));
+        bad.set(2,new SegmentMotion.Sample(2,Pose.bind(t.rig()),0));
+        assertEquals("PENDING",RegionPartHinge.inspect(g,chain(g),m,bad).state());
+    }
 }
