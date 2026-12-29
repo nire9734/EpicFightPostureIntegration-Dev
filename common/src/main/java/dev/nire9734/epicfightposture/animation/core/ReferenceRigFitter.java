@@ -27,6 +27,8 @@ public final class ReferenceRigFitter {
         double maxRootOrientationError,
         double maxRootTranslationMagnitude,
         double maxInterRegionDrift,
+        double maxAuthoredLocalTrans,
+        double maxPairwiseSpacingError,
         long evalNanos
     ) {}
 
@@ -60,6 +62,7 @@ public final class ReferenceRigFitter {
         Rig fittedRig,
         Mesh fittedMesh,
         String sourceMotionRoot,
+        Vec3 localTransScale,
         Map<String, String> sourceToTargetPart
     ) {}
 
@@ -171,11 +174,21 @@ public final class ReferenceRigFitter {
     /**
      * Applies a reference source pose directly to the fitted rig with ZERO
      * reparenting and ZERO missing-joint heuristics: every joint in the fitted
-     * rig corresponds 1:1 with the reference source rig!
+     * rig corresponds 1:1 with the reference source rig, transferring BOTH
+     * proper polar rotation AND proportionally scaled authored local
+     * translation deltas (preserving Bind Pose exactly to ~1e-16).
      */
     public static Pose applySourcePose(
         Rig fittedRig, Rig sourceRig, Pose sourcePose,
         String sourceMotionRoot, CommonBodyRigBuilder.RootTransferMode rootMode
+    ) {
+        return applySourcePose(fittedRig, sourceRig, sourcePose, sourceMotionRoot, rootMode, Vec3.ONE);
+    }
+
+    public static Pose applySourcePose(
+        Rig fittedRig, Rig sourceRig, Pose sourcePose,
+        String sourceMotionRoot, CommonBodyRigBuilder.RootTransferMode rootMode,
+        Vec3 localTransScale
     ) {
         var model = new LinkedHashMap<String, AffineTransform>();
         for (String jid : fittedRig.parentFirst()) {
@@ -194,7 +207,15 @@ public final class ReferenceRigFitter {
                 }
             } else {
                 String par = fittedRig.byId().get(jid).parentId().orElseThrow();
-                trans = model.get(par).transformPoint(fittedRig.byId().get(jid).localBind().translation());
+                Vec3 sLocalCur = sourcePose.model().get(par).inverse().multiply(sourcePose.model().get(jid)).translation();
+                Vec3 sLocalBind = sourceRig.byId().get(jid).localBind().translation();
+                Vec3 sLocalDelta = sLocalCur.subtract(sLocalBind);
+                Vec3 scaledDelta = new Vec3(
+                    sLocalDelta.x() * localTransScale.x(),
+                    sLocalDelta.y() * localTransScale.y(),
+                    sLocalDelta.z() * localTransScale.z());
+                Vec3 fitLocalT = fittedRig.byId().get(jid).localBind().translation().add(scaledDelta);
+                trans = model.get(par).transformPoint(fitLocalT);
             }
             model.put(jid, AffineTransform.fromColumns(rot.columnX(), rot.columnY(), rot.columnZ(), trans));
         }
@@ -210,10 +231,10 @@ public final class ReferenceRigFitter {
         long t0 = System.nanoTime();
         try {
             if (!"FULL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state())) {
-                return new FittedArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", Map.of());
+                return new FittedArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", Vec3.ONE, Map.of());
             }
             if (target.mesh().value().isEmpty() || actions.isEmpty()) {
-                return new FittedArtifact(pending("missing target mesh or actions"), null, null, "", Map.of());
+                return new FittedArtifact(pending("missing target mesh or actions"), null, null, "", Vec3.ONE, Map.of());
             }
             var tm = target.mesh().value().orElseThrow();
             var refMesh = actions.get(0).source().mesh().value().orElseThrow();
@@ -221,10 +242,10 @@ public final class ReferenceRigFitter {
             String srcRigFp = SnapshotFingerprint.rigOf(refRig);
             for (var a : actions) {
                 if (!SnapshotFingerprint.rigOf(a.source().rig()).equals(srcRigFp)) {
-                    return new FittedArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, "", Map.of());
+                    return new FittedArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, "", Vec3.ONE, Map.of());
                 }
                 if (a.samples().isEmpty()) {
-                    return new FittedArtifact(pending("empty samples in action: " + a.actionName()), null, null, "", Map.of());
+                    return new FittedArtifact(pending("empty samples in action: " + a.actionName()), null, null, "", Vec3.ONE, Map.of());
                 }
             }
 
@@ -234,6 +255,10 @@ public final class ReferenceRigFitter {
             // Full-body bounding boxes for generic fallback fitting of unmapped/root/helper joints.
             var srcAllBox = aabb(refMesh.vertices().stream().map(Mesh.Vertex::position).toList());
             var tgtAllBox = aabb(tm.vertices().stream().map(Mesh.Vertex::position).toList());
+            Vec3 localTransScale = new Vec3(
+                (srcAllBox[3] - srcAllBox[0]) > EPS ? (tgtAllBox[3] - tgtAllBox[0]) / (srcAllBox[3] - srcAllBox[0]) : 1.0,
+                (srcAllBox[4] - srcAllBox[1]) > EPS ? (tgtAllBox[4] - tgtAllBox[1]) / (srcAllBox[4] - srcAllBox[1]) : 1.0,
+                (srcAllBox[5] - srcAllBox[2]) > EPS ? (tgtAllBox[5] - tgtAllBox[2]) / (srcAllBox[5] - srcAllBox[2]) : 1.0);
 
             // Collect target part boxes and nested accessory hosts.
             var partBoxes = new LinkedHashMap<String, double[]>();
@@ -391,9 +416,10 @@ public final class ReferenceRigFitter {
             for (var action : actions) {
                 long e0 = System.nanoTime();
                 double maxDisp = 0, maxLen = 0, maxW = 0, maxGap = 0, maxRootErr = 0, maxRootTrans = 0, maxConn = 0;
+                double maxAuthTr = 0, maxPairErr = 0;
                 int inv = 0;
                 for (var s : action.samples()) {
-                    var pose = applySourcePose(fittedRig, refRig, s.pose(), sourceMotionRoot, rootMode);
+                    var pose = applySourcePose(fittedRig, refRig, s.pose(), sourceMotionRoot, rootMode, localTransScale);
                     var model = pose.model();
 
                     var srcRootMot = s.pose().model().get(sourceMotionRoot).multiply(refRig.inverseModelBind().get(sourceMotionRoot));
@@ -403,13 +429,37 @@ public final class ReferenceRigFitter {
                     maxRootTrans = Math.max(maxRootTrans,
                         model.get(sourceMotionRoot).translation().subtract(fittedRig.modelBind().get(sourceMotionRoot).translation()).length());
 
+                    // Verify every parent->child bone matches its expected length (bind + scaled authored local translation).
                     for (var j : fittedRig.joints()) {
                         if (j.parentId().isEmpty()) continue;
                         String p = j.parentId().get();
-                        double cur = model.get(j.id()).translation().subtract(model.get(p).translation()).length();
-                        double drift = Math.abs(cur - edgeBind.get(p + "->" + j.id()));
+                        Vec3 sLocalCur = s.pose().model().get(p).inverse().multiply(s.pose().model().get(j.id())).translation();
+                        Vec3 sLocalDelta = sLocalCur.subtract(refRig.byId().get(j.id()).localBind().translation());
+                        maxAuthTr = Math.max(maxAuthTr, sLocalDelta.length());
+                        Vec3 scaledDelta = new Vec3(
+                            sLocalDelta.x() * localTransScale.x(),
+                            sLocalDelta.y() * localTransScale.y(),
+                            sLocalDelta.z() * localTransScale.z());
+                        double expectedLen = fittedRig.byId().get(j.id()).localBind().translation().add(scaledDelta).length();
+                        double curLen = model.get(j.id()).translation().subtract(model.get(p).translation()).length();
+                        double drift = Math.abs(curLen - expectedLen);
                         maxConn = Math.max(maxConn, drift);
                         maxLen = Math.max(maxLen, drift);
+                    }
+
+                    // Independent sibling-pair spacing check (e.g. hip/shoulder/leg spacing matches proportionally).
+                    for (var parentEntry : refRig.children().entrySet()) {
+                        var ch = parentEntry.getValue();
+                        if (ch.size() < 2) continue;
+                        for (int i = 0; i < ch.size(); i++) {
+                            for (int k = i + 1; k < ch.size(); k++) {
+                                String a = ch.get(i), b = ch.get(k);
+                                Vec3 sd = s.pose().model().get(a).translation().subtract(s.pose().model().get(b).translation());
+                                Vec3 expSd = new Vec3(sd.x() * localTransScale.x(), sd.y() * localTransScale.y(), sd.z() * localTransScale.z());
+                                double fd = model.get(a).translation().subtract(model.get(b).translation()).length();
+                                maxPairErr = Math.max(maxPairErr, Math.abs(fd - expSd.length()));
+                            }
+                        }
                     }
 
                     var deformed = CpuSkinner.deform(fittedMesh, pose);
@@ -455,18 +505,19 @@ public final class ReferenceRigFitter {
                     }
                 }
                 reports.add(new ActionReport(action.actionName(), action.samples().size(),
-                    maxDisp, maxLen, maxW, maxGap, inv, maxRootErr, maxRootTrans, maxConn, System.nanoTime() - e0));
+                    maxDisp, maxLen, maxW, maxGap, inv, maxRootErr, maxRootTrans, maxConn,
+                    maxAuthTr, maxPairErr, System.nanoTime() - e0));
             }
 
             return new FittedArtifact(
                 new Result("REF_FIT_3ACTION_DIAGNOSTIC_PENDING",
-                    "fitted reference skeleton preserving exact source hierarchy/DOFs; target-proportioned pivots; not admitted",
+                    "fitted reference skeleton preserving exact source hierarchy/DOFs and proportional local translations; not admitted",
                     srcRigFp, fittedRigFp, fittedMeshFp, refRig.joints().size(), fittedRig.joints().size(),
                     mappedCount, fittedRig.joints().size() - mappedCount, socketed, nested,
                     newVs.size(), newFs.size(), attrCounts[0], bindPosErr, bindNormErr, buildNanos, reports),
-                fittedRig, fittedMesh, sourceMotionRoot, Map.copyOf(srcToTargetPart));
+                fittedRig, fittedMesh, sourceMotionRoot, localTransScale, Map.copyOf(srcToTargetPart));
         } catch (IllegalArgumentException | ArithmeticException | NoSuchElementException ex) {
-            return new FittedArtifact(pending("reference rig fit refusal: " + ex.getMessage()), null, null, "", Map.of());
+            return new FittedArtifact(pending("reference rig fit refusal: " + ex.getMessage()), null, null, "", Vec3.ONE, Map.of());
         }
     }
 }

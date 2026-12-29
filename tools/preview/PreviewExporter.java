@@ -230,7 +230,8 @@ public final class PreviewExporter {
                     artA.targetToProx(), artA.targetToDist(), artA.virtualDistId(),
                     CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
                 var pB = ReferenceRigFitter.applySourcePose(artB.fittedRig(), srcRig, sp,
-                    artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+                    artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
+                    artB.localTransScale());
 
                 for (var e : bindEdgeA.entrySet()) {
                     var j = artA.commonRig().byId().get(e.getKey());
@@ -239,10 +240,16 @@ public final class PreviewExporter {
                     maxConnA = Math.max(maxConnA, d);
                     if (virtA.contains(j.id())) maxLenA = Math.max(maxLenA, d);
                 }
-                for (var e : bindEdgeB.entrySet()) {
-                    var j = artB.fittedRig().byId().get(e.getKey());
-                    double cur = pB.model().get(j.id()).translation().subtract(pB.model().get(j.parentId().get()).translation()).length();
-                    double d = Math.abs(cur - e.getValue());
+                for (var j : artB.fittedRig().joints()) {
+                    if (j.parentId().isEmpty()) continue;
+                    String par = j.parentId().get();
+                    Vec3 sLocalCur = sp.model().get(par).inverse().multiply(sp.model().get(j.id())).translation();
+                    Vec3 sLocalDelta = sLocalCur.subtract(srcRig.byId().get(j.id()).localBind().translation());
+                    Vec3 sc = artB.localTransScale();
+                    Vec3 scaledDelta = new Vec3(sLocalDelta.x() * sc.x(), sLocalDelta.y() * sc.y(), sLocalDelta.z() * sc.z());
+                    double expLen = artB.fittedRig().byId().get(j.id()).localBind().translation().add(scaledDelta).length();
+                    double cur = pB.model().get(j.id()).translation().subtract(pB.model().get(par).translation()).length();
+                    double d = Math.abs(cur - expLen);
                     maxConnB = Math.max(maxConnB, d);
                     maxLenB = Math.max(maxLenB, d);
                 }
