@@ -187,8 +187,129 @@ final class ClientAssetsProbe {
                     log("MULTIMOB_PENDING " + id + " " + ex);
                 }
             }
+            captureReferenceSources(capture, java.nio.file.Path.of(denseDir).resolve("sources"));
         } catch (Exception | LinkageError ex) {
             log("MULTIMOB_ERROR " + ex);
+        }
+    }
+    /** Opt-in capture of registered non-Biped EF reference rig+mesh+clip pairs for
+     * cross-rig research; active only when efpi.densePreviewDir is set. */
+    private static void captureReferenceSources(RegisteredActionReader.PreparationEvidence capture, java.nio.file.Path srcDir) {
+        try {
+            java.nio.file.Files.createDirectories(srcDir);
+            var pairs = java.util.List.of(
+                new Object[]{"enderman", "epicfight:enderman/neutralized", yesman.epicfight.gameasset.Armatures.ENDERMAN, yesman.epicfight.api.client.model.Meshes.ENDERMAN},
+                new Object[]{"iron_golem", "epicfight_posture_integration:iron_golem/neutralized", yesman.epicfight.gameasset.Armatures.IRON_GOLEM, yesman.epicfight.api.client.model.Meshes.IRON_GOLEM},
+                new Object[]{"vex", "epicfight:vex/neutralized", yesman.epicfight.gameasset.Armatures.VEX, yesman.epicfight.api.client.model.Meshes.VEX},
+                new Object[]{"spider", "epicfight:spider/neutralized", yesman.epicfight.gameasset.Armatures.SPIDER, yesman.epicfight.api.client.model.Meshes.SPIDER}
+            );
+            for (var p : pairs) {
+                String shortName = (String) p[0];
+                String clipId = (String) p[1];
+                try {
+                    var choice = capture.index().choices(RigAugmenter.Action.GUARD_BREAK).stream()
+                        .filter(c -> c.victim().id().equals(clipId)).findFirst().orElse(null);
+                    if (choice == null) { log("REFSRC SKIP " + shortName + " choice absent"); continue; }
+                    var src = capture.sources().get(choice.victim());
+                    if (src == null) { log("REFSRC SKIP " + shortName + " source absent"); continue; }
+                    var anim = AnimationManager.byKey(clipId).get();
+                    var arm = anim.getArmature().get();
+                    var nativeClip = anim.getAnimationClip();
+                    @SuppressWarnings("unchecked")
+                    var meshAcc = (yesman.epicfight.api.asset.AssetAccessor<yesman.epicfight.api.client.model.SkinnedMesh>) p[3];
+                    var nativeMesh = meshAcc.get();
+                    var frame = src.model().sourceFrame().value().orElseThrow();
+                    var positions = nativeMesh.positions(); var normals = nativeMesh.normals(); var uvs = nativeMesh.uvs();
+                    var counts = nativeMesh.affectingJointCounts(); var joints = nativeMesh.affectingJointIndices();
+                    var weights = nativeMesh.weights(); var wi = nativeMesh.affectingWeightIndices();
+                    var byIndex = new java.util.TreeMap<Integer, String>();
+                    for (var j : src.model().rig().joints()) byIndex.put(arm.searchJointByName(j.name()).getId(), j.id());
+                    var bind = arm.getPoseAsTransformMatrix(new yesman.epicfight.api.animation.Pose(), true);
+                    var evAuth = new Evidence(Evidence.Origin.AUTHORED, "epicfight", "opt-in cross-rig reference capture; read-only");
+                    var evUnk = new Evidence(Evidence.Origin.UNKNOWN, "epicfight", "material/owner/visibility not established");
+                    var skins = new java.util.ArrayList<Mesh.Skin>();
+                    double bindError = 0;
+                    for (int i = 0; i < counts.length; i++) {
+                        var infs = new java.util.ArrayList<Mesh.Influence>();
+                        for (int j = 0; j < counts[i]; j++) infs.add(new Mesh.Influence(java.util.Objects.requireNonNull(byIndex.get(joints[i][j])), weights[wi[i][j]]));
+                        boolean rigid = infs.size() == 1 && infs.get(0).weight() == 1;
+                        skins.add(new Mesh.Skin(rigid ? Mesh.Skin.Kind.RIGID : Mesh.Skin.Kind.WEIGHTED, infs, evAuth));
+                        var posed = new org.joml.Vector4f();
+                        nativeMesh.getVertexPosition(i, posed, bind);
+                        var pos = frame.toCanonicalPoint(new Vec3(positions[3*i], positions[3*i+1], positions[3*i+2]));
+                        var act = frame.toCanonicalPoint(new Vec3(posed.x, posed.y, posed.z));
+                        bindError = Math.max(bindError, pos.subtract(act).length());
+                    }
+                    var vs = new java.util.ArrayList<Mesh.Vertex>();
+                    var fs = new java.util.ArrayList<Mesh.Face>();
+                    var parts = new java.util.ArrayList<>(nativeMesh.getPartEntry());
+                    parts.sort(java.util.Comparator.comparing(e -> e.getKey()));
+                    for (var part : parts) {
+                        var corners = part.getValue().getVertices();
+                        for (int i = 0; i < corners.size(); i += 3) {
+                            var ids = new java.util.ArrayList<Integer>(3);
+                            String owner = null; boolean owned = true;
+                            for (int k = 0; k < 3; k++) {
+                                var vi = corners.get(i + k);
+                                var sk = skins.get(vi.position);
+                                String j = sk.kind() == Mesh.Skin.Kind.RIGID ? sk.influences().get(0).jointId() : null;
+                                if (j == null || (owner != null && !owner.equals(j))) owned = false; else owner = j;
+                                var pos = frame.toCanonicalPoint(new Vec3(positions[3*vi.position], positions[3*vi.position+1], positions[3*vi.position+2]));
+                                var nrm = frame.basis().transformNormal(new Vec3(normals[3*vi.normal], normals[3*vi.normal+1], normals[3*vi.normal+2]));
+                                var uv = new Mesh.Uv(uvs[2*vi.uv], uvs[2*vi.uv+1]);
+                                ids.add(vs.size());
+                                vs.add(new Mesh.Vertex(pos, Evidence.Observation.present(nrm, evAuth),
+                                    Evidence.Observation.present(java.util.List.of(uv), evAuth),
+                                    Evidence.Observation.absent(evUnk), sk, evAuth));
+                            }
+                            if (frame.reversesHandedness()) java.util.Collections.reverse(ids);
+                            fs.add(new Mesh.Face(ids,
+                                owned ? Evidence.Observation.present(owner, evAuth) : Evidence.Observation.absent(evUnk),
+                                Evidence.Observation.absent(evUnk), Evidence.Observation.absent(evUnk), evAuth));
+                        }
+                    }
+                    var mesh = new Mesh(src.model().rig(), vs, fs, evAuth);
+                    var sourceSnap = new ModelSnapshot(src.model().provider(), "ref:" + shortName, src.model().variant(),
+                        src.model().generation(), src.model().sourceFrame(), src.model().rig(),
+                        Evidence.Observation.present(mesh, evAuth), evAuth);
+                    // Read clip and sample up to 9 exact common knots.
+                    var names = new java.util.TreeMap<String, String>();
+                    for (var j : sourceSnap.rig().joints()) names.put(j.name(), j.id());
+                    var read = dev.nire9734.epicfightposture.animation.registry.EpicFightCoreClipReader
+                        .inspectRawChannels(sourceSnap, arm.rootJoint, names, choice.victim().stable(), nativeClip);
+                    var samples = new java.util.ArrayList<SegmentMotion.Sample>();
+                    if (read.clip().isPresent()) {
+                        var clip = read.clip().orElseThrow();
+                        if (clip.tracks().keySet().equals(clip.rig().byId().keySet())) {
+                            var shared = new java.util.TreeSet<Double>(clip.tracks().values().iterator().next().keys().stream().map(PoseClip.Key::time).toList());
+                            for (var tr : clip.tracks().values()) shared.retainAll(tr.keys().stream().map(PoseClip.Key::time).toList());
+                            var times = new java.util.ArrayList<>(shared);
+                            var sel = new java.util.TreeSet<Double>();
+                            for (int i = 0; i < Math.min(9, times.size()); i++) sel.add(times.get((int)((long)i*(times.size()-1)/Math.max(1,Math.min(9,times.size())-1))));
+                            for (double time : sel) {
+                                var local = new java.util.LinkedHashMap<String, AffineTransform>();
+                                for (var j : clip.rig().joints()) {
+                                    var k = clip.tracks().get(j.id()).keys().stream().filter(v -> v.time() == time).findFirst().orElseThrow();
+                                    var d = k.right().matrix();
+                                    local.put(j.id(), clip.convention() == PoseClip.Convention.BIND_POST_DELTA ? j.localBind().multiply(d) : d);
+                                }
+                                samples.add(new SegmentMotion.Sample(time, new Pose(clip.rig(), local), 0.0));
+                            }
+                        }
+                        BasicPositiveProbe.captureDense60fps("REF_" + shortName + " " + clipId, clip, arm, nativeClip);
+                    }
+                    var outPath = srcDir.resolve("ref_" + shortName + ".efpireplay");
+                    java.nio.file.Files.deleteIfExists(outPath);
+                    LocalReplay.write(outPath, new LocalReplay.Input("ref:" + shortName + " " + clipId, sourceSnap, sourceSnap, samples));
+                    log("REFSRC_CAPTURED " + shortName + " joints=" + sourceSnap.rig().joints().size()
+                        + " verts=" + vs.size() + " faces=" + fs.size() + " samples=" + samples.size()
+                        + " bindErr=" + bindError + " clipRead=" + read.clip().isPresent());
+                } catch (Exception | LinkageError ex) {
+                    log("REFSRC_PENDING " + shortName + " " + ex);
+                }
+            }
+        } catch (Exception | LinkageError ex) {
+            log("REFSRC_ERROR " + ex);
         }
     }
 }

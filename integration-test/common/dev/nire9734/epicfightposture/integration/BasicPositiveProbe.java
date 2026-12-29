@@ -9,7 +9,7 @@ import java.util.*;
 /** Isolated unknown-model diagnostic. Native identities are comparison evidence
  * only, never a target correspondence table or a runtime registration. */
 final class BasicPositiveProbe {
-    private static void captureDense60fps(String label, PoseClip clip, yesman.epicfight.api.model.Armature arm, yesman.epicfight.api.animation.AnimationClip nativeClip) {
+    static void captureDense60fps(String label, PoseClip clip, yesman.epicfight.api.model.Armature arm, yesman.epicfight.api.animation.AnimationClip nativeClip) {
         String dir = System.getProperty("efpi.densePreviewDir");
         if (dir == null || dir.isBlank()) return;
         try {

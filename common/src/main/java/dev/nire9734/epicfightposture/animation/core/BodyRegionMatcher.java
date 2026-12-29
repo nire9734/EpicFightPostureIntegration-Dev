@@ -129,6 +129,15 @@ public final class BodyRegionMatcher {
             fs.z() > EPS ? s.z() / fs.z() : 0.0);
     }
 
+    private static boolean isAncestor(Rig rig, String maybeAnc, String joint) {
+        var cur = rig.byId().get(joint).parentId();
+        while (cur.isPresent()) {
+            if (cur.get().equals(maybeAnc)) return true;
+            cur = rig.byId().get(cur.get()).parentId();
+        }
+        return false;
+    }
+
     private static Set<String> subtree(Rig rig, String root) {
         var out = new LinkedHashSet<String>();
         var q = new ArrayDeque<String>();
@@ -261,22 +270,25 @@ public final class BodyRegionMatcher {
                 }
                 if (hasSkin && distal.isEmpty()) distal = ch;
             }
-            // Only emit leaf-or-single-branch limb/part regions (use direct box for hubs with >=2 skinned children).
-            int skinnedChildren = 0;
+            // Count child subtrees that contain ANY skinned vertices (handles unskinned passthrough joints
+            // such as shoulder/clavicle pivots above arms). Hubs with >=2 skinned branches use direct vertices
+            // so torso/chest boxes are not inflated to include attached limbs and head.
+            int skinnedBranches = 0;
             for (String ch : rig.children().get(jid)) {
+                var chSub = subtree(rig, ch);
                 boolean hasSkin = false;
                 for (var v : mesh.vertices()) {
                     for (var inf : v.skin().influences()) {
-                        if (inf.weight() > 0 && inf.jointId().equals(ch)) { hasSkin = true; break; }
+                        if (inf.weight() > 0 && chSub.contains(inf.jointId())) { hasSkin = true; break; }
                     }
                     if (hasSkin) break;
                 }
-                if (hasSkin) skinnedChildren++;
+                if (hasSkin) skinnedBranches++;
             }
-            var box = skinnedChildren >= 2 ? boxOf(directPts) : boxOf(subPts);
-            var joints = skinnedChildren >= 2 ? List.of(jid) : new ArrayList<>(sub);
-            regions.add(new SourceRegion(jid, skinnedChildren >= 2 ? "" : distal, joints,
-                skinnedChildren >= 2 ? directPts.size() : subPts.size(),
+            var box = skinnedBranches >= 2 ? boxOf(directPts) : boxOf(subPts);
+            var joints = skinnedBranches >= 2 ? List.of(jid) : new ArrayList<>(sub);
+            regions.add(new SourceRegion(jid, skinnedBranches >= 2 ? "" : distal, joints,
+                skinnedBranches >= 2 ? directPts.size() : subPts.size(),
                 box.min(), box.max(), normPoint(box.center(), frame), normSize(box, frame)));
         }
         return regions;
@@ -295,13 +307,17 @@ public final class BodyRegionMatcher {
 
             // Greedy globally-sorted one-to-one assignment over primary target solids using normalized frame cost.
             record Edge(SourceRegion s, TargetPart t, double cost, double cDist, double sDist, boolean sameSide) {}
+            var srcRig = source.mesh().value().orElseThrow().rig();
+            var tgtRig = target.mesh().value().orElseThrow().rig();
             var edges = new ArrayList<Edge>();
             for (var tp : primary) {
                 for (var sr : sRegs) {
-                    // Reject opposite lateral sides when clearly separated from midline.
-                    boolean sameSide = !(Math.abs(tp.normCenter().x()) > 0.12 && Math.abs(sr.normCenter().x()) > 0.12
-                        && tp.normCenter().x() * sr.normCenter().x() < 0.0);
-                    if (!sameSide) continue;
+                    // Reject opposite lateral sides AND midline-to-lateral mismatches.
+                    boolean oppositeSide = Math.abs(tp.normCenter().x()) > 0.12 && Math.abs(sr.normCenter().x()) > 0.12
+                        && tp.normCenter().x() * sr.normCenter().x() < 0.0;
+                    boolean midLatMismatch = (Math.abs(tp.normCenter().x()) < 0.05 && Math.abs(sr.normCenter().x()) > 0.15)
+                        || (Math.abs(sr.normCenter().x()) < 0.05 && Math.abs(tp.normCenter().x()) > 0.15);
+                    if (oppositeSide || midLatMismatch) continue;
                     double cDist = tp.normCenter().subtract(sr.normCenter()).length();
                     double sDist = tp.normSize().subtract(sr.normSize()).length();
                     double cost = cDist + 0.5 * sDist;
@@ -312,11 +328,30 @@ public final class BodyRegionMatcher {
             }
             edges.sort(Comparator.comparingDouble(Edge::cost));
 
+            var hubJoints = new HashSet<String>();
+            for (var sr : sRegs) {
+                if (sr.subtreeJoints().size() == 1) hubJoints.add(sr.rootJoint());
+            }
             var usedT = new HashSet<String>();
             var usedS = new HashSet<String>();
             var matches = new ArrayList<MatchPair>();
             for (var e : edges) {
                 if (usedT.contains(e.t.jointId()) || usedS.contains(e.s.rootJoint())) continue;
+                // Graph-theoretic invariant: prevent splitting a single non-hub limb chain
+                // (ancestor/descendant where the ancestor is NOT a multi-branch hub like chest/pelvis)
+                // across two unrelated target parts (e.g. forearm mapped to a leg).
+                boolean chainSplit = false;
+                for (var prev : matches) {
+                    boolean curIsAnc = isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot());
+                    boolean prevIsAnc = isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
+                    if (!curIsAnc && !prevIsAnc) continue;
+                    String anc = curIsAnc ? e.s.rootJoint() : prev.sourceRoot();
+                    if (hubJoints.contains(anc)) continue;
+                    boolean tgtAnc = isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
+                        || isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                    if (!tgtAnc) { chainSplit = true; break; }
+                }
+                if (chainSplit) continue;
                 usedT.add(e.t.jointId());
                 usedS.add(e.s.rootJoint());
                 matches.add(new MatchPair(e.s.rootJoint(), e.s.distalJoint(), e.t.jointId(), e.cost, e.cDist, e.sDist, e.sameSide));
