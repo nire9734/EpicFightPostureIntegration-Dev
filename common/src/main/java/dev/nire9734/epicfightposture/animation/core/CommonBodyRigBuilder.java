@@ -4,15 +4,18 @@ import java.util.*;
 
 /**
  * Read-only 3-action common full-body Rig/Mesh/Skin Weight reconstruction
- * experiment. Builds ONE shared Rig and Mesh (with capped socket overlap on
- * articulated 2-segment limbs and rigid host attachment for nested overlays)
- * from a FULL_BODY_DIAGNOSTIC_PENDING match, then evaluates real CPU skinning
- * across every supplied action clip. Never modifies inputs, never relaxes
- * formal budgets, and never grants runtime admission.
+ * experiment. Builds ONE shared Rig and Mesh (with generic source-derived
+ * kinematic hierarchy, separated management/visual motion root, capped socket
+ * overlap on elongated 2-segment limbs, and rigid host attachment for nested
+ * overlays) from a FULL_BODY_DIAGNOSTIC_PENDING match, then evaluates real CPU
+ * skinning and inter-region connectivity across every supplied action clip.
+ * Never modifies inputs, never relaxes formal budgets, and never grants
+ * runtime admission.
  */
 public final class CommonBodyRigBuilder {
     private CommonBodyRigBuilder() {}
     private static final double EPS = 1e-8;
+    public static final String MOTION_ROOT_ID = "efpi:motion-root";
 
     public record ActionInput(String actionName, ModelSnapshot source, List<SegmentMotion.Sample> samples) {
         public ActionInput {
@@ -20,15 +23,14 @@ public final class CommonBodyRigBuilder {
         }
     }
 
-    public record ActionReport(
-        String actionName,
-        int samples,
-        double maxVertexDisplacement,
-        double maxJointLengthDrift,
-        double maxRawWeightError,
-        double maxSocketGap,
-        int invertedNormals
-    ) {}
+    /**
+     * Separates management/entity anchor root from visual body root motion.
+     * Visual translation delta is never multiplied by arbitrary body scale.
+     */
+    public enum RootTransferMode {
+        ROTATION_AND_VISUAL_OFFSET,
+        ROTATION_ONLY
+    }
 
     /**
      * Mesh/skin rebuild strategy seam. INTEGRATION uses SOCKETED_RIGID_HINGE;
@@ -39,10 +41,32 @@ public final class CommonBodyRigBuilder {
         SOCKETED_RIGID_HINGE
     }
 
+    public record ConnectionEdge(String parentJoint, String childJoint, double bindDistance, double maxDistanceDrift) {}
+
+    public record ActionReport(
+        String actionName,
+        int samples,
+        double maxVertexDisplacement,
+        double maxJointLengthDrift,
+        double maxRawWeightError,
+        double maxSocketGap,
+        int invertedNormals,
+        double maxRootOrientationError,
+        double maxRootTranslationMagnitude,
+        double maxInterRegionDrift,
+        List<ConnectionEdge> connections
+    ) {
+        public ActionReport {
+            connections = List.copyOf(connections);
+        }
+    }
+
     public record Result(
         String state,
         String reason,
         MeshRebuildStrategy strategy,
+        RootTransferMode rootMode,
+        String sourceMotionRoot,
         String commonRigFingerprint,
         String commonMeshFingerprint,
         int originalJoints,
@@ -55,6 +79,7 @@ public final class CommonBodyRigBuilder {
         int facesWithMaterial,
         int nestedAttached,
         int socketedLimbs,
+        int reparentedJoints,
         double bindPositionError,
         double bindNormalError,
         List<ActionReport> actionReports
@@ -64,34 +89,21 @@ public final class CommonBodyRigBuilder {
         }
     }
 
+    public record RebuiltArtifact(
+        Result result,
+        Rig commonRig,
+        Mesh commonMesh,
+        String sourceMotionRoot,
+        String managementRoot,
+        Map<String, String> targetToProx,
+        Map<String, String> targetToDist,
+        Map<String, String> virtualDistId
+    ) {}
+
     private static Result pending(String reason) {
         return new Result("PENDING", reason, MeshRebuildStrategy.SOCKETED_RIGID_HINGE,
-            "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of());
-    }
-
-    private static Vec3 boxCenter(Collection<Vec3> pts) {
-        double x0 = 1e18, y0 = 1e18, z0 = 1e18, x1 = -1e18, y1 = -1e18, z1 = -1e18;
-        for (var p : pts) {
-            x0 = Math.min(x0, p.x()); y0 = Math.min(y0, p.y()); z0 = Math.min(z0, p.z());
-            x1 = Math.max(x1, p.x()); y1 = Math.max(y1, p.y()); z1 = Math.max(z1, p.z());
-        }
-        return new Vec3(0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1));
-    }
-
-    private static double[] aabb(Collection<Vec3> pts) {
-        double x0 = 1e18, y0 = 1e18, z0 = 1e18, x1 = -1e18, y1 = -1e18, z1 = -1e18;
-        for (var p : pts) {
-            x0 = Math.min(x0, p.x()); y0 = Math.min(y0, p.y()); z0 = Math.min(z0, p.z());
-            x1 = Math.max(x1, p.x()); y1 = Math.max(y1, p.y()); z1 = Math.max(z1, p.z());
-        }
-        return new double[]{x0, y0, z0, x1, y1, z1};
-    }
-
-    private static double pointToBoxDist(Vec3 p, double[] b) {
-        double dx = Math.max(0.0, Math.max(b[0] - p.x(), p.x() - b[3]));
-        double dy = Math.max(0.0, Math.max(b[1] - p.y(), p.y() - b[4]));
-        double dz = Math.max(0.0, Math.max(b[2] - p.z(), p.z() - b[5]));
-        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+            RootTransferMode.ROTATION_AND_VISUAL_OFFSET, "", "", "",
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of());
     }
 
     private static boolean hasDirectSkin(Mesh mesh, String jointId) {
@@ -178,32 +190,90 @@ public final class CommonBodyRigBuilder {
         return faces;
     }
 
+    private static double pointToBoxDist(Vec3 p, double[] b) {
+        double dx = Math.max(0.0, Math.max(b[0] - p.x(), p.x() - b[3]));
+        double dy = Math.max(0.0, Math.max(b[1] - p.y(), p.y() - b[4]));
+        double dz = Math.max(0.0, Math.max(b[2] - p.z(), p.z() - b[5]));
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static double rotDistance(AffineTransform a, AffineTransform b) {
+        double dx = a.columnX().subtract(b.columnX()).length();
+        double dy = a.columnY().subtract(b.columnY()).length();
+        double dz = a.columnZ().subtract(b.columnZ()).length();
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Drives the reconstructed common rig in parent-first kinematic order:
+     * 1. Management root stays anchored at its bind transform (entity frame).
+     * 2. Visual MOTION_ROOT_ID receives sourceMotionRoot rotation (and optional
+     *    unscaled visual translation delta).
+     * 3. Every mapped joint and virtual hinge uses its source joint's proper
+     *    polar-extracted world rotation and inherits its reconstructed parent's
+     *    exact posed anchor position (preserving bind lengths to ~1e-16).
+     */
+    public static Pose retargetPose(
+        Rig commonRig, Rig refRig, Pose sourcePose,
+        String sourceMotionRoot, String managementRoot,
+        Map<String, String> targetToProx, Map<String, String> targetToDist,
+        Map<String, String> virtualDistId, RootTransferMode rootMode
+    ) {
+        var distToSource = new HashMap<String, String>();
+        for (var e : virtualDistId.entrySet()) {
+            distToSource.put(e.getValue(), targetToDist.get(e.getKey()));
+        }
+
+        var model = new LinkedHashMap<>(commonRig.modelBind());
+        for (String jid : commonRig.parentFirst()) {
+            if (jid.equals(managementRoot)) {
+                model.put(jid, commonRig.modelBind().get(jid));
+                continue;
+            }
+            var bindJ = commonRig.modelBind().get(jid);
+            String par = commonRig.byId().get(jid).parentId().orElseThrow();
+            var localT = commonRig.byId().get(jid).localBind().translation();
+            Vec3 center = model.get(par).transformPoint(localT);
+
+            if (jid.equals(MOTION_ROOT_ID)) {
+                var rMot = sourcePose.model().get(sourceMotionRoot).multiply(refRig.inverseModelBind().get(sourceMotionRoot));
+                var rMat = AffineBindMotion.factor(rMot).rotation().rotationMatrix();
+                var rot = rMat.multiply(bindJ);
+                Vec3 trans = center;
+                if (rootMode == RootTransferMode.ROTATION_AND_VISUAL_OFFSET) {
+                    Vec3 srcBindP = refRig.modelBind().get(sourceMotionRoot).translation();
+                    Vec3 srcCurP = sourcePose.model().get(sourceMotionRoot).translation();
+                    // Unscaled visual delta: never blindly amplified by target/source ratio.
+                    trans = center.add(srcCurP.subtract(srcBindP));
+                }
+                model.put(jid, AffineTransform.fromColumns(rot.columnX(), rot.columnY(), rot.columnZ(), trans));
+                continue;
+            }
+
+            String srcId = targetToProx.get(jid);
+            if (srcId == null) srcId = distToSource.get(jid);
+            if (srcId != null) {
+                var mot = sourcePose.model().get(srcId).multiply(refRig.inverseModelBind().get(srcId));
+                var rMat = AffineBindMotion.factor(mot).rotation().rotationMatrix();
+                var rot = rMat.multiply(bindJ);
+                model.put(jid, AffineTransform.fromColumns(rot.columnX(), rot.columnY(), rot.columnZ(), center));
+            } else {
+                // Unmapped nested accessory or passive joint: rigidly follow reconstructed parent.
+                var full = model.get(par).multiply(commonRig.byId().get(jid).localBind());
+                model.put(jid, full);
+            }
+        }
+        return Pose.fromModel(commonRig, model);
+    }
+
     public static Pose retargetPose(
         Rig commonRig, Rig refRig, Pose sourcePose,
         Map<String, String> targetToProx, Map<String, String> targetToDist, Map<String, String> virtualDistId
     ) {
-        var model = new LinkedHashMap<>(commonRig.modelBind());
-        for (var entry : targetToProx.entrySet()) {
-            String tJoint = entry.getKey();
-            String sJoint = entry.getValue();
-            var mot = sourcePose.model().get(sJoint).multiply(refRig.inverseModelBind().get(sJoint));
-            var rMat = AffineBindMotion.factor(mot).rotation().rotationMatrix();
-            var rot = rMat.multiply(commonRig.modelBind().get(tJoint));
-            String par = commonRig.byId().get(tJoint).parentId().orElseThrow();
-            Vec3 center = model.get(par).transformPoint(commonRig.byId().get(tJoint).localBind().translation());
-            model.put(tJoint, AffineTransform.fromColumns(rot.columnX(), rot.columnY(), rot.columnZ(), center));
-        }
-        for (var entry : virtualDistId.entrySet()) {
-            String tJoint = entry.getKey();
-            String vid = entry.getValue();
-            String sDist = targetToDist.get(tJoint);
-            var mot = sourcePose.model().get(sDist).multiply(refRig.inverseModelBind().get(sDist));
-            var rMat = AffineBindMotion.factor(mot).rotation().rotationMatrix();
-            var rot = rMat.multiply(commonRig.modelBind().get(vid));
-            Vec3 center = model.get(tJoint).transformPoint(commonRig.byId().get(vid).localBind().translation());
-            model.put(vid, AffineTransform.fromColumns(rot.columnX(), rot.columnY(), rot.columnZ(), center));
-        }
-        return Pose.fromModel(commonRig, model);
+        String mgmt = commonRig.parentFirst().get(0);
+        String srcRoot = refRig.parentFirst().get(0);
+        return retargetPose(commonRig, refRig, sourcePose, srcRoot, mgmt,
+            targetToProx, targetToDist, virtualDistId, RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
     }
 
     public static Result build(
@@ -211,17 +281,9 @@ public final class CommonBodyRigBuilder {
         BodyRegionMatcher.Result matchResult,
         List<ActionInput> actions
     ) {
-        return build(target, matchResult, actions, MeshRebuildStrategy.SOCKETED_RIGID_HINGE);
+        return buildArtifact(target, matchResult, actions,
+            MeshRebuildStrategy.SOCKETED_RIGID_HINGE, RootTransferMode.ROTATION_AND_VISUAL_OFFSET).result();
     }
-
-    public record RebuiltArtifact(
-        Result result,
-        Rig commonRig,
-        Mesh commonMesh,
-        Map<String, String> targetToProx,
-        Map<String, String> targetToDist,
-        Map<String, String> virtualDistId
-    ) {}
 
     public static Result build(
         ModelSnapshot target,
@@ -229,7 +291,7 @@ public final class CommonBodyRigBuilder {
         List<ActionInput> actions,
         MeshRebuildStrategy strategy
     ) {
-        return buildArtifact(target, matchResult, actions, strategy).result();
+        return buildArtifact(target, matchResult, actions, strategy, RootTransferMode.ROTATION_AND_VISUAL_OFFSET).result();
     }
 
     public static RebuiltArtifact buildArtifact(
@@ -238,15 +300,25 @@ public final class CommonBodyRigBuilder {
         List<ActionInput> actions,
         MeshRebuildStrategy strategy
     ) {
+        return buildArtifact(target, matchResult, actions, strategy, RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+    }
+
+    public static RebuiltArtifact buildArtifact(
+        ModelSnapshot target,
+        BodyRegionMatcher.Result matchResult,
+        List<ActionInput> actions,
+        MeshRebuildStrategy strategy,
+        RootTransferMode rootMode
+    ) {
         try {
             if (strategy != MeshRebuildStrategy.SOCKETED_RIGID_HINGE) {
-                return new RebuiltArtifact(pending("unsupported rebuild strategy: " + strategy), null, null, Map.of(), Map.of(), Map.of());
+                return new RebuiltArtifact(pending("unsupported rebuild strategy: " + strategy), null, null, "", "", Map.of(), Map.of(), Map.of());
             }
             if (!"FULL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state())) {
-                return new RebuiltArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, Map.of(), Map.of(), Map.of());
+                return new RebuiltArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", "", Map.of(), Map.of(), Map.of());
             }
             if (target.mesh().value().isEmpty() || actions.isEmpty()) {
-                return new RebuiltArtifact(pending("missing target mesh or actions"), null, null, Map.of(), Map.of(), Map.of());
+                return new RebuiltArtifact(pending("missing target mesh or actions"), null, null, "", "", Map.of(), Map.of(), Map.of());
             }
             var tm = target.mesh().value().orElseThrow();
             var tr = tm.rig();
@@ -257,17 +329,24 @@ public final class CommonBodyRigBuilder {
 
             for (var a : actions) {
                 if (!SnapshotFingerprint.rigOf(a.source().rig()).equals(refRigFp)) {
-                    return new RebuiltArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, Map.of(), Map.of(), Map.of());
+                    return new RebuiltArtifact(pending("inconsistent source rig fingerprint in action: " + a.actionName()), null, null, "", "", Map.of(), Map.of(), Map.of());
                 }
-                if (a.samples().isEmpty()) return new RebuiltArtifact(pending("empty samples in action: " + a.actionName()), null, null, Map.of(), Map.of(), Map.of());
+                if (a.samples().isEmpty()) {
+                    return new RebuiltArtifact(pending("empty samples in action: " + a.actionName()), null, null, "", "", Map.of(), Map.of(), Map.of());
+                }
             }
 
             var ev = new Evidence(Evidence.Origin.VIRTUAL, "efpi:common-3action-body",
-                "shared 3-action full-body diagnostic rig; socketed hinges; not admitted");
+                "shared 3-action full-body diagnostic rig; source-derived hierarchy + visual motion root + socketed hinges; not admitted");
+
+            // Identify target management root (first root joint) and source motion root (first root joint).
+            String managementRoot = tr.parentFirst().get(0);
+            String sourceMotionRoot = refRig.parentFirst().get(0);
 
             // Map each matched target joint to its host-source joint (promoting 2-segment pairs only on elongated solids).
             var targetToProx = new LinkedHashMap<String, String>();
             var targetToDist = new LinkedHashMap<String, String>();
+            var srcToTarget = new LinkedHashMap<String, String>();
             var hostOfNested = new LinkedHashMap<String, String>();
             var partById = new LinkedHashMap<String, BodyRegionMatcher.TargetPart>();
             for (var tp : matchResult.targetParts()) {
@@ -283,14 +362,15 @@ public final class CommonBodyRigBuilder {
                 var sz = tp.max().subtract(tp.min());
                 double cross = Math.max(sz.x(), sz.z());
                 boolean elongated = cross > EPS && (sz.y() / cross) > 1.8;
-                // If matched joint is a leaf/distal segment under a skinned limb parent on an elongated solid, promote pair.
                 if (elongated && !par.isEmpty() && hasDirectSkin(refMesh, par)
                     && refRig.children().get(par).size() <= 3
                     && refRig.byId().get(par).parentId().isPresent()) {
                     targetToProx.put(m.targetJoint(), par);
                     targetToDist.put(m.targetJoint(), srcJoint);
+                    srcToTarget.put(par, m.targetJoint());
                 } else {
                     targetToProx.put(m.targetJoint(), srcJoint);
+                    srcToTarget.put(srcJoint, m.targetJoint());
                 }
             }
 
@@ -304,11 +384,70 @@ public final class CommonBodyRigBuilder {
                 });
             }
 
-            // Build single shared Rig adding one virtual distal joint per articulated 2-segment limb.
-            var joints = new ArrayList<>(tr.joints());
-            var globals = new LinkedHashMap<>(tr.modelBind());
+            // Reconstruct generic kinematic parent pointers purely from the source rig's tree:
+            // walk up source ancestors until hitting another mapped target joint; otherwise attach to MOTION_ROOT_ID.
+            var newParent = new LinkedHashMap<String, Optional<String>>();
+            int reparented = 0;
+            for (var j : tr.joints()) {
+                String jid = j.id();
+                if (jid.equals(managementRoot)) {
+                    newParent.put(jid, Optional.empty());
+                    continue;
+                }
+                if (hostOfNested.containsKey(jid)) {
+                    String host = hostOfNested.get(jid);
+                    newParent.put(jid, Optional.of(host));
+                    if (!Objects.equals(j.parentId().orElse(""), host)) reparented++;
+                    continue;
+                }
+                String srcProx = targetToProx.get(jid);
+                if (srcProx != null) {
+                    String chosen = MOTION_ROOT_ID;
+                    String walk = refRig.byId().get(srcProx).parentId().orElse(null);
+                    while (walk != null) {
+                        if (srcToTarget.containsKey(walk) && !srcToTarget.get(walk).equals(jid)) {
+                            chosen = srcToTarget.get(walk);
+                            break;
+                        }
+                        walk = refRig.byId().get(walk).parentId().orElse(null);
+                    }
+                    newParent.put(jid, Optional.of(chosen));
+                    if (!Objects.equals(j.parentId().orElse(""), chosen)) reparented++;
+                } else {
+                    newParent.put(jid, j.parentId());
+                }
+            }
+
+            // Build single shared Rig preserving EVERY original joint's exact modelBind transform.
+            var modelBinds = new LinkedHashMap<String, AffineTransform>(tr.modelBind());
+            // Place MOTION_ROOT_ID at source motion root's bind pivot (pure translation, identity basis), under managementRoot.
+            Vec3 srcRootPos = refRig.modelBind().get(sourceMotionRoot).translation();
+            var motionRootGlobal = AffineTransform.translation(srcRootPos);
+            modelBinds.put(MOTION_ROOT_ID, motionRootGlobal);
+
+            var joints = new ArrayList<Rig.Joint>();
+            var mgmtGlobal = modelBinds.get(managementRoot);
+            joints.add(new Rig.Joint(managementRoot, tr.byId().get(managementRoot).name(), Optional.empty(),
+                Rig.Role.JOINT, tr.byId().get(managementRoot).localBind(),
+                tr.byId().get(managementRoot).pivot(), tr.byId().get(managementRoot).evidence()));
+
+            var motionRootLocal = mgmtGlobal.inverse().multiply(motionRootGlobal);
+            joints.add(new Rig.Joint(MOTION_ROOT_ID, "motion_root", Optional.of(managementRoot),
+                Rig.Role.JOINT, motionRootLocal,
+                Evidence.Observation.present(motionRootLocal.translation(), ev), ev));
+
+            for (var j : tr.joints()) {
+                if (j.id().equals(managementRoot)) continue;
+                var pOpt = newParent.get(j.id());
+                var parBind = modelBinds.get(pOpt.orElseThrow());
+                var localBind = parBind.inverse().multiply(modelBinds.get(j.id()));
+                joints.add(new Rig.Joint(j.id(), j.name(), pOpt, j.role(), localBind,
+                    Evidence.Observation.present(localBind.translation(), ev), j.evidence()));
+            }
+
+            // Add one virtual distal hinge joint per elongated 2-segment limb.
             var virtualDistId = new LinkedHashMap<String, String>();
-            int virtualCount = 0;
+            int virtualCount = 1; // includes MOTION_ROOT_ID
             for (var entry : targetToDist.entrySet()) {
                 String tJoint = entry.getKey();
                 String sDist = entry.getValue();
@@ -316,11 +455,11 @@ public final class CommonBodyRigBuilder {
                 Vec3 pivot = new Vec3(0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5]));
                 var rMat = AffineBindMotion.factor(refRig.modelBind().get(sDist)).rotation().rotationMatrix();
                 var vGlobal = AffineTransform.fromColumns(rMat.columnX(), rMat.columnY(), rMat.columnZ(), pivot);
-                var vLocal = globals.get(tJoint).inverse().multiply(vGlobal);
+                var vLocal = modelBinds.get(tJoint).inverse().multiply(vGlobal);
                 String vid = "efpi:common-hinge/" + tJoint;
                 joints.add(new Rig.Joint(vid, "", Optional.of(tJoint), Rig.Role.JOINT, vLocal,
                     Evidence.Observation.present(vLocal.translation(), ev), ev));
-                globals.put(vid, vGlobal);
+                modelBinds.put(vid, vGlobal);
                 virtualDistId.put(tJoint, vid);
                 virtualCount++;
             }
@@ -329,11 +468,10 @@ public final class CommonBodyRigBuilder {
             // Build single shared Mesh with watertight capped socket overlap on every articulated limb.
             var newVs = new ArrayList<Mesh.Vertex>();
             var newFs = new ArrayList<Mesh.Face>();
-            int[] attrCounts = new int[3]; // [uv, color, material/textureLayer]
+            int[] attrCounts = new int[3];
             int nestedAttached = 0, socketedLimbs = 0;
 
             var emittedTargets = new HashSet<String>();
-            // Emit socketed 2-segment limbs first.
             for (var entry : virtualDistId.entrySet()) {
                 String tJoint = entry.getKey();
                 String vid = entry.getValue();
@@ -349,7 +487,6 @@ public final class CommonBodyRigBuilder {
                 emittedTargets.add(tJoint);
                 socketedLimbs++;
             }
-            // Emit remaining matched primary solids and nested accessories rigidly bound to their host joint.
             for (var tp : matchResult.targetParts()) {
                 if (tp.kind() == BodyRegionMatcher.PartKind.EMPTY || emittedTargets.contains(tp.jointId())) continue;
                 String skinOwner = hostOfNested.getOrDefault(tp.jointId(), tp.jointId());
@@ -380,23 +517,58 @@ public final class CommonBodyRigBuilder {
             var reports = new ArrayList<ActionReport>(actions.size());
             for (var action : actions) {
                 double maxDisp = 0.0, maxLenDrift = 0.0, maxWeightErr = 0.0, maxGap = 0.0;
+                double maxRootOrientErr = 0.0, maxRootTrans = 0.0, maxConnDrift = 0.0;
                 int inverted = 0;
+
+                // Track every non-root kinematic connection edge.
+                var edgeMaxDrift = new LinkedHashMap<String, Double>();
+                var edgeBindDist = new LinkedHashMap<String, Double>();
+                for (var j : commonRig.joints()) {
+                    if (j.parentId().isEmpty()) continue;
+                    String p = j.parentId().get();
+                    double bd = commonRig.modelBind().get(j.id()).translation()
+                        .subtract(commonRig.modelBind().get(p).translation()).length();
+                    String key = p + "->" + j.id();
+                    edgeBindDist.put(key, bd);
+                    edgeMaxDrift.put(key, 0.0);
+                }
+
                 for (var s : action.samples()) {
-                    var pose = retargetPose(commonRig, refRig, s.pose(), targetToProx, targetToDist, virtualDistId);
+                    var pose = retargetPose(commonRig, refRig, s.pose(), sourceMotionRoot, managementRoot,
+                        targetToProx, targetToDist, virtualDistId, rootMode);
                     var model = pose.model();
-                    for (var entry : virtualDistId.entrySet()) {
-                        String tJoint = entry.getKey();
-                        String vid = entry.getValue();
-                        double bindLen = commonRig.modelBind().get(vid).translation().subtract(commonRig.modelBind().get(tJoint).translation()).length();
-                        double curLen = model.get(vid).translation().subtract(model.get(tJoint).translation()).length();
-                        maxLenDrift = Math.max(maxLenDrift, Math.abs(curLen - bindLen));
+
+                    // Root fidelity check.
+                    var srcRootMot = s.pose().model().get(sourceMotionRoot).multiply(refRig.inverseModelBind().get(sourceMotionRoot));
+                    var expectedRootRot = AffineBindMotion.factor(srcRootMot).rotation().rotationMatrix();
+                    var actualRootRot = model.get(MOTION_ROOT_ID).multiply(commonRig.inverseModelBind().get(MOTION_ROOT_ID));
+                    maxRootOrientErr = Math.max(maxRootOrientErr, rotDistance(expectedRootRot, actualRootRot));
+                    maxRootTrans = Math.max(maxRootTrans,
+                        model.get(MOTION_ROOT_ID).translation().subtract(commonRig.modelBind().get(MOTION_ROOT_ID).translation()).length());
+
+                    // Inter-region connectivity check for EVERY internal body parent->child edge
+                    // (managementRoot -> MOTION_ROOT_ID carries intentional visual root offset, tracked separately).
+                    for (var j : commonRig.joints()) {
+                        if (j.parentId().isEmpty()) continue;
+                        String p = j.parentId().get();
+                        String key = p + "->" + j.id();
+                        if (j.id().equals(MOTION_ROOT_ID) && p.equals(managementRoot)) continue;
+                        double cur = model.get(j.id()).translation().subtract(model.get(p).translation()).length();
+                        double drift = Math.abs(cur - edgeBindDist.get(key));
+                        edgeMaxDrift.put(key, Math.max(edgeMaxDrift.get(key), drift));
+                        maxConnDrift = Math.max(maxConnDrift, drift);
+                        if (virtualDistId.containsValue(j.id())) {
+                            maxLenDrift = Math.max(maxLenDrift, drift);
+                        }
                     }
+
                     var deformed = CpuSkinner.deform(commonMesh, pose);
                     maxWeightErr = Math.max(maxWeightErr, deformed.maxRawWeightError());
                     for (int i = 0; i < newVs.size(); i++) {
                         maxDisp = Math.max(maxDisp, deformed.vertices().get(i).position().subtract(newVs.get(i).position()).length());
                     }
-                    // Check every socketed limb's outer face normals and hinge gap under motion.
+
+                    // Socket hinge gap check.
                     for (var entry : virtualDistId.entrySet()) {
                         String tJoint = entry.getKey();
                         String vid = entry.getValue();
@@ -418,7 +590,7 @@ public final class CommonBodyRigBuilder {
                             }
                         }
                     }
-                    // Check triangle orientation consistency (all quads remain non-degenerate and non-inverted in local frame).
+
                     for (var f : newFs) {
                         var ix = f.indices();
                         Vec3 a = deformed.vertices().get(ix.get(0)).position();
@@ -427,19 +599,28 @@ public final class CommonBodyRigBuilder {
                         if (b.subtract(a).cross(c.subtract(a)).length() <= EPS) inverted++;
                     }
                 }
+
+                var connEdges = new ArrayList<ConnectionEdge>();
+                for (var e : edgeBindDist.entrySet()) {
+                    int arrow = e.getKey().indexOf("->");
+                    connEdges.add(new ConnectionEdge(
+                        e.getKey().substring(0, arrow), e.getKey().substring(arrow + 2),
+                        e.getValue(), edgeMaxDrift.get(e.getKey())));
+                }
                 reports.add(new ActionReport(action.actionName(), action.samples().size(),
-                    maxDisp, maxLenDrift, maxWeightErr, maxGap, inverted));
+                    maxDisp, maxLenDrift, maxWeightErr, maxGap, inverted,
+                    maxRootOrientErr, maxRootTrans, maxConnDrift, connEdges));
             }
 
             var res = new Result("COMMON_3ACTION_BODY_DIAGNOSTIC_PENDING",
-                "single shared rig/mesh/weights verified on CPU skinning across all actions; socket overlap applied; not admitted",
-                strategy, rigFp, meshFp, tr.joints().size(), virtualCount, commonRig.joints().size(),
+                "single shared rig/mesh/weights with source-derived hierarchy and visual motion root verified across all actions; not admitted",
+                strategy, rootMode, sourceMotionRoot, rigFp, meshFp, tr.joints().size(), virtualCount, commonRig.joints().size(),
                 newVs.size(), newFs.size(), attrCounts[0], attrCounts[1], attrCounts[2],
-                nestedAttached, socketedLimbs, bindPosErr, bindNormErr, reports);
-            return new RebuiltArtifact(res, commonRig, commonMesh,
+                nestedAttached, socketedLimbs, reparented, bindPosErr, bindNormErr, reports);
+            return new RebuiltArtifact(res, commonRig, commonMesh, sourceMotionRoot, managementRoot,
                 Map.copyOf(targetToProx), Map.copyOf(targetToDist), Map.copyOf(virtualDistId));
         } catch (IllegalArgumentException | ArithmeticException | NoSuchElementException ex) {
-            return new RebuiltArtifact(pending("common body rig refusal: " + ex.getMessage()), null, null, Map.of(), Map.of(), Map.of());
+            return new RebuiltArtifact(pending("common body rig refusal: " + ex.getMessage()), null, null, "", "", Map.of(), Map.of(), Map.of());
         }
     }
 }
