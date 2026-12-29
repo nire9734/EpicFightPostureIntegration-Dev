@@ -15,6 +15,15 @@ import java.util.*;
  * Output MUST remain under .efpi-local/ (third-party geometry/pose/texture data is local-only).
  */
 public final class PreviewExporter {
+    private static boolean isAnc(Rig rig, String maybeAnc, String joint) {
+        var cur = rig.byId().get(joint).parentId();
+        while (cur.isPresent()) {
+            if (cur.get().equals(maybeAnc)) return true;
+            cur = rig.byId().get(cur.get()).parentId();
+        }
+        return false;
+    }
+
     private static String esc(String s) {
         return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
     }
@@ -196,7 +205,9 @@ public final class PreviewExporter {
                 Map.entry("enderman", "enderman.png"),
                 Map.entry("iron_golem", "iron_golem.png"),
                 Map.entry("vex", "vex.png"),
-                Map.entry("spider", "spider.png")
+                Map.entry("spider", "spider.png"),
+                Map.entry("dragon", "ender_dragon.png"),
+                Map.entry("wither", "wither.png")
             )) {
                 String rName = entry.getKey();
                 Path rp = srcDir.resolve("ref_" + rName + ".efpireplay");
@@ -210,16 +221,25 @@ public final class PreviewExporter {
             }
         }
 
-        // Load all 6 target mobs.
+        // Load all 11 target mobs (6 existing + Dragon, Wither, Cataclysm Ignis/Maledictus/Scylla).
         var targets = new LinkedHashMap<String, ModelSnapshot>();
         targets.put("zombie", zombie);
         Path mobsDir = denseDir.resolve("mobs");
         if (Files.isDirectory(mobsDir)) {
-            for (String mName : List.of("skeleton", "enderman", "iron_golem", "vex", "spider")) {
+            for (String mName : List.of("skeleton", "enderman", "iron_golem", "vex", "spider", "wither")) {
                 Path mpPosed = mobsDir.resolve("minecraft_" + mName + "_posed.efpireplay");
                 Path mp = (mName.equals("spider") && Files.isRegularFile(mpPosed))
                     ? mpPosed : mobsDir.resolve("minecraft_" + mName + ".efpireplay");
                 if (Files.isRegularFile(mp)) targets.put(mName, LocalReplay.read(mp).target());
+            }
+            Path dp = mobsDir.resolve("minecraft_ender_dragon.efpireplay");
+            if (Files.isRegularFile(dp)) {
+                targets.put("ender_dragon", dev.nire9734.epicfightposture.compat.humanoid.client.EnderDragonProceduralSnapshotProvider
+                    .expand(LocalReplay.read(dp).target()));
+            }
+            for (String cName : List.of("ignis", "maledictus", "scylla")) {
+                Path cp = mobsDir.resolve("cataclysm_" + cName + ".efpireplay");
+                if (Files.isRegularFile(cp)) targets.put(cName, LocalReplay.read(cp).target());
             }
         }
 
@@ -240,7 +260,8 @@ public final class PreviewExporter {
         // Emit textures map.
         json.append("\"tex\":{");
         int ti = 0;
-        for (String fn : List.of("biped_source.png", "zombie.png", "skeleton.png", "enderman.png", "iron_golem.png", "vex.png", "spider.png")) {
+        for (String fn : List.of("biped_source.png", "zombie.png", "skeleton.png", "enderman.png", "iron_golem.png", "vex.png", "spider.png",
+            "ender_dragon.png", "wither.png", "ignis.png", "maledictus.png", "scylla.png")) {
             if (ti++ > 0) json.append(',');
             json.append('"').append(esc(fn)).append("\":\"").append(loadTexDataUri(texDir, fn)).append('"');
         }
@@ -316,21 +337,88 @@ public final class PreviewExporter {
                 String mapStr = bm.matches().size() + "/" + primCount;
                 json.append('"').append(esc(key)).append("\":{\"matchState\":\"").append(esc(bm.state()))
                     .append("\",\"map\":\"").append(mapStr).append('"');
-                if (!"FULL_BODY_DIAGNOSTIC_PENDING".equals(bm.state())) {
+                var actions = rb.clipInputs.stream()
+                    .map(in -> new CommonBodyRigBuilder.ActionInput(in.label(), in.source(), in.samples())).toList();
+                ReferenceRigFitter.FittedArtifact artB = null;
+                boolean diagOnly = false;
+                String diagNote = "";
+                if ("FULL_BODY_DIAGNOSTIC_PENDING".equals(bm.state())) {
+                    artB = ReferenceRigFitter.fit(target, bm, actions, CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+                } else if ("PARTIAL_BODY_DIAGNOSTIC_PENDING".equals(bm.state())
+                    && ((rb.name.equals("wither") && te.getKey().equals("wither"))
+                        || (rb.name.equals("dragon") && te.getKey().equals("ender_dragon")))) {
+                    artB = ReferenceRigFitter.fitPreservingUnmatched(target, bm, actions, CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+                    diagOnly = true;
+                    diagNote = "PARTIAL_PRESERVED (extra=" + artB.result().preservedExtraParts() + ")";
+                } else if (rb.name.equals("biped")
+                    && (te.getKey().equals("ignis") || te.getKey().equals("maledictus") || te.getKey().equals("scylla"))) {
+                    // Diagnostic preview only (never alters production BodyRegionMatcher admission).
+                    var agg = BodyRegionMatcher.analyzeAggregated(target);
+                    var sRegs = BodyRegionMatcher.extractSourceRegions(rb.source);
+                    var cands = agg.parts().stream()
+                        .filter(p -> p.kind() == BodyRegionMatcher.PartKind.PRIMARY_SOLID
+                                  || p.kind() == BodyRegionMatcher.PartKind.CONFLICTING_VARIANT).toList();
+                    record E(BodyRegionMatcher.SourceRegion s, BodyRegionMatcher.TargetPart t, double c, double cd, double sd) {}
+                    var edges = new ArrayList<E>();
+                    for (var tp : cands) for (var srg : sRegs) {
+                        boolean opp = Math.abs(tp.normCenter().x()) > 0.12 && Math.abs(srg.normCenter().x()) > 0.12 && tp.normCenter().x() * srg.normCenter().x() < 0;
+                        boolean ml = (Math.abs(tp.normCenter().x()) < 0.05 && Math.abs(srg.normCenter().x()) > 0.15)
+                                  || (Math.abs(srg.normCenter().x()) < 0.05 && Math.abs(tp.normCenter().x()) > 0.15);
+                        if (opp || ml) continue;
+                        double cd = tp.normCenter().subtract(srg.normCenter()).length(), sd = tp.normSize().subtract(srg.normSize()).length();
+                        double c = cd + 0.5 * sd;
+                        if (c <= 0.45) edges.add(new E(srg, tp, c, cd, sd));
+                    }
+                    edges.sort(Comparator.comparingDouble(E::c));
+                    var hubs = new HashSet<String>();
+                    for (var srg : sRegs) if (srg.subtreeJoints().size() == 1) hubs.add(srg.rootJoint());
+                    var uT = new HashSet<String>(); var uS = new HashSet<String>();
+                    var ms = new ArrayList<BodyRegionMatcher.MatchPair>();
+                    var tgtRig = target.rig();
+                    for (var e : edges) {
+                        if (uT.contains(e.t.jointId()) || uS.contains(e.s.rootJoint())) continue;
+                        boolean split = false;
+                        for (var pv : ms) {
+                            boolean a1 = isAnc(sr, e.s.rootJoint(), pv.sourceRoot()), a2 = isAnc(sr, pv.sourceRoot(), e.s.rootJoint());
+                            if (!a1 && !a2) continue;
+                            String anc = a1 ? e.s.rootJoint() : pv.sourceRoot();
+                            if (hubs.contains(anc)) continue;
+                            if (!isAnc(tgtRig, e.t.jointId(), pv.targetJoint()) && !isAnc(tgtRig, pv.targetJoint(), e.t.jointId())) { split = true; break; }
+                        }
+                        if (split) continue;
+                        uT.add(e.t.jointId()); uS.add(e.s.rootJoint());
+                        ms.add(new BodyRegionMatcher.MatchPair(e.s.rootJoint(), e.s.distalJoint(), e.t.jointId(), e.c, e.cd, e.sd, true));
+                    }
+                    var allUn = new ArrayList<String>();
+                    var rawParts = BodyRegionMatcher.classifyTarget(target);
+                    var synth = new ArrayList<BodyRegionMatcher.TargetPart>();
+                    for (var tp : rawParts) {
+                        if (tp.kind() != BodyRegionMatcher.PartKind.EMPTY && !uT.contains(tp.jointId())) allUn.add(tp.jointId());
+                        synth.add(new BodyRegionMatcher.TargetPart(tp.jointId(), tp.parentId(),
+                            tp.kind() == BodyRegionMatcher.PartKind.EMPTY ? BodyRegionMatcher.PartKind.EMPTY : BodyRegionMatcher.PartKind.PRIMARY_SOLID,
+                            "", tp.faces(), tp.min(), tp.max(), tp.normCenter(), tp.normSize(), tp.maxOverlapRatio(), tp.overlapWith()));
+                    }
+                    var sBm = new BodyRegionMatcher.Result("PARTIAL_BODY_DIAGNOSTIC_PENDING", "diag-only preview",
+                        synth, sRegs, ms, allUn, List.of(), List.of(), (double) ms.size() / Math.max(1, cands.size()));
+                    artB = ReferenceRigFitter.fitPreservingUnmatched(target, sBm, actions, CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+                    diagOnly = true;
+                    diagNote = "DIAG_ONLY aggConf=" + agg.remainingConflicts() + " extra=" + artB.result().preservedExtraParts();
+                } else {
                     heldPairs++;
                     json.append(",\"ok\":false,\"reason\":\"").append(esc(bm.reason())).append("\"}");
                     continue;
                 }
-                var actions = rb.clipInputs.stream()
-                    .map(in -> new CommonBodyRigBuilder.ActionInput(in.label(), in.source(), in.samples())).toList();
-                var artB = ReferenceRigFitter.fit(target, bm, actions, CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
-                if (!"REF_FIT_3ACTION_DIAGNOSTIC_PENDING".equals(artB.result().state())) {
+                boolean fitGood = artB != null && ("REF_FIT_3ACTION_DIAGNOSTIC_PENDING".equals(artB.result().state())
+                    || (diagOnly && "REF_FIT_WITH_PRESERVED_EXTRA_PENDING".equals(artB.result().state())));
+                if (!fitGood) {
                     heldPairs++;
-                    json.append(",\"ok\":false,\"reason\":\"").append(esc(artB.result().reason())).append("\"}");
+                    json.append(",\"ok\":false,\"reason\":\"").append(esc(artB == null ? "null fit" : artB.result().reason())).append("\"}");
                     continue;
                 }
-                okPairs++;
-                json.append(",\"ok\":true,\"jB\":").append(artB.result().fittedJoints())
+                if (!diagOnly) okPairs++;
+                json.append(",\"ok\":true,\"diagOnly\":").append(diagOnly)
+                    .append(",\"diagNote\":\"").append(esc(diagNote))
+                    .append("\",\"jB\":").append(artB.result().fittedJoints())
                     .append(",\"uvB\":\"").append(artB.result().facesWithUv()).append('/').append(artB.result().totalFaces())
                     .append("\",\"mB\":");
                 appendCompactModel(json, artB.fittedRig(), artB.fittedMesh(), Set.of(), artB.sourceMotionRoot());
@@ -351,7 +439,7 @@ public final class PreviewExporter {
                             artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
                             artB.localTransScale(), artB.bindAlignRotations());
                         for (var j : artB.fittedRig().joints()) {
-                            if (j.parentId().isEmpty()) continue;
+                            if (j.parentId().isEmpty() || !sr.byId().containsKey(j.id())) continue;
                             String par = j.parentId().get();
                             Vec3 sLocalCur = sp.model().get(par).inverse().multiply(sp.model().get(j.id())).translation();
                             Vec3 sLocalDelta = sLocalCur.subtract(sr.byId().get(j.id()).localBind().translation());

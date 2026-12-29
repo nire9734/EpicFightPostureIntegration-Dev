@@ -379,8 +379,8 @@ public final class BodyRegionMatcher {
                 boolean isChildOfOther = rig.byId().get(jid).parentId().map(other::equals).orElse(false);
                 boolean isParentOfOther = rig.byId().get(other).parentId().map(jid::equals).orElse(false);
                 if ((ob.encloses(b, 0.05) && oVol > vol * 1.05)
-                    || (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && ratioMin >= NESTED_OVERLAP_MIN)) {
-                    if (b.encloses(ob, 0.05) && vol > oVol * 1.05) {
+                    || (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && !isParentOfOther && ratioMin >= NESTED_OVERLAP_MIN)) {
+                    if (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && !isParentOfOther && ratioMin >= NESTED_OVERLAP_MIN) {
                         kind = PartKind.NESTED_ACCESSORY;
                         host = other;
                     }
@@ -390,6 +390,10 @@ public final class BodyRegionMatcher {
                 } else if ((isChildOfOther || isParentOfOther) && ratioMin < 0.35) {
                     // Small direct parent-child socket overlap (e.g. articulated arm/leg attached to torso),
                     // NOT a competing sibling visibility variant (Illusioner arms/robe, Silverfish layers).
+                    continue;
+                } else if (isParentOfOther && oVol < vol * 0.25 && rig.children().get(other).isEmpty()) {
+                    // Small hinged leaf sub-part tucked inside a larger multi-cube anatomical parent
+                    // (e.g. jaw inside a dragon snout), NOT an overlapping visibility variant (Illusioner hat~head).
                     continue;
                 } else if (ratioMin < 0.20
                     && Math.abs(oa.axes[0].dot(oob.axes[0])) < 0.96
@@ -615,11 +619,15 @@ public final class BodyRegionMatcher {
                 boolean isChildOfOther = rig.byId().get(jid).parentId().map(other::equals).orElse(false);
                 boolean isParentOfOther = rig.byId().get(other).parentId().map(jid::equals).orElse(false);
                 if ((ob.encloses(b, 0.05) && oVol > vol * 1.05)
-                    || (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && ratioMin >= NESTED_OVERLAP_MIN)) {
-                    if (b.encloses(ob, 0.05) && vol > oVol * 1.05) { kind = PartKind.NESTED_ACCESSORY; host = other; }
+                    || (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && !isParentOfOther && ratioMin >= NESTED_OVERLAP_MIN)) {
+                    if (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && !isParentOfOther && ratioMin >= NESTED_OVERLAP_MIN) {
+                        kind = PartKind.NESTED_ACCESSORY; host = other;
+                    }
                 } else if (isChildOfOther && ratioSelf >= 0.35 && ratioSelf < NESTED_OVERLAP_MIN && vol < oVol * 0.5) {
                     kind = PartKind.NESTED_ACCESSORY; host = other;
                 } else if ((isChildOfOther || isParentOfOther) && ratioMin < 0.35) {
+                    continue;
+                } else if (isParentOfOther && oVol < vol * 0.25 && rig.children().get(other).isEmpty()) {
                     continue;
                 } else if (ratioMin < 0.20
                     && Math.abs(oa.axes[0].dot(oob.axes[0])) < 0.96
