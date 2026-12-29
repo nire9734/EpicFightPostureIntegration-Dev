@@ -359,4 +359,63 @@ class SegmentGraphTest {
         bad.set(2,new SegmentMotion.Sample(2,Pose.bind(t.rig()),0));
         assertEquals("PENDING",RegionPartHinge.inspect(g,chain(g),m,bad).state());
     }
+    @Test void bodyRegionMatcherAndCommonRigBuilderFailClosedAndShareRig(){
+        var s=branchBox(true);var t=widerBox();
+        // Flat direct hub vs solid leaf box refuses forced homology cleanly.
+        var bm=BodyRegionMatcher.match(s,t);
+        assertEquals("NON_HOMOLOGOUS_PENDING",bm.state(),bm.toString());
+        assertEquals("PENDING",CommonBodyRigBuilder.build(t,bm,List.of()).state());
+
+        // Self-match on a complete target snapshot with nested accessory proves common 3-action rig invariants.
+        var ev=new Evidence(Evidence.Origin.AUTHORED,"test","synthetic body");
+        var root=new Rig.Joint("root","",Optional.empty(),Rig.Role.JOINT,AffineTransform.IDENTITY,Evidence.Observation.present(Vec3.ZERO,ev),ev);
+        var torsoJ=new Rig.Joint("torso","",Optional.of("root"),Rig.Role.JOINT,AffineTransform.translation(new Vec3(0,1.0,0)),Evidence.Observation.present(new Vec3(0,1.0,0),ev),ev);
+        var armJ=new Rig.Joint("arm","",Optional.of("root"),Rig.Role.JOINT,AffineTransform.translation(new Vec3(-0.375,1.25,0)),Evidence.Observation.present(new Vec3(-0.375,1.25,0),ev),ev);
+        var armSubJ=new Rig.Joint("arm_dist","",Optional.of("arm"),Rig.Role.JOINT,AffineTransform.translation(new Vec3(0,-0.375,0)),Evidence.Observation.present(new Vec3(0,-0.375,0),ev),ev);
+        var hatJ=new Rig.Joint("hat","",Optional.of("root"),Rig.Role.JOINT,AffineTransform.translation(new Vec3(0,0,0)),Evidence.Observation.present(Vec3.ZERO,ev),ev);
+        var rig=new Rig(List.of(root,torsoJ,armJ,armSubJ,hatJ));
+        var vs=new ArrayList<Mesh.Vertex>();var fs=new ArrayList<Mesh.Face>();
+        double[][] boxes={
+            {-0.25,0.75,-0.125, 0.25,1.50,0.125},   // torso
+            {-0.53,0.75,-0.125,-0.28,1.50,0.125},   // arm (elongated 3:1, separated from hat)
+            {-0.28,0.72,-0.155, 0.28,1.53,0.155}    // hat (nested accessory enclosing torso)
+        };
+        String[] owners={"torso","arm","hat"};
+        int[][] qidx={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
+        for(int bi=0;bi<3;bi++){
+            double[] b=boxes[bi];
+            Vec3[] c={new Vec3(b[0],b[1],b[2]),new Vec3(b[3],b[1],b[2]),new Vec3(b[3],b[4],b[2]),new Vec3(b[0],b[4],b[2]),
+                      new Vec3(b[0],b[1],b[5]),new Vec3(b[3],b[1],b[5]),new Vec3(b[3],b[4],b[5]),new Vec3(b[0],b[4],b[5])};
+            var skin=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence(owners[bi],1.0)),ev);
+            for(var q:qidx){
+                var idx=new ArrayList<Integer>();
+                for(int k:q){idx.add(vs.size());vs.add(new Mesh.Vertex(c[k],Evidence.Observation.present(new Vec3(0,0,1),ev),Evidence.Observation.absent(ev),Evidence.Observation.absent(ev),skin,ev));}
+                fs.add(new Mesh.Face(idx,Evidence.Observation.present(owners[bi],ev),Evidence.Observation.absent(ev),Evidence.Observation.absent(ev),ev));
+            }
+        }
+        var snap=new ModelSnapshot("test","synth-body",Evidence.Observation.absent(ev),1,Evidence.Observation.absent(ev),rig,Evidence.Observation.present(new Mesh(rig,vs,fs,ev),ev),ev);
+        var bm2=BodyRegionMatcher.match(snap,snap);
+        assertEquals("FULL_BODY_DIAGNOSTIC_PENDING",bm2.state(),bm2.toString());
+        assertEquals(List.of("hat"),bm2.nestedAccessories());
+        var local1=new LinkedHashMap<>(Pose.bind(rig).local());
+        local1.put("arm",armJ.localBind().multiply(new Quaternion(Math.sin(0.25),0,0,Math.cos(0.25)).rotationMatrix()));
+        var samples=List.of(new SegmentMotion.Sample(0,Pose.bind(rig),0),new SegmentMotion.Sample(1,new Pose(rig,local1),0));
+        var built=CommonBodyRigBuilder.build(snap,bm2,List.of(
+            new CommonBodyRigBuilder.ActionInput("GUARD_BREAK",snap,samples),
+            new CommonBodyRigBuilder.ActionInput("EXECUTION",snap,samples),
+            new CommonBodyRigBuilder.ActionInput("ASSASSINATION",snap,samples)));
+        assertEquals("COMMON_3ACTION_BODY_DIAGNOSTIC_PENDING",built.state(),built.toString());
+        assertEquals(3,built.actionReports().size());
+        assertEquals(1,built.nestedAttached());
+        assertEquals(0,built.bindPositionError(),1e-12);
+        assertEquals(0,built.bindNormalError(),1e-12);
+        for(var ar:built.actionReports()){
+            assertEquals(0,ar.invertedNormals());
+            assertEquals(0,ar.maxJointLengthDrift(),1e-12);
+            assertEquals(0,ar.maxRawWeightError(),1e-12);
+            assertTrue(ar.maxVertexDisplacement()>0.05);
+        }
+        // Empty action list must fail closed.
+        assertEquals("PENDING",CommonBodyRigBuilder.build(snap,bm2,List.of()).state());
+    }
 }
