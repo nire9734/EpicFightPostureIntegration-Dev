@@ -270,20 +270,27 @@ public final class BodyRegionMatcher {
                 }
                 if (hasSkin && distal.isEmpty()) distal = ch;
             }
-            // Count child subtrees that contain ANY skinned vertices (handles unskinned passthrough joints
-            // such as shoulder/clavicle pivots above arms). Hubs with >=2 skinned branches use direct vertices
-            // so torso/chest boxes are not inflated to include attached limbs and head.
-            int skinnedBranches = 0;
+            // Count only substantial skinned child branches (>=20 vertices and >=25% of the largest branch)
+            // so minor helper/cap joints (e.g. Elbow_R/Knee_R with ~12-24 verts) do not disguise a limb joint
+            // as a multi-branch torso/pelvis hub.
+            var branchSizes = new ArrayList<Integer>();
+            int maxBranchSize = 0;
             for (String ch : rig.children().get(jid)) {
                 var chSub = subtree(rig, ch);
-                boolean hasSkin = false;
+                int bCount = 0;
                 for (var v : mesh.vertices()) {
                     for (var inf : v.skin().influences()) {
-                        if (inf.weight() > 0 && chSub.contains(inf.jointId())) { hasSkin = true; break; }
+                        if (inf.weight() > 0 && chSub.contains(inf.jointId())) { bCount++; break; }
                     }
-                    if (hasSkin) break;
                 }
-                if (hasSkin) skinnedBranches++;
+                if (bCount > 0) {
+                    branchSizes.add(bCount);
+                    maxBranchSize = Math.max(maxBranchSize, bCount);
+                }
+            }
+            int skinnedBranches = 0;
+            for (int bCount : branchSizes) {
+                if (bCount * 3 >= maxBranchSize) skinnedBranches++;
             }
             var box = skinnedBranches >= 2 ? boxOf(directPts) : boxOf(subPts);
             var joints = skinnedBranches >= 2 ? List.of(jid) : new ArrayList<>(sub);

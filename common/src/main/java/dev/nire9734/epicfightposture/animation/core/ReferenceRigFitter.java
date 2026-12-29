@@ -47,6 +47,7 @@ public final class ReferenceRigFitter {
         int totalVertices,
         int totalFaces,
         int facesWithUv,
+        int unskinnedBoundJoints,
         double bindPositionError,
         double bindNormalError,
         long buildNanos,
@@ -67,7 +68,7 @@ public final class ReferenceRigFitter {
     ) {}
 
     private static Result pending(String reason) {
-        return new Result("PENDING", reason, "", "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, List.of());
+        return new Result("PENDING", reason, "", "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, List.of());
     }
 
     private static double[] aabb(Collection<Vec3> pts) {
@@ -390,11 +391,13 @@ public final class ReferenceRigFitter {
                 String sChild = m.sourceRoot();
                 String sPar = refRig.byId().get(sChild).parentId().orElse("");
                 var list = new ArrayList<String>();
-                // Include unmapped non-root direct parent inside the same target solid (naturally captures
-                // torso waist->chest, upper-arm->forearm, thigh->shin WITHOUT any shape-ratio cutoff!).
+                // Include unmapped non-root direct parent ONLY if it owns direct mesh vertices (never grab
+                // unskinned passthrough clavicle/shoulder pivots, which would leave the proximal half of the
+                // target mesh stuck near rest while only the distal half rotates).
                 if (!sPar.isEmpty() && !sPar.equals(sourceMotionRoot)
                     && !initialSrcMap.containsKey(sPar)
                     && refRig.byId().get(sPar).parentId().isPresent()
+                    && srcJointVertPts.containsKey(sPar)
                     && refRig.children().get(sPar).size() <= 3) {
                     list.add(sPar);
                     srcToTargetPart.put(sPar, tPart);
@@ -521,6 +524,18 @@ public final class ReferenceRigFitter {
             String fittedMeshFp = SnapshotFingerprint.of(new ModelSnapshot(
                 "efpi:reference-fit", target.modelId(), target.variant(), target.generation(),
                 target.sourceFrame(), fittedRig, Evidence.Observation.present(fittedMesh, ev), ev)).mesh();
+
+            // Verify no unskinned source joint (0 direct mesh vertices in source) was bound to fitted mesh vertices.
+            var boundJoints = new HashSet<String>();
+            for (var v : newVs) {
+                for (var inf : v.skin().influences()) {
+                    if (inf.weight() > 0.0) boundJoints.add(inf.jointId());
+                }
+            }
+            int unskinnedBound = 0;
+            for (String jid : boundJoints) {
+                if (!srcJointVertPts.containsKey(jid)) unskinnedBound++;
+            }
 
             // Verify Bind Pose fidelity.
             var bindRes = CpuSkinner.deform(fittedMesh, Pose.bind(fittedRig));
@@ -665,7 +680,7 @@ public final class ReferenceRigFitter {
                     "fitted reference skeleton preserving exact source hierarchy/DOFs and proportional local translations; not admitted",
                     srcRigFp, fittedRigFp, fittedMeshFp, refRig.joints().size(), fittedRig.joints().size(),
                     mappedCount, fittedRig.joints().size() - mappedCount, socketed, nested,
-                    newVs.size(), newFs.size(), attrCounts[0], bindPosErr, bindNormErr, buildNanos, reports),
+                    newVs.size(), newFs.size(), attrCounts[0], unskinnedBound, bindPosErr, bindNormErr, buildNanos, reports),
                 fittedRig, fittedMesh, sourceMotionRoot, localTransScale, Map.copyOf(srcToTargetPart));
         } catch (IllegalArgumentException | ArithmeticException | NoSuchElementException ex) {
             return new FittedArtifact(pending("reference rig fit refusal: " + ex.getMessage()), null, null, "", Vec3.ONE, Map.of());
