@@ -31,6 +31,7 @@ final class ObservationExperiment {
 
     private static final int FRAMES = 32;
     private final Map<String,Set<String>> active = new TreeMap<>();
+    private final Map<String,Vec3[]> idle = new TreeMap<>();
     private final Set<String> conditional = new HashSet<>();
 
     ObservationExperiment(Path path, Rig rig, Set<String> expected) throws IOException {
@@ -54,6 +55,19 @@ final class ObservationExperiment {
         for (var series : data.values()) {
             if (!series.keySet().equals(rig.byId().keySet())) throw new IOException("joint mismatch");
             for (var frames : series.values()) for (var frame : frames) if (frame==null) throw new IOException("partial series");
+        }
+        for (var entry : data.get("neutral").entrySet()) {
+            var samples = entry.getValue();
+            var steps = new Vec3[FRAMES-1];
+            Quaternion last = null;
+            for (int t=0;t<FRAMES;t++) {
+                var q = samples[t].quaternion();
+                var cur = new Quaternion(q[0],q[1],q[2],q[3]);
+                if (t>0 && samples[t-1].enabled && samples[t].enabled)
+                    steps[t-1] = BranchExperiment.step(last,cur);
+                last = cur;
+            }
+            idle.put(entry.getKey(),steps);
         }
         for (var state : data.keySet()) {
             var moved = new TreeSet<String>();
@@ -80,6 +94,8 @@ final class ObservationExperiment {
         var result = new LinkedHashMap<String,List<MatchPair>>();
         var regions = BodyRegionMatcher.extractSourceRegions(source);
         var parts = BodyRegionMatcher.analyzeAggregated(target).parts();
+        var branches = Boolean.getBoolean("efpi.branchExperiment")
+            ? new BranchExperiment(target,idle,active,conditional) : null;
         var look = active.get("look");
         var reference = new HashMap<String,String>();
         for (var p : baseline) reference.put(p.sourceRoot(),p.targetJoint());
@@ -108,6 +124,8 @@ final class ObservationExperiment {
                     target.modelId(),method,hit,reference.size(),missed,toggled,pairs.size());
                 StructureExperiment.log(target.modelId(),method,pairs,source.rig(),target.rig(),aliases,0);
                 result.put(method,pairs);
+                if (branches!=null && signal==Signal.ALL)
+                    branches.compare(source,target,regions,parts,aliases,mode,adjust,reference,result);
                 if (signal==Signal.ALL && mode==StructureExperiment.Mode.SHAPE) {
                     // Keep each evidence vector intact but destroy its relation to target joint identity.
                     var ids = new ArrayList<>(target.rig().parentFirst());

@@ -353,6 +353,7 @@ public final class CataclysmABPreviewExporter {
         }
         String filename = System.getProperty("efpi.observations")==null
             ? "cataclysm_motion_quality.jsonl" : "observation_motion_quality.jsonl";
+        if (System.getProperty("efpi.observations")!=null && Boolean.getBoolean("efpi.branchExperiment")) filename = "branch_motion_quality.jsonl";
         Path report = Path.of(args[0]).toAbsolutePath().resolveSibling(filename);
         Files.createDirectories(report.getParent());
         try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
@@ -503,7 +504,10 @@ public final class CataclysmABPreviewExporter {
                 var alternatives = evidence.compare(bipedSrc,tgt,nameMap,testBMatches);
                 if (qualityOutput != null) {
                     for (var e : alternatives.entrySet()) {
-                        if (!e.getKey().endsWith("_ALL") || e.getValue().size()<2) continue;
+                        boolean selected = Boolean.getBoolean("efpi.branchExperiment")
+                            ? e.getKey().endsWith("_COMBINED") || e.getKey().endsWith("_HOLD")
+                            : e.getKey().endsWith("_ALL");
+                        if (!selected || e.getValue().size()<2) continue;
                         var fit = buildArt(tgt,actions,e.getValue(),sRegs);
                         if (fit.fittedMesh()!=null)
                             trial(qualityOutput,boss+"|"+e.getKey(),tgt,bipedRig,fit,denseClips);
