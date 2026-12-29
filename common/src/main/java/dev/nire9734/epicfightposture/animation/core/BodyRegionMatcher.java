@@ -753,8 +753,9 @@ public final class BodyRegionMatcher {
                     if (!curIsAnc && !prevIsAnc) continue;
                     String anc = curIsAnc ? e.s.rootJoint() : prev.sourceRoot();
                     if (hubJoints.contains(anc)) continue;
-                    boolean tgtAnc = isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
-                        || isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                    boolean tgtAnc = curIsAnc
+                        ? isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
+                        : isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
                     if (!tgtAnc) { chainSplit = true; break; }
                 }
                 if (chainSplit) continue;
@@ -817,6 +818,26 @@ public final class BodyRegionMatcher {
                 pass2Edges.sort(Comparator.comparingDouble(Edge::cost));
                 for (var e : pass2Edges) {
                     if (usedT.contains(e.t.jointId()) || usedS.contains(e.s.rootJoint())) continue;
+                    // Enforce the same directed ancestry invariant in Pass 2 so a proximal limb
+                    // cannot attach to a branch that is unrelated to its matched distal segment.
+                    boolean chainSplit = false;
+                    for (var prev : matches) {
+                        boolean curIsAnc = isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot());
+                        boolean prevIsAnc = isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
+                        if (!curIsAnc && !prevIsAnc) continue;
+                        String anc = curIsAnc ? e.s.rootJoint() : prev.sourceRoot();
+                        if (hubJoints.contains(anc)) continue;
+                        boolean tgtAnc = curIsAnc
+                            ? isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
+                            : isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                        // Allow flattened vanilla siblings sharing an unskinned root (e.g. Wither ribcage & tail).
+                        boolean flatRootSib = tgtRig.byId().get(e.t.jointId()).parentId()
+                            .map(p -> tgtRig.byId().get(p).parentId().isEmpty()
+                                && tgtRig.byId().get(prev.targetJoint()).parentId().map(p::equals).orElse(false))
+                            .orElse(false);
+                        if (!tgtAnc && !flatRootSib) { chainSplit = true; break; }
+                    }
+                    if (chainSplit) continue;
                     usedT.add(e.t.jointId());
                     usedS.add(e.s.rootJoint());
                     matches.add(new MatchPair(e.s.rootJoint(), "", e.t.jointId(), e.cost, e.cDist, e.sDist, true));

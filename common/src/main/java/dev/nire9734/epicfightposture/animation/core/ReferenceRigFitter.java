@@ -514,12 +514,17 @@ public final class ReferenceRigFitter {
                 "fitted reference skeleton preserving exact source hierarchy and DOFs; not admitted");
 
             // Full-body bounding boxes for generic fallback fitting of unmapped/root/helper joints.
+            // Clamp X/Z local translation scales relative to height ratio so huge protruding
+            // weapons/wings/tails can never amplify small authored joint deltas by 10x and rip
+            // limbs off the torso during animation.
             var srcAllBox = aabb(refMesh.vertices().stream().map(Mesh.Vertex::position).toList());
             var tgtAllBox = aabb(tm.vertices().stream().map(Mesh.Vertex::position).toList());
-            Vec3 localTransScale = new Vec3(
-                (srcAllBox[3] - srcAllBox[0]) > EPS ? (tgtAllBox[3] - tgtAllBox[0]) / (srcAllBox[3] - srcAllBox[0]) : 1.0,
-                (srcAllBox[4] - srcAllBox[1]) > EPS ? (tgtAllBox[4] - tgtAllBox[1]) / (srcAllBox[4] - srcAllBox[1]) : 1.0,
-                (srcAllBox[5] - srcAllBox[2]) > EPS ? (tgtAllBox[5] - tgtAllBox[2]) / (srcAllBox[5] - srcAllBox[2]) : 1.0);
+            double rSy = (srcAllBox[4] - srcAllBox[1]) > EPS ? (tgtAllBox[4] - tgtAllBox[1]) / (srcAllBox[4] - srcAllBox[1]) : 1.0;
+            double rSxRaw = (srcAllBox[3] - srcAllBox[0]) > EPS ? (tgtAllBox[3] - tgtAllBox[0]) / (srcAllBox[3] - srcAllBox[0]) : rSy;
+            double rSzRaw = (srcAllBox[5] - srcAllBox[2]) > EPS ? (tgtAllBox[5] - tgtAllBox[2]) / (srcAllBox[5] - srcAllBox[2]) : rSy;
+            double rSx = Math.max(0.5 * rSy, Math.min(1.5 * rSy, rSxRaw));
+            double rSz = Math.max(0.5 * rSy, Math.min(1.5 * rSy, rSzRaw));
+            Vec3 localTransScale = new Vec3(rSx, rSy, rSz);
 
             // Collect target part boxes and nested accessory hosts.
             var partBoxes = new LinkedHashMap<String, double[]>();
