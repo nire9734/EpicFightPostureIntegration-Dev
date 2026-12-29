@@ -1,7 +1,7 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`0b11d1c`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`c49efd4`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合・ヒンジピボット保持・退化面と法線反転の診断分離。
@@ -9,11 +9,12 @@
   - `57b6060`：`Cataclysm` 3体検証・`fitPreservingUnmatched` の複数部位階層保持。
   - `1e475c5`：外れ値耐性 `solidCoreFrame`・読取専用 `ConflictTopology`・`LionfishSnapshotAdapter` 診断改善。
   - `21c1285`：端面ソケット接触判定で `Wither` 競合0。
-  - `ca21875`：`Ignis` 全階層取得成立（53j, 2112v/528f）・Pass 2 残余直接頂点対応で `Wither` 全5可動関節一致。
+  - `ca21875`：`Ignis` 全階層取得成立・Pass 2 残余直接頂点対応で `Wither` 全5可動関節一致。
   - `1d89dd3`：`analyzeAggregated` 非破壊集約（Cataclysm競合 50–67%削減）。
-  - `1998c8d`：`EnderDragonProceduralSnapshotProvider` 正式化・独立回転可動部位の非集約回帰テスト（180/180 pass）。
-  - `84b20f2`：`ReferenceRigFitter` null `partBoxes` ガード修正・`Dragon` 退化面/運動監査・`Cataclysm` 3体×`EF BIPED` 9クリップ完走。
-  - `0b11d1c`：**`Dragon` 頭部/下顎の独立運動回復（`32/36, nested=0, conflicts=0, uv=408/408`）・7×11テクスチャ付きプレビュー拡張（19組再生可能）**。
+  - `1998c8d`：`EnderDragonProceduralSnapshotProvider` 正式化・独立回転可動部位の非集約回帰テスト。
+  - `84b20f2`：`ReferenceRigFitter` null `partBoxes` ガード・`Cataclysm` 3体×`EF BIPED` 9クリップ完走。
+  - `0b11d1c`：`Dragon` 頭部/下顎回復（`32/36, nested=0, conf=0`）・7×11テクスチャ付きプレビュー拡張（19組再生可能）。
+  - `c49efd4`：**3.4.0読取専用参照比較・`localTransScale` 高さ比クランプ・有向 `chainSplit`（Pass 1/2）＋`Wither` 維持（`j=7/6, uv=54/54`）**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
@@ -37,17 +38,19 @@
   - 未対応部位を `tm.rig().parentFirst()` 順に処理し、`ext:<child>` を `ext:<parent>` 配下に接続して内部階層を完全保持（`body -> ext:extra_tail -> ext:extra_tail_tip`）。`core-lab` **179/179 pass**（`bind=0`, `drift=0`, `inv=0`）。
 - **回帰検証**：30組 `PreviewExporter` **`okPairs=14, held=16`** 完全維持。
 
-## 今回実施した `Dragon` 頭部/下顎回復・7×11プレビュー拡張（`0b11d1c`）
-- **1. `Dragon` 頭部・下顎の独立運動回復（`BodyRegionMatcher` 汎用修正2件）**：
-  - 親関節（`!isParentOfOther`）が自身の子（`jaw`）を包含しても `NESTED_ACCESSORY` に誤反転させない条件を追加。
-  - 親内部に収まる小さな蝶番葉子部位（`isParentOfOther && oVol < vol * 0.25 && children.isEmpty()`）を排他バリアント競合から除外（`Illusioner hat≈head`・`Silverfish sibling` は無変更）。
-  - 結果：**`matched=32/36, nested=0, conflicts=0, cov=0.89, j=42/38, uv=408/408, bind=1.8e-15, conn=1.4e-14, inv=0, degen=128`**（`head`/`jaw` ともに独立一致）。
-- **2. 7×11 テクスチャ付き60fpsプレビュー拡張**：`.efpi-local/preview/index.html`（`89.73 MB`, `21,934` frames, 生成 `30.51s`, **`okPairs=14` 厳格維持**, `held=58`）。
-  - 追加テクスチャ（ローカル専用 `.efpi-local/textures/`）：`ender_dragon.png`, `wither.png`, `ignis.png`, `maledictus.png`, `scylla.png`。
-  - ライブ再生 **19組**：既存14組（`FIT_OK`）＋`wither → wither`（`jB=7, uv=54/54`）＋`dragon → ender_dragon`（`jB=42, uv=408/408`）＋`DIAG_ONLY` 3組（`biped → ignis/maledictus/scylla` 各9クリップ）。
-- **3. 回帰**：`core-lab` **180/180 pass**、`Illusioner`（`conf=9`）・`Silverfish`（`conf=1`）・`Wither`（`conf=0`）完全維持。
+## 今回実施した身体分離原因特定・3.4.0参照比較・汎用修正（`c49efd4`）
+- **1. 公開 `v3.4.0`（`f65b882`）読取専用クローン調査（`EFPI-Public-340-ro`, merge/cherry-pickなし）**：
+  - `ConservativeHumanoidSemanticAnalyzer`＋`HumanoidSkinWeightResolver` は、主要関節（`BODY`/`HEAD`/`ARM`/`FOREARM`/`HAND`/`LEG`/`LOWER_LEG`/`FOOT`）を対応付け、装飾/武器/装甲を `nearestSemanticOwner` で直近親の意味的関節へ継承させることで3体を自然に動かしていたことを確認。
+- **2. `ProbeBodySeparation` / `ProbeDragonDeform` による身体分離の確定原因**：
+  - **`Cataclysm` 共通**：巨大な武器・翼により `localTransScale` が **`(4.82, 1.89, 9.70)`（`Ignis`）・`(9.88, 1.88, 9.96)`（`Maledictus`）・`(2.17, 3.33, 11.17)`（`Scylla`）** へ10–11倍に膨張。
+  - **`Maledictus` 腕分離（`GAP +3.168`）**：`ef:8 (Chest)` が `head` に誤対応し、両腕・肩装甲が `head` 基準へ引き剥がされていた（クランプ後も残存＝誤対応が主因）。
+  - **`Dragon` 尾・首・脚の破綻**：`BodyRegionMatcher` の `chainSplit` が **無向**（`A→B || B→A`）かつ Pass 2 で未実施だったため、`Neck5↔head / Head↔neck_4` 反転、`Tail1..10` 逆順、`Leg_Front_L2/R2↔hind_leg_tip` 交差が発生していた。
+- **3. 汎用修正**：
+  - `ReferenceRigFitter`：`localTransScale` のX/Z比を身長比 `ry` の **`[0.5*ry, 1.5*ry]`** にクランプ（`Ignis 2.84/1.89/2.84`, `Maledictus 2.82/1.88/2.82`, `Scylla 2.17/3.33/5.00`）。既存14組・`Wither`・`Dragon` 無影響。
+  - `BodyRegionMatcher`：Pass 1/2 双方で **有向 `chainSplit`** を適用（`Dragon` の首・尾が厳密に単調順序化）。Pass 2 では平坦ルート共有兄弟（`Wither ribcage/tail`）のみ許容し、`Wither`（`j=7/6, uv=54/54`）を完全維持。
+- **4. 回帰**：`core-lab` **180/180 pass**、`Wither` `j=7/6, uv=54/54, bind=2.2e-16, conn=3.7e-16, inv=0`、既存14組維持。
 
 ## 残存課題・次の作業
-1. ユーザーによる `.efpi-local/preview/index.html`（`dragon → ender_dragon`, `wither → wither`, `biped → ignis/maledictus/scylla`）の目視確認。
-2. 目視所見を踏まえた `Maledictus`（`Chest↔head`・`Elbow↔upper_arm`・`bow↔halberd`）・`Scylla`（`sea_snake`/`armor` 誤対応）・`Dragon` 前脚遠位4部位の改善。
+1. `Maledictus`（`Chest↔head`）・`Scylla`（`Chest↔l_armor`, `sea_snake` 誤対応）を解消する **ハブ分岐次数ベースの体幹/四肢対応**（3.4.0の `nearestSemanticOwner` 構造を参照・Mob固有対応表なし）。
+2. `Dragon` の `Leg_Front_L2/R2 ↔ hind_leg_tip`（前後脚のZ符号/親枝一貫性）修正。
 3. **`INTEGRATION.1` 正式検証・最小本番接続**（未承認の間は未接続維持）。
