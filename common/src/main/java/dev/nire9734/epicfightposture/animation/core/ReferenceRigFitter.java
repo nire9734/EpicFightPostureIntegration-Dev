@@ -45,6 +45,7 @@ public final class ReferenceRigFitter {
         int unmappedPreservedJoints,
         int socketedParts,
         int nestedAttached,
+        int preservedExtraParts,
         int totalVertices,
         int totalFaces,
         int facesWithUv,
@@ -75,7 +76,7 @@ public final class ReferenceRigFitter {
     }
 
     private static Result pending(String reason) {
-        return new Result("PENDING", reason, "", "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, List.of());
+        return new Result("PENDING", reason, "", "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, List.of());
     }
 
     private static double[] aabb(Collection<Vec3> pts) {
@@ -419,6 +420,12 @@ public final class ReferenceRigFitter {
         var model = new LinkedHashMap<String, AffineTransform>();
         for (String jid : fittedRig.parentFirst()) {
             var bindJ = fittedRig.modelBind().get(jid);
+            if (!sourceRig.byId().containsKey(jid)) {
+                // Preserved unmatched target appendage: hold exact original local bind relative to its parent.
+                String par = fittedRig.byId().get(jid).parentId().orElseThrow();
+                model.put(jid, model.get(par).multiply(fittedRig.byId().get(jid).localBind()));
+                continue;
+            }
             var sMot = sourcePose.model().get(jid).multiply(sourceRig.inverseModelBind().get(jid));
             var rMat = AffineBindMotion.factor(sMot).rotation().rotationMatrix();
             var bindAlign = bindAlignRotations.getOrDefault(jid, AffineTransform.IDENTITY);
@@ -449,15 +456,42 @@ public final class ReferenceRigFitter {
         return Pose.fromModel(fittedRig, model);
     }
 
+    /**
+     * Fits a target holding extra unmatched body regions (e.g. extra wing/tail/horns) by
+     * attaching them as passive virtual joints under their nearest matched ancestor while
+     * preserving their exact original mesh, UVs, pivot, and local bind pose.
+     * Never forces unmatched regions onto unrelated source joints or invents animation.
+     */
+    public static FittedArtifact fitPreservingUnmatched(
+        ModelSnapshot target,
+        BodyRegionMatcher.Result matchResult,
+        List<CommonBodyRigBuilder.ActionInput> actions,
+        CommonBodyRigBuilder.RootTransferMode rootMode
+    ) {
+        return fitInternal(target, matchResult, actions, rootMode, true);
+    }
+
     public static FittedArtifact fit(
         ModelSnapshot target,
         BodyRegionMatcher.Result matchResult,
         List<CommonBodyRigBuilder.ActionInput> actions,
         CommonBodyRigBuilder.RootTransferMode rootMode
     ) {
+        return fitInternal(target, matchResult, actions, rootMode, false);
+    }
+
+    private static FittedArtifact fitInternal(
+        ModelSnapshot target,
+        BodyRegionMatcher.Result matchResult,
+        List<CommonBodyRigBuilder.ActionInput> actions,
+        CommonBodyRigBuilder.RootTransferMode rootMode,
+        boolean preserveUnmatched
+    ) {
         long t0 = System.nanoTime();
         try {
-            if (!"FULL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state())) {
+            boolean stateOk = "FULL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state())
+                || (preserveUnmatched && "PARTIAL_BODY_DIAGNOSTIC_PENDING".equals(matchResult.state()));
+            if (!stateOk) {
                 return new FittedArtifact(pending("body match not FULL_BODY_DIAGNOSTIC_PENDING: " + matchResult.state()), null, null, "", Vec3.ONE, Map.of(), Map.of());
             }
             if (target.mesh().value().isEmpty() || actions.isEmpty()) {
@@ -652,6 +686,32 @@ public final class ReferenceRigFitter {
                 fittedJoints.add(new Rig.Joint(jid, sj.name(), sj.parentId(), sj.role(), local,
                     Evidence.Observation.present(local.translation(), ev), ev));
             }
+            var extraJointIds = new LinkedHashMap<String, String>();
+            if (preserveUnmatched && !matchResult.unmatchedTargets().isEmpty()) {
+                // Pre-map target primary joints to their primary host source joint for ancestor walk.
+                var prelimHost = new HashMap<String, String>();
+                for (var entry : targetToSrcJoints.entrySet()) {
+                    var sList = entry.getValue();
+                    prelimHost.put(entry.getKey(), sList.get(sList.size() - 1));
+                }
+                for (String u : matchResult.unmatchedTargets()) {
+                    if (!partBoxes.containsKey(u)) continue;
+                    String host = sourceMotionRoot;
+                    var cur = tm.rig().byId().get(u).parentId();
+                    while (cur.isPresent()) {
+                        String anc = cur.get();
+                        if (prelimHost.containsKey(anc)) { host = prelimHost.get(anc); break; }
+                        cur = tm.rig().byId().get(anc).parentId();
+                    }
+                    String extId = "ext:" + u;
+                    var tGlobal = tm.rig().modelBind().get(u);
+                    var local = fittedGlobal.get(host).inverse().multiply(tGlobal);
+                    fittedJoints.add(new Rig.Joint(extId, "ext:" + tm.rig().byId().get(u).name(),
+                        Optional.of(host), Rig.Role.JOINT, local,
+                        Evidence.Observation.present(local.translation(), ev), ev));
+                    extraJointIds.put(u, extId);
+                }
+            }
             var fittedRig = new Rig(fittedJoints);
 
             // Build target mesh by preserving all original target faces/UVs/normals/materials verbatim,
@@ -659,7 +719,7 @@ public final class ReferenceRigFitter {
             var newVs = new ArrayList<Mesh.Vertex>();
             var newFs = new ArrayList<Mesh.Face>();
             int[] attrCounts = new int[3];
-            int socketed = 0, nested = 0;
+            int socketed = 0, nested = 0, preservedExtra = 0;
 
             var targetPrimaryToSkin = new LinkedHashMap<String, String>();
             for (var entry : targetToSrcJoints.entrySet()) {
@@ -688,6 +748,11 @@ public final class ReferenceRigFitter {
                     targetPrimaryToSkin.put(tPart, skinJoint);
                 }
             }
+            for (var e : extraJointIds.entrySet()) {
+                emitPreservedPartFaces(tm, e.getKey(), e.getValue(), newVs, newFs, ev, attrCounts);
+                targetPrimaryToSkin.put(e.getKey(), e.getValue());
+                preservedExtra++;
+            }
             for (var e : hostOfNested.entrySet()) {
                 String acc = e.getKey();
                 String host = e.getValue();
@@ -711,7 +776,7 @@ public final class ReferenceRigFitter {
             }
             int unskinnedBound = 0;
             for (String jid : boundJoints) {
-                if (!srcJointVertPts.containsKey(jid)) unskinnedBound++;
+                if (refRig.byId().containsKey(jid) && !srcJointVertPts.containsKey(jid)) unskinnedBound++;
             }
 
             // Verify Bind Pose fidelity.
@@ -759,14 +824,19 @@ public final class ReferenceRigFitter {
                     for (var j : fittedRig.joints()) {
                         if (j.parentId().isEmpty()) continue;
                         String p = j.parentId().get();
-                        Vec3 sLocalCur = s.pose().model().get(p).inverse().multiply(s.pose().model().get(j.id())).translation();
-                        Vec3 sLocalDelta = sLocalCur.subtract(refRig.byId().get(j.id()).localBind().translation());
-                        maxAuthTr = Math.max(maxAuthTr, sLocalDelta.length());
-                        Vec3 scaledDelta = new Vec3(
-                            sLocalDelta.x() * localTransScale.x(),
-                            sLocalDelta.y() * localTransScale.y(),
-                            sLocalDelta.z() * localTransScale.z());
-                        double expectedLen = fittedRig.byId().get(j.id()).localBind().translation().add(scaledDelta).length();
+                        double expectedLen;
+                        if (!refRig.byId().containsKey(j.id())) {
+                            expectedLen = fittedRig.byId().get(j.id()).localBind().translation().length();
+                        } else {
+                            Vec3 sLocalCur = s.pose().model().get(p).inverse().multiply(s.pose().model().get(j.id())).translation();
+                            Vec3 sLocalDelta = sLocalCur.subtract(refRig.byId().get(j.id()).localBind().translation());
+                            maxAuthTr = Math.max(maxAuthTr, sLocalDelta.length());
+                            Vec3 scaledDelta = new Vec3(
+                                sLocalDelta.x() * localTransScale.x(),
+                                sLocalDelta.y() * localTransScale.y(),
+                                sLocalDelta.z() * localTransScale.z());
+                            expectedLen = fittedRig.byId().get(j.id()).localBind().translation().add(scaledDelta).length();
+                        }
                         double curLen = model.get(j.id()).translation().subtract(model.get(p).translation()).length();
                         double drift = Math.abs(curLen - expectedLen);
                         maxConn = Math.max(maxConn, drift);
@@ -864,10 +934,12 @@ public final class ReferenceRigFitter {
             }
 
             return new FittedArtifact(
-                new Result("REF_FIT_3ACTION_DIAGNOSTIC_PENDING",
-                    "fitted reference skeleton preserving exact source hierarchy/DOFs and proportional local translations; not admitted",
+                new Result(preservedExtra > 0 ? "REF_FIT_WITH_PRESERVED_EXTRA_PENDING" : "REF_FIT_3ACTION_DIAGNOSTIC_PENDING",
+                    preservedExtra > 0
+                        ? "fitted reference skeleton with unmatched target appendages preserved passively; not admitted"
+                        : "fitted reference skeleton preserving exact source hierarchy/DOFs and proportional local translations; not admitted",
                     srcRigFp, fittedRigFp, fittedMeshFp, refRig.joints().size(), fittedRig.joints().size(),
-                    mappedCount, fittedRig.joints().size() - mappedCount, socketed, nested,
+                    mappedCount, refRig.joints().size() - mappedCount, socketed, nested, preservedExtra,
                     newVs.size(), newFs.size(), attrCounts[0], unskinnedBound, bindPosErr, bindNormErr, buildNanos, reports),
                 fittedRig, fittedMesh, sourceMotionRoot, localTransScale, Map.copyOf(srcToTargetPart), Map.copyOf(bindAlignRotations));
         } catch (IllegalArgumentException | ArithmeticException | NoSuchElementException ex) {

@@ -161,7 +161,9 @@ final class ClientAssetsProbe {
                 java.util.Map.entry("minecraft:enderman", ModelLayers.ENDERMAN),
                 java.util.Map.entry("minecraft:iron_golem", ModelLayers.IRON_GOLEM),
                 java.util.Map.entry("minecraft:vex", ModelLayers.VEX),
-                java.util.Map.entry("minecraft:spider", ModelLayers.SPIDER)
+                java.util.Map.entry("minecraft:spider", ModelLayers.SPIDER),
+                java.util.Map.entry("minecraft:ender_dragon", ModelLayers.ENDER_DRAGON),
+                java.util.Map.entry("minecraft:wither", ModelLayers.WITHER)
             );
             for (var entry : targets) {
                 String id = entry.getKey();
@@ -233,7 +235,9 @@ final class ClientAssetsProbe {
                 new Object[]{"enderman", "epicfight:enderman/neutralized", yesman.epicfight.gameasset.Armatures.ENDERMAN, yesman.epicfight.api.client.model.Meshes.ENDERMAN},
                 new Object[]{"iron_golem", "epicfight_posture_integration:iron_golem/neutralized", yesman.epicfight.gameasset.Armatures.IRON_GOLEM, yesman.epicfight.api.client.model.Meshes.IRON_GOLEM},
                 new Object[]{"vex", "epicfight:vex/neutralized", yesman.epicfight.gameasset.Armatures.VEX, yesman.epicfight.api.client.model.Meshes.VEX},
-                new Object[]{"spider", "epicfight:spider/neutralized", yesman.epicfight.gameasset.Armatures.SPIDER, yesman.epicfight.api.client.model.Meshes.SPIDER}
+                new Object[]{"spider", "epicfight:spider/neutralized", yesman.epicfight.gameasset.Armatures.SPIDER, yesman.epicfight.api.client.model.Meshes.SPIDER},
+                new Object[]{"dragon", "epicfight:dragon/neutralized", yesman.epicfight.gameasset.Armatures.DRAGON, yesman.epicfight.api.client.model.Meshes.DRAGON},
+                new Object[]{"wither", "epicfight:wither/neutralized", yesman.epicfight.gameasset.Armatures.WITHER, yesman.epicfight.api.client.model.Meshes.WITHER}
             );
             for (var p : pairs) {
                 String shortName = (String) p[0];

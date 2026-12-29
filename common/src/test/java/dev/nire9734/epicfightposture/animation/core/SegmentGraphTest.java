@@ -468,20 +468,20 @@ class SegmentGraphTest {
         Mesh.Skin[] skins={wingRS,wingLS};
         for(int si=0;si<2;si++){
             double s=sides[si];
-            var nrm=wingAlongX?new Vec3(0,0,s):new Vec3(s,0,0);
+            var nrm=wingAlongX?new Vec3(0,0,s):new Vec3(1,0,0);
             int base=vs.size();
             if(wingAlongX){
                 vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.3,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
                 vs.add(new Mesh.Vertex(new Vec3(1.00*s,0.3,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
                 vs.add(new Mesh.Vertex(new Vec3(1.00*s,0.7,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
                 vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.7,0.0),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
-                fs.add(new Mesh.Face(s>0?List.of(base,base+1,base+2,base+3):List.of(base,base+3,base+2,base+1),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+                fs.add(new Mesh.Face(List.of(base,base+1,base+2,base+3),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
             }else{
                 vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.3,0.20),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
                 vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.3,1.00),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
                 vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.7,1.00),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
                 vs.add(new Mesh.Vertex(new Vec3(0.20*s,0.7,0.20),Evidence.Observation.present(nrm,E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),skins[si],E));
-                fs.add(new Mesh.Face(s>0?List.of(base,base+3,base+2,base+1):List.of(base,base+1,base+2,base+3),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+                fs.add(new Mesh.Face(List.of(base,base+3,base+2,base+1),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
             }
             if(si==0){
                 fs.add(new Mesh.Face(List.of(base,base,base+1,base+1),Evidence.Observation.present(names[si],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
@@ -547,5 +547,63 @@ class SegmentGraphTest {
                 assertTrue(sDir.dot(fDir)>0.99,"expected "+wj+" direction to match source, dot="+sDir.dot(fDir));
             }
         }
+    }
+
+    @Test void extraUnmatchedAppendageIsPreservedPassivelyWithoutForcing(){
+        var srcFrame=AffineTransform.IDENTITY;
+        var src=synthPlanarModel("src_base",true,srcFrame);
+        // Build target with the same body + 2 wings, PLUS an extra unmatched tail extending along +Z behind body.
+        var tr=src.rig();
+        var tJoints=new ArrayList<>(tr.joints());
+        var tailPos=new Vec3(0.0,0.2,0.20);
+        tJoints.add(new Rig.Joint("extra_tail","extra_tail",Optional.of("body"),Rig.Role.JOINT,
+            AffineTransform.translation(tailPos),Evidence.Observation.present(tailPos,E),E));
+        var tRig=new Rig(tJoints);
+        var sm=src.mesh().value().orElseThrow();
+        var tVs=new ArrayList<>(sm.vertices());
+        var tFs=new ArrayList<>(sm.faces());
+        var tailS=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence("extra_tail",1.0)),E);
+        Vec3[] tc={new Vec3(-0.05,0.15,0.20),new Vec3(0.05,0.15,0.20),new Vec3(0.05,0.31,0.20),new Vec3(-0.05,0.31,0.20),
+                   new Vec3(-0.05,0.15,0.32),new Vec3(0.05,0.15,0.32),new Vec3(0.05,0.31,0.32),new Vec3(-0.05,0.31,0.32)};
+        int[][] qidx={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
+        Vec3[] qn={new Vec3(0,0,-1),new Vec3(0,0,1),new Vec3(0,-1,0),new Vec3(0,1,0),new Vec3(-1,0,0),new Vec3(1,0,0)};
+        for(int qi=0;qi<qidx.length;qi++){
+            var idx=new ArrayList<Integer>();
+            for(int k:qidx[qi]){idx.add(tVs.size());tVs.add(new Mesh.Vertex(tc[k],Evidence.Observation.present(qn[qi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),tailS,E));}
+            tFs.add(new Mesh.Face(idx,Evidence.Observation.present("extra_tail",E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+        }
+        var tgt=new ModelSnapshot("test","tgt_with_tail",Evidence.Observation.absent(E),0,Evidence.Observation.absent(E),tRig,Evidence.Observation.present(new Mesh(tRig,tVs,tFs,E),E),E);
+
+        var bm=BodyRegionMatcher.match(src,tgt);
+        assertEquals("PARTIAL_BODY_DIAGNOSTIC_PENDING",bm.state(),bm.reason());
+        assertEquals(List.of("extra_tail"),bm.unmatchedTargets());
+
+        var sr=src.rig();
+        var bodyYaw=new Quaternion(0,Math.sin(0.25),0,Math.cos(0.25)).rotationMatrix();
+        var m1=new LinkedHashMap<>(Pose.bind(sr).local());
+        m1.put("body",sr.byId().get("body").localBind().multiply(bodyYaw));
+        var samples=List.of(new SegmentMotion.Sample(0,Pose.bind(sr),0),new SegmentMotion.Sample(1,new Pose(sr,m1),0));
+        var actions=List.of(new CommonBodyRigBuilder.ActionInput("TURN",src,samples));
+
+        // Strict default fit must still refuse unmatched regions.
+        assertEquals("PENDING",ReferenceRigFitter.fit(tgt,bm,actions,CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET).result().state());
+
+        // Explicit preservation mode attaches extra_tail passively under its matched torso ancestor.
+        var art=ReferenceRigFitter.fitPreservingUnmatched(tgt,bm,actions,CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+        assertEquals("REF_FIT_WITH_PRESERVED_EXTRA_PENDING",art.result().state(),art.result().reason());
+        assertEquals(1,art.result().preservedExtraParts());
+        assertTrue(art.fittedRig().byId().containsKey("ext:extra_tail"));
+        assertEquals(Optional.of("body"),art.fittedRig().byId().get("ext:extra_tail").parentId());
+        assertEquals(0.0,art.result().bindPositionError(),1e-12);
+        var ar=art.result().actionReports().get(0);
+        assertEquals(0.0,ar.maxJointLengthDrift(),1e-12);
+        assertEquals(0,ar.invertedNormals());
+
+        // Verify extra_tail rigidly follows the rotated torso while holding its exact local bind transform.
+        var p1=ReferenceRigFitter.applySourcePose(art.fittedRig(),sr,samples.get(1).pose(),
+            art.sourceMotionRoot(),CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
+            art.localTransScale(),art.bindAlignRotations());
+        var expectedTail=p1.model().get("body").multiply(art.fittedRig().byId().get("ext:extra_tail").localBind());
+        assertEquals(0.0,p1.model().get("ext:extra_tail").translation().subtract(expectedTail.translation()).length(),1e-12);
     }
 }
