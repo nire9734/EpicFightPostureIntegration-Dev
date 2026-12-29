@@ -88,3 +88,7 @@ I1 基本正例診断 `a927f105785f63ce606eb09739a2cffca25a8cf5` / FULL 52330927
 I1 Segment限定再設計 `80c1f0a40c36d432c4d4b308a2871a65ec112ffd` / FULL 52335090859 / Client 52335090854：F3 weighted support/chain/部分global proposal、BIPED9候補同一7領域仮説・全INFERRED、F4 independent terminal62/位置仮説20/実virtual0、F5/F9 real raw source CPU318候補検測/156単一carrier反例、意味REJECTや対象変形ではない。合成局所CPU previewのみV。I1a static evidenceのみ、I3/I4実raw Clip/提供元・時間/実行未認定、I5 PENDING/3動作共通なし、I1b/I2/I6–9本番到達/反映/実機状態変更なし。正式13/41、I1保留・I2未承認。[I1](INTEGRATION.1.md)。
 
 I1 S1–S6 `fbcb38db948472be787fcdabf0351b9160df2f74` / FULL 52340489743 全3成功 / Client 52340489745 両成功：F3 nested競合、回収360点/9clip、F5元ablation253・branch固定2carrier反例guard左右。F4 gate20確定proximal0/実virtual0、I2/F7実target CPU0、I5 PENDING/共通構成なし。I1a実静的/元rawのみ、I1b/I2/I3/I4/I6–9本番接続/到達/結果反映/実機状態変更なし。正式13/41、I1保留、I2未承認。[I1](INTEGRATION.1.md)。
+
+
+### I1 S4 接続台帳補記（4b3f9899）
+- I1a/I1bおよびI2 mesh・I3/I4 clip・I5共通適格性の既存状態変更なし。独立Client診断のBranchRegionMotionが実source比較18件に到達、合成対象局所Rig/CPUのみ成立、実target仮想0/CPU0、未接続。3動作PENDING・Root/Provider契約未確認。本番実行/反映/実機確認の昇格なし。FULL 52419966972全3、Client 52419967126両成功。

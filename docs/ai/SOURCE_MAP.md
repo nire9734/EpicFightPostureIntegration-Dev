@@ -137,3 +137,8 @@ rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETI
 - I1 Segment再設計 `80c1f0a40c36d432c4d4b308a2871a65ec112ffd`：C animation/core/{SegmentGraph（weighted support/chain, bounded global partial proposal）,SegmentMotion（実CPU-derived rigid carrier counterexample/terminal anchor hypothesis/strict isolated leaf preview）}、C test SegmentGraphTest 9、integration-test/common/.../{SegmentDiagnostic, BasicPositiveProbe（最大9共通raw knot）,ClientAssetsProbe（Silverfish/Illusioner guard診断）}＋CI検査・client-trigger。旧関節F3/厳密F4/F5/F6/F7/F8/F9/本番実行経路変更なし。設計/実証/制限は[I1](INTEGRATION.1.md)末尾。
 
 - I1 S1–S6 `fbcb38db948472be787fcdabf0351b9160df2f74`：core SegmentGraph（relationships, compareLegacy, recoveredVertices・nested競合/関連経路選択）, SegmentMotion（attribute/relative/branchFits）、SegmentGraphTest16、integration SegmentDiagnostic/BasicPositiveProbe（既存RigMatch F4 gate/元branch fit）、client-trigger/CI gate。RigAugmenter/F5/F6/F7及び本番経路未変更。[I1](INTEGRATION.1.md)。
+
+
+### I1 S4 分岐局所診断（4b3f9899）
+- C `animation/core/BranchRegionMotion.java`: skin支持木の役割、元weight ancestor-collapse比較、厳密な独立局所補完・元bind保持・CPU比較。既存F4/F5/F7本番契約改変なし、診断専用で公開bindingなし。
+- `integration-test/common/dev/nire9734/epicfightposture/integration/SegmentDiagnostic.java`: 最大4候補/clip内でBRANCH_REGION出力。`SegmentGraphTest` +2、NeoForge core glob、`tools/verify_foundation_core_tests.py` 18最低数。実18件全PENDING。結果はINTEGRATION.1最終節。
