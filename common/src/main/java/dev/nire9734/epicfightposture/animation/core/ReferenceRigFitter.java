@@ -102,73 +102,155 @@ public final class ReferenceRigFitter {
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    private static Mesh.Face findTemplateFace(Mesh targetMesh, String ownerJoint, Vec3 desiredNormal) {
-        Mesh.Face best = null;
-        double bestDot = -2.0;
-        for (var f : targetMesh.faces()) {
-            if (!f.ownerJoint().value().filter(ownerJoint::equals).isPresent()) continue;
-            var ix = f.indices();
-            if (ix.size() < 3) continue;
-            Vec3 a = targetMesh.vertices().get(ix.get(0)).position();
-            Vec3 b = targetMesh.vertices().get(ix.get(1)).position();
-            Vec3 c = targetMesh.vertices().get(ix.get(2)).position();
-            Vec3 n = b.subtract(a).cross(c.subtract(a));
-            double len = n.length();
-            if (len <= EPS) continue;
-            double d = n.scale(1.0 / len).dot(desiredNormal);
-            if (d > bestDot) { bestDot = d; best = f; }
-        }
-        return best;
+    private static Mesh.Vertex copyVertexWithSkin(Mesh.Vertex v, Mesh.Skin skin, Evidence ev) {
+        return new Mesh.Vertex(v.position(), v.normal(), v.uvSets(), v.color(), skin, ev);
     }
 
-    private static List<Mesh.Face> buildBoxFaces(
-        double[] b, String skinJointId, String sourceOwnerJoint, Mesh targetMesh,
-        List<Mesh.Vertex> vs, Evidence ev, int[] attrCounts
-    ) {
-        Vec3[] c = {
-            new Vec3(b[0], b[1], b[2]), new Vec3(b[3], b[1], b[2]),
-            new Vec3(b[3], b[4], b[2]), new Vec3(b[0], b[4], b[2]),
-            new Vec3(b[0], b[1], b[5]), new Vec3(b[3], b[1], b[5]),
-            new Vec3(b[3], b[4], b[5]), new Vec3(b[0], b[4], b[5])
-        };
-        int[][] quads = {
-            {0, 3, 2, 1}, {4, 5, 6, 7},
-            {0, 1, 5, 4}, {3, 7, 6, 2},
-            {0, 4, 7, 3}, {1, 2, 6, 5}
-        };
-        Vec3[] normals = {
-            new Vec3(0, 0, -1), new Vec3(0, 0, 1),
-            new Vec3(0, -1, 0), new Vec3(0, 1, 0),
-            new Vec3(-1, 0, 0), new Vec3(1, 0, 0)
-        };
-        var skin = new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED, List.of(new Mesh.Influence(skinJointId, 1.0)), ev);
-        var faces = new ArrayList<Mesh.Face>(6);
-        var uvAbsent = Evidence.Observation.<List<Mesh.Uv>>absent(ev);
-        var colAbsent = Evidence.Observation.<Mesh.Color>absent(ev);
-        var matAbsent = Evidence.Observation.<String>absent(ev);
-        for (int q = 0; q < 6; q++) {
-            var tmpl = findTemplateFace(targetMesh, sourceOwnerJoint, normals[q]);
-            var matObs = tmpl != null ? tmpl.material() : matAbsent;
-            var texObs = tmpl != null ? tmpl.textureLayer() : matAbsent;
-            boolean anyUv = false;
-            var nObs = Evidence.Observation.present(normals[q], ev);
-            var idx = new ArrayList<Integer>(4);
-            for (int k = 0; k < 4; k++) {
-                var uvObs = uvAbsent;
-                var colObs = colAbsent;
-                if (tmpl != null && k < tmpl.indices().size()) {
-                    var srcV = targetMesh.vertices().get(tmpl.indices().get(k));
-                    uvObs = srcV.uvSets();
-                    colObs = srcV.color();
-                    if (uvObs.value().isPresent()) anyUv = true;
-                }
-                idx.add(vs.size());
-                vs.add(new Mesh.Vertex(c[quads[q][k]], nObs, uvObs, colObs, skin, ev));
-            }
-            if (anyUv) attrCounts[0]++;
-            faces.add(new Mesh.Face(idx, Evidence.Observation.present(skinJointId, ev), matObs, texObs, ev));
+    private static Mesh.Vertex lerpVertex(Mesh.Vertex a, Mesh.Vertex b, double t, Mesh.Skin skin, Evidence ev) {
+        Vec3 pos = a.position().add(b.position().subtract(a.position()).scale(t));
+        Evidence.Observation<Vec3> nObs;
+        if (a.normal().value().isPresent() && b.normal().value().isPresent()) {
+            Vec3 na = a.normal().value().orElseThrow();
+            Vec3 nb = b.normal().value().orElseThrow();
+            Vec3 n = na.add(nb.subtract(na).scale(t));
+            double len = n.length();
+            nObs = len > EPS ? Evidence.Observation.present(n.scale(1.0 / len), ev) : a.normal();
+        } else {
+            nObs = a.normal().value().isPresent() ? a.normal() : b.normal();
         }
-        return faces;
+        Evidence.Observation<List<Mesh.Uv>> uvObs;
+        if (a.uvSets().value().isPresent() && b.uvSets().value().isPresent()) {
+            var ua = a.uvSets().value().orElseThrow();
+            var ub = b.uvSets().value().orElseThrow();
+            if (ua.size() == ub.size()) {
+                var out = new ArrayList<Mesh.Uv>(ua.size());
+                for (int i = 0; i < ua.size(); i++) {
+                    double u = ua.get(i).u() + (ub.get(i).u() - ua.get(i).u()) * t;
+                    double v = ua.get(i).v() + (ub.get(i).v() - ua.get(i).v()) * t;
+                    out.add(new Mesh.Uv(u, v));
+                }
+                uvObs = Evidence.Observation.present(out, ev);
+            } else {
+                uvObs = Evidence.Observation.absent(ev);
+            }
+        } else {
+            uvObs = Evidence.Observation.absent(ev);
+        }
+        Evidence.Observation<Mesh.Color> colObs;
+        if (a.color().value().isPresent() && b.color().value().isPresent()) {
+            var ca = a.color().value().orElseThrow();
+            var cb = b.color().value().orElseThrow();
+            colObs = Evidence.Observation.present(new Mesh.Color(
+                ca.r() + (cb.r() - ca.r()) * t,
+                ca.g() + (cb.g() - ca.g()) * t,
+                ca.b() + (cb.b() - ca.b()) * t,
+                ca.a() + (cb.a() - ca.a()) * t), ev);
+        } else {
+            colObs = Evidence.Observation.absent(ev);
+        }
+        return new Mesh.Vertex(pos, nObs, uvObs, colObs, skin, ev);
+    }
+
+    /**
+     * Sutherland-Hodgman polygon clip against horizontal plane y = planeY.
+     * Preserves original vertices/UVs/normals verbatim when unclipped and linearly
+     * interpolates all vertex attributes along split edges.
+     */
+    private static List<Mesh.Vertex> clipPolygonByY(
+        List<Mesh.Vertex> poly, double planeY, boolean keepGreaterOrEqual, Mesh.Skin skin, Evidence ev
+    ) {
+        int n = poly.size();
+        if (n < 3) return List.of();
+        var out = new ArrayList<Mesh.Vertex>(n + 2);
+        for (int i = 0; i < n; i++) {
+            var cur = poly.get(i);
+            var prev = poly.get((i + n - 1) % n);
+            double dc = keepGreaterOrEqual ? (cur.position().y() - planeY) : (planeY - cur.position().y());
+            double dp = keepGreaterOrEqual ? (prev.position().y() - planeY) : (planeY - prev.position().y());
+            boolean curIn = dc >= -1e-9;
+            boolean prevIn = dp >= -1e-9;
+            if (curIn != prevIn) {
+                double denom = dp - dc;
+                if (Math.abs(denom) > 1e-12) {
+                    double t = Math.max(0.0, Math.min(1.0, dp / denom));
+                    out.add(lerpVertex(prev, cur, t, skin, ev));
+                }
+            }
+            if (curIn) out.add(copyVertexWithSkin(cur, skin, ev));
+        }
+        // Deduplicate near-identical consecutive vertices.
+        var clean = new ArrayList<Mesh.Vertex>(out.size());
+        for (var v : out) {
+            if (clean.isEmpty() || v.position().subtract(clean.get(clean.size() - 1).position()).length() > 1e-9) {
+                clean.add(v);
+            }
+        }
+        if (clean.size() >= 2 && clean.get(0).position().subtract(clean.get(clean.size() - 1).position()).length() <= 1e-9) {
+            clean.remove(clean.size() - 1);
+        }
+        if (clean.size() < 3) return List.of();
+        // Skip degenerate slivers with negligible area.
+        double area2 = 0.0;
+        Vec3 p0 = clean.get(0).position();
+        for (int i = 1; i + 1 < clean.size(); i++) {
+            area2 += clean.get(i).position().subtract(p0).cross(clean.get(i + 1).position().subtract(p0)).length();
+        }
+        return area2 > 1e-10 ? clean : List.of();
+    }
+
+    private static void emitPolygonFace(
+        List<Mesh.Vertex> poly, String skinJointId, Mesh.Face srcFace,
+        List<Mesh.Vertex> vs, List<Mesh.Face> fs, Evidence ev, int[] attrCounts
+    ) {
+        if (poly.size() < 3) return;
+        var idx = new ArrayList<Integer>(poly.size());
+        boolean anyUv = false;
+        for (var v : poly) {
+            if (v.uvSets().value().isPresent() && !v.uvSets().value().orElseThrow().isEmpty()) anyUv = true;
+            idx.add(vs.size());
+            vs.add(v);
+        }
+        if (anyUv) attrCounts[0]++;
+        fs.add(new Mesh.Face(idx, Evidence.Observation.present(skinJointId, ev), srcFace.material(), srcFace.textureLayer(), ev));
+    }
+
+    /**
+     * Emits all original faces owned by targetPart, preserving arbitrary multi-cube
+     * geometry, protrusions, vertex order, normals, UVs, color, material, and texture
+     * layer verbatim. Only parts mapped to 2 source joints are locally clipped at the
+     * joint cut slab with attribute interpolation.
+     */
+    private static void emitPreservedPartFaces(
+        Mesh targetMesh, String targetPart, String skinJointId,
+        List<Mesh.Vertex> vs, List<Mesh.Face> fs, Evidence ev, int[] attrCounts
+    ) {
+        var skin = new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED, List.of(new Mesh.Influence(skinJointId, 1.0)), ev);
+        for (var f : targetMesh.faces()) {
+            if (!f.ownerJoint().value().filter(targetPart::equals).isPresent()) continue;
+            var poly = new ArrayList<Mesh.Vertex>(f.indices().size());
+            for (int vi : f.indices()) {
+                poly.add(copyVertexWithSkin(targetMesh.vertices().get(vi), skin, ev));
+            }
+            emitPolygonFace(poly, skinJointId, f, vs, fs, ev, attrCounts);
+        }
+    }
+
+    private static void emitSplitPartFaces(
+        Mesh targetMesh, String targetPart, String lowerJoint, String upperJoint,
+        double lowerMaxY, double upperMinY,
+        List<Mesh.Vertex> vs, List<Mesh.Face> fs, Evidence ev, int[] attrCounts
+    ) {
+        var lowerSkin = new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED, List.of(new Mesh.Influence(lowerJoint, 1.0)), ev);
+        var upperSkin = new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED, List.of(new Mesh.Influence(upperJoint, 1.0)), ev);
+        for (var f : targetMesh.faces()) {
+            if (!f.ownerJoint().value().filter(targetPart::equals).isPresent()) continue;
+            var srcPoly = new ArrayList<Mesh.Vertex>(f.indices().size());
+            for (int vi : f.indices()) srcPoly.add(targetMesh.vertices().get(vi));
+            var lowerPoly = clipPolygonByY(srcPoly, lowerMaxY, false, lowerSkin, ev);
+            if (!lowerPoly.isEmpty()) emitPolygonFace(lowerPoly, lowerJoint, f, vs, fs, ev, attrCounts);
+            var upperPoly = clipPolygonByY(srcPoly, upperMinY, true, upperSkin, ev);
+            if (!upperPoly.isEmpty()) emitPolygonFace(upperPoly, upperJoint, f, vs, fs, ev, attrCounts);
+        }
     }
 
     /**
@@ -392,7 +474,8 @@ public final class ReferenceRigFitter {
             }
             var fittedRig = new Rig(fittedJoints);
 
-            // Build target mesh bound directly to the fitted reference skeleton (same Socket rule for fair A/B compare).
+            // Build target mesh by preserving all original target faces/UVs/normals/materials verbatim,
+            // applying local Y-plane polygon clipping ONLY on parts mapped to 2 source joints (zero AABB replacement).
             var newVs = new ArrayList<Mesh.Vertex>();
             var newFs = new ArrayList<Mesh.Face>();
             int[] attrCounts = new int[3];
@@ -413,17 +496,15 @@ public final class ReferenceRigFitter {
                     double cutY = 0.5 * (b[1] + b[4]);
                     double subLen = b[4] - cutY;
                     double delta = Math.min(halfW, 0.5 * subLen);
-                    double[] lowerBox = {b[0], b[1], b[2], b[3], cutY + delta, b[5]};
-                    double[] upperBox = {b[0], cutY - delta, b[2], b[3], b[4], b[5]};
-                    double[] proxBox = distAbove ? lowerBox : upperBox;
-                    double[] distBox = distAbove ? upperBox : lowerBox;
-                    newFs.addAll(buildBoxFaces(proxBox, sProx, tPart, tm, newVs, ev, attrCounts));
-                    newFs.addAll(buildBoxFaces(distBox, sDist, tPart, tm, newVs, ev, attrCounts));
+                    String lowerJoint = distAbove ? sProx : sDist;
+                    String upperJoint = distAbove ? sDist : sProx;
+                    emitSplitPartFaces(tm, tPart, lowerJoint, upperJoint, cutY + delta, cutY - delta,
+                        newVs, newFs, ev, attrCounts);
                     targetPrimaryToSkin.put(tPart, sDist);
                     socketed++;
                 } else {
                     String skinJoint = sList.get(0);
-                    newFs.addAll(buildBoxFaces(b, skinJoint, tPart, tm, newVs, ev, attrCounts));
+                    emitPreservedPartFaces(tm, tPart, skinJoint, newVs, newFs, ev, attrCounts);
                     targetPrimaryToSkin.put(tPart, skinJoint);
                 }
             }
@@ -431,7 +512,7 @@ public final class ReferenceRigFitter {
                 String acc = e.getKey();
                 String host = e.getValue();
                 String skinJoint = targetPrimaryToSkin.getOrDefault(host, sourceMotionRoot);
-                newFs.addAll(buildBoxFaces(partBoxes.get(acc), skinJoint, acc, tm, newVs, ev, attrCounts));
+                emitPreservedPartFaces(tm, acc, skinJoint, newVs, newFs, ev, attrCounts);
                 nested++;
             }
 
