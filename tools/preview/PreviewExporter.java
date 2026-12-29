@@ -367,38 +367,53 @@ function drawModel(model, ox, label, tint, W, H) {
 }
 
 function tick(now) {
-  const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
-  const clip = DATA.clips[clipIdx];
-  const nFrames = clip.frames.length;
-  if (playing) {
-    playT = (playT + dt * (+speedSel.value) * 2.2) % nFrames;
-    frameRange.value = Math.floor(playT);
-  }
-  const fi = Math.min(nFrames - 1, Math.floor(playT));
-  const fr = clip.frames[fi];
-
-  const dpr = window.devicePixelRatio || 1;
-  const W = cv.clientWidth, H = cv.clientHeight;
-  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-
-  if (document.getElementById('srcChk').checked) drawModel(fr.src, -1.85, 'EF Source', [120, 175, 220], W, H);
-  if (document.getElementById('tgtChk').checked) drawModel(DATA.targetBind, 0, 'Target Original (Bind)', [150, 185, 140], W, H);
-  if (document.getElementById('rebChk').checked) drawModel(fr.reb, 1.85, 'Rebuilt Common Rig (Socket)', [220, 170, 120], W, H);
-
-  const m = DATA.meta;
-  hud.innerHTML =
-    `<span>clip: <b>${clip.name}</b></span>` +
-    `<span>frame: <b>${fi+1}/${nFrames}</b> (t=${fr.t.toFixed(3)}s)</span>` +
-    `<span>strategy: <b>${m.strategy}</b></span>` +
-    `<span>joints: <b>${m.origJoints}+${m.virtJoints}v</b></span>` +
-    `<span>UV継承: <b>${m.facesUv}/${m.faces}</b></span>` +
-    `<span>socketGap: <b class="${clip.socketGap<=0.001?'ok':'warn'}">${clip.socketGap.toFixed(5)}</b></span>` +
-    `<span>maxDisp: <b>${clip.maxDisp.toFixed(4)}</b></span>` +
-    `<span>lenDrift: <b>${clip.lenDrift}</b></span>` +
-    `<span>inv: <b class="${clip.inv===0?'ok':'warn'}">${clip.inv}</b></span>`;
   requestAnimationFrame(tick);
+  try {
+    const dt = Math.max(0, Math.min(0.1, (now - lastNow) / 1000));
+    lastNow = now;
+    const clip = DATA.clips[clipIdx];
+    const nFrames = clip.frames.length;
+    if (!nFrames) return;
+    if (playing) {
+      playT = ((playT + dt * (+speedSel.value) * 2.2) % nFrames + nFrames) % nFrames;
+      frameRange.value = Math.floor(playT);
+    }
+    const fi = Math.max(0, Math.min(nFrames - 1, Math.floor(playT)));
+    const fr = clip.frames[fi];
+    if (!fr) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (W <= 0 || H <= 0) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    const savedZoom = zoom;
+    zoom = zoom * Math.min(1.0, W / 900);
+    if (document.getElementById('srcChk').checked) drawModel(fr.src, -1.85, 'EF Source', [120, 175, 220], W, H);
+    if (document.getElementById('tgtChk').checked) drawModel(DATA.targetBind, 0, 'Target Original (Bind)', [150, 185, 140], W, H);
+    if (document.getElementById('rebChk').checked) drawModel(fr.reb, 1.85, 'Rebuilt Common Rig (Socket)', [220, 170, 120], W, H);
+    zoom = savedZoom;
+
+    const m = DATA.meta;
+    hud.innerHTML =
+      `<span>clip: <b>${clip.name}</b></span>` +
+      `<span>frame: <b>${fi+1}/${nFrames}</b> (t=${fr.t.toFixed(3)}s)</span>` +
+      `<span>strategy: <b>${m.strategy}</b></span>` +
+      `<span>joints: <b>${m.origJoints}+${m.virtJoints}v</b></span>` +
+      `<span>UV継承: <b>${m.facesUv}/${m.faces}</b></span>` +
+      `<span>socketGap: <b class="${clip.socketGap<=0.001?'ok':'warn'}">${clip.socketGap.toFixed(5)}</b></span>` +
+      `<span>maxDisp: <b>${clip.maxDisp.toFixed(4)}</b></span>` +
+      `<span>lenDrift: <b>${clip.lenDrift}</b></span>` +
+      `<span>inv: <b class="${clip.inv===0?'ok':'warn'}">${clip.inv}</b></span>`;
+  } catch (err) {
+    hud.innerHTML = `<span class="warn">Render error: ${err && err.message ? err.message : err}</span>`;
+    console.error(err);
+  }
 }
 requestAnimationFrame(tick);
 </script>
