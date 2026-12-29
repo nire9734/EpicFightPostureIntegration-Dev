@@ -62,6 +62,14 @@ minecraft {
                     }
                     property 'efpi.localReplayDir', capture.absolutePath
                 }
+                if (project.hasProperty('efpiDensePreviewDir')) {
+                    def dense = project.file(project.property('efpiDensePreviewDir')).canonicalFile
+                    def localRoot = project.file('../.efpi-local').canonicalFile
+                    if (!dense.toPath().startsWith(localRoot.toPath()) || dense == localRoot) {
+                        throw new GradleException('Dense preview capture must remain below .efpi-local')
+                    }
+                    property 'efpi.densePreviewDir', dense.absolutePath
+                }
                 jvmArg '-Xmx2G'
                 jvmArg '-XX:ActiveProcessorCount=4'
             }

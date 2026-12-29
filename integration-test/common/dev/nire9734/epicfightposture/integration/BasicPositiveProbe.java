@@ -9,6 +9,51 @@ import java.util.*;
 /** Isolated unknown-model diagnostic. Native identities are comparison evidence
  * only, never a target correspondence table or a runtime registration. */
 final class BasicPositiveProbe {
+    private static void captureDense60fps(String label, PoseClip clip, yesman.epicfight.api.model.Armature arm, yesman.epicfight.api.animation.AnimationClip nativeClip) {
+        String dir = System.getProperty("efpi.densePreviewDir");
+        if (dir == null || dir.isBlank()) return;
+        try {
+            float duration = nativeClip.getClipTime();
+            if (!(duration > 0f) || !Float.isFinite(duration)) return;
+            int hz = 60;
+            int frameCount = Math.min(2048, (int) Math.floor(duration * hz) + 1);
+            var joints = clip.rig().parentFirst();
+            int[] jointIds = new int[joints.size()];
+            for (int i = 0; i < joints.size(); i++) {
+                var j = clip.rig().byId().get(joints.get(i));
+                jointIds[i] = arm.searchJointByName(j.name()).getId();
+            }
+            var outDir = java.nio.file.Path.of(dir);
+            java.nio.file.Files.createDirectories(outDir);
+            String safeName = label.replaceAll("[^A-Za-z0-9._-]", "_") + ".efpidense";
+            var outFile = outDir.resolve(safeName);
+            try (var o = new java.io.DataOutputStream(new java.io.BufferedOutputStream(
+                    java.nio.file.Files.newOutputStream(outFile)))) {
+                o.writeUTF("EFPI-DENSE-60FPS-1");
+                o.writeUTF(label);
+                o.writeDouble(duration);
+                o.writeInt(hz);
+                o.writeInt(frameCount);
+                o.writeInt(joints.size());
+                for (String jid : joints) o.writeUTF(jid);
+                for (int fi = 0; fi < frameCount; fi++) {
+                    double t = Math.min(duration, fi / (double) hz);
+                    var np = nativeClip.getPoseInTime((float) t);
+                    var mats = arm.getPoseAsTransformMatrix(np, false);
+                    o.writeDouble(t);
+                    for (int ji = 0; ji < joints.size(); ji++) {
+                        var m = GeometricProbe.read(mats[jointIds[ji]]);
+                        o.writeFloat((float) m.m00()); o.writeFloat((float) m.m01()); o.writeFloat((float) m.m02()); o.writeFloat((float) m.tx());
+                        o.writeFloat((float) m.m10()); o.writeFloat((float) m.m11()); o.writeFloat((float) m.m12()); o.writeFloat((float) m.ty());
+                        o.writeFloat((float) m.m20()); o.writeFloat((float) m.m21()); o.writeFloat((float) m.m22()); o.writeFloat((float) m.tz());
+                    }
+                }
+            }
+            log("DENSE60 captured " + safeName + " frames=" + frameCount + " duration=" + duration);
+        } catch (Exception ex) {
+            log("DENSE60 SKIP " + label + " " + ex);
+        }
+    }
     private static void log(String s){System.out.println("[EFPI-INTEGRATION] BASIC "+s);}
     static void run(RegisteredActionReader.PreparationEvidence capture,ModelSnapshot target){
         run(capture,target,false);
@@ -85,6 +130,7 @@ final class BasicPositiveProbe {
                         }
                     }
                     SegmentDiagnostic.run(label,source,target,segmentSamples,match);
+                    captureDense60fps(label, clip, arm, nativeClip);
                     if(segmentOnly)continue;
                     var demand=clip.tracks().keySet().stream().map(id->new RigAugmenter.Required(id,id)).toList();
                     if(demand.stream().allMatch(d->match.mapping().stream().anyMatch(p->p.sourceId().equals(d.sourceId()))))mapped++;
