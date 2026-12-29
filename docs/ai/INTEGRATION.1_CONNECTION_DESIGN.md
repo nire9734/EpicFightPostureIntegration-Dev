@@ -18,7 +18,7 @@ ModelSnapshot (元モデル・骨格取得)
 ## 2. 本番接続設計（承認後実装対象・現時点では未接続）
 | 項目 | 設計方針 |
 |---|---|
-| 汎用Armature・Patch生成/登録 | 既存専用Patch・Native EF Entityは `PROTECTED` として絶対不介入。未登録対象のみ、detached検査済み `RebuiltArtifact`（同一 `rigFp`/`meshFp`）が成立した場合に限りインスタンス単位で供給候補化する（型mapの無断上書き禁止）。 |
+| 汎用Armature・Patch生成/登録 | 既存専用Patch・Native EF Entityは `PROTECTED` として絶対不介入。未登録対象のみ、detached検査済み `RebuiltArtifact`（同一 `rigFp`/`meshFp`）が成立した場合に限りインスタンス単位で供給候補化する（型mapの無断上書き禁止）。管理Root（Entity座標）と視覚Root（`efpi:motion-root`、`RootTransferMode`で回転のみ/非拡大視覚オフセットを分離）を明確に区別し、二重移動および全身スケール比による移動量増幅を防止。 |
 | 既存Patch競合防止 | 既知の所有権（`RuntimeMeshOwnership` / `EntityPatchRegistryEvent` / `CUSTOM_CAPABILITIES`）を先に照合し、所有済み・競合あり・データ不明は `PROTECTED`/`PENDING` で安全停止。 |
 | 非人型を含む自動互換入口 | `BodyRegionMatcher` は関節名・Mob ID・人型判定を持たないため、非人型（Silverfish等）・交差腕等の可視状態競合（Illusioner等）を同一入口で受け、`VARIANT_CONFLICT_PENDING` / `NON_HOMOLOGOUS_PENDING` として安全保留できる。 |
 | 3動作の事前技術適格性判定 | `GUARD_BREAK` / `EXECUTION` / `ASSASSINATION` の全3動作が**同一 `commonRigFingerprint`・同一 `commonMeshFingerprint`** で完走することを入門条件とする。片側成立・一部Clipのみ成功は `PENDING`。 |
