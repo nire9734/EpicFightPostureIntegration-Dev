@@ -560,7 +560,7 @@ public final class CataclysmABPreviewExporter {
             htmlData.append("]}}");
         }
         mapJson.append("}}");
-        htmlData.append("}");
+        htmlData.append("}}");
 
         Path outJson = outDir.resolve("cataclysm_340_vs_400_mapping.json");
         Path outMd = outDir.resolve("cataclysm_340_vs_400_mapping.md");
