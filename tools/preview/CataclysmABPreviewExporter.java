@@ -354,6 +354,7 @@ public final class CataclysmABPreviewExporter {
         String filename = System.getProperty("efpi.observations")==null
             ? "cataclysm_motion_quality.jsonl" : "observation_motion_quality.jsonl";
         if (System.getProperty("efpi.observations")!=null && Boolean.getBoolean("efpi.branchExperiment")) filename = "branch_motion_quality.jsonl";
+        if (Boolean.getBoolean("efpi.ordered")) filename="ordered_motion_quality.jsonl";
         Path report = Path.of(args[0]).toAbsolutePath().resolveSibling(filename);
         Files.createDirectories(report.getParent());
         try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
@@ -501,12 +502,39 @@ public final class CataclysmABPreviewExporter {
                 var input = Path.of(observations,"observe-"+boss+".tsv");
                 var evidence = new ObservationExperiment(input,tgt.rig(),
                     Set.of("neutral","look","walk","attack","variant"));
+                ObservationExperiment.windows(input,Set.of("neutral","look","walk","attack","variant"),
+                    bipedSrc,tgt,nameMap,testBMatches);
                 var alternatives = evidence.compare(bipedSrc,tgt,nameMap,testBMatches);
+                String[] probe=System.getProperty("efpi.sharedProbe","").split(",");
+                if (probe.length==3 && boss.equals(probe[0])) {
+                    var fixed=buildArt(tgt,actions,alternatives.get("NAME_HOLD"),sRegs);
+                    var ordered=alternatives.get("NAME_EXPAND");
+                    var separate=ordered==null ? null : new SharedSurfaceExperiment(tgt,bipedRig,
+                        buildArt(tgt,actions,ordered,sRegs),probe[1],probe[2]);
+                    var experiment=new SharedSurfaceExperiment(tgt,bipedRig,fixed,probe[1],probe[2]);
+                    for (var dc:denseClips) for (var frame:dc.models()) {
+                        var model=new LinkedHashMap<String,AffineTransform>();
+                        for (int i=0;i<dc.jointOrder().size();i++) model.put(dc.jointOrder().get(i),frame.get(i));
+                        var sourcePose=Pose.fromModel(bipedRig,model);
+                        experiment.sample(sourcePose);
+                        if (separate!=null) separate.sample(sourcePose);
+                    }
+                    experiment.report();
+                    if (separate!=null) {
+                        separate.report();
+                        try (var writer=Files.newBufferedWriter(outDir.resolve("distal_trial.jsonl"),StandardCharsets.UTF_8)) {
+                            trial(writer,boss+"|DISTAL_ONLY",tgt,bipedRig,separate.distalTrial(),denseClips);
+                        }
+                    }
+                }
                 if (qualityOutput != null) {
                     for (var e : alternatives.entrySet()) {
                         boolean selected = Boolean.getBoolean("efpi.branchExperiment")
                             ? e.getKey().endsWith("_COMBINED") || e.getKey().endsWith("_HOLD")
                             : e.getKey().endsWith("_ALL");
+                        if (Boolean.getBoolean("efpi.ordered")) {
+                            selected=e.getKey().endsWith("_PARTIAL") || e.getKey().endsWith("_EXPAND");
+                        }
                         if (!selected || e.getValue().size()<2) continue;
                         var fit = buildArt(tgt,actions,e.getValue(),sRegs);
                         if (fit.fittedMesh()!=null)

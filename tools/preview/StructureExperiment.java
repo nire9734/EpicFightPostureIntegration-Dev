@@ -87,6 +87,12 @@ final class StructureExperiment {
     static List<MatchPair> solve(Rig source, Rig target, List<SourceRegion> regions,
                                  List<TargetPart> parts, Map<String,String> aliases, Mode mode,
                                  java.util.function.ToDoubleBiFunction<String,String> adjustment) {
+        return solve(source,target,regions,parts,aliases,mode,adjustment,false,false);
+    }
+
+    static List<MatchPair> solve(Rig source, Rig target, List<SourceRegion> regions,
+                                 List<TargetPart> parts, Map<String,String> aliases, Mode mode,
+                                 java.util.function.ToDoubleBiFunction<String,String> adjustment, boolean ordered, boolean promote) {
         if (regions.isEmpty()) return List.of();
         boolean names = mode == Mode.NAME || mode == Mode.FUSION;
         var nodes = new ArrayList<TargetPart>();
@@ -117,6 +123,7 @@ final class StructureExperiment {
                     + (names ? lexical(label,tokens.get(j)) : 0) + adjustment.applyAsDouble(s.rootJoint(),nodes.get(j).jointId());
             }
         }
+        if (ordered) return new OrderedExperiment(source,target,promote).solve(regions,nodes,proxy,base,UNKNOWN);
         int[] match = assign(base);
         double[][] score = base;
         if (mode == Mode.TREE || mode == Mode.FUSION) {

@@ -35,6 +35,11 @@ final class ObservationExperiment {
     private final Set<String> conditional = new HashSet<>();
 
     ObservationExperiment(Path path, Rig rig, Set<String> expected) throws IOException {
+        this(path,rig,expected,0,FRAMES);
+    }
+
+    private ObservationExperiment(Path path,Rig rig,Set<String> expected,int start,int end) throws IOException {
+        if (start<0 || end>FRAMES || end-start<4) throw new IllegalArgumentException("window");
         if (Files.size(path) > 16L*1024*1024) throw new IOException("observation limit");
         var data = new TreeMap<String,Map<String,Sample[]>>();
         try (var file = Files.newBufferedReader(path)) {
@@ -58,13 +63,13 @@ final class ObservationExperiment {
         }
         for (var entry : data.get("neutral").entrySet()) {
             var samples = entry.getValue();
-            var steps = new Vec3[FRAMES-1];
+            var steps = new Vec3[end-start-1];
             Quaternion last = null;
-            for (int t=0;t<FRAMES;t++) {
+            for (int t=start;t<end;t++) {
                 var q = samples[t].quaternion();
                 var cur = new Quaternion(q[0],q[1],q[2],q[3]);
-                if (t>0 && samples[t-1].enabled && samples[t].enabled)
-                    steps[t-1] = BranchExperiment.step(last,cur);
+                if (t>start && samples[t-1].enabled && samples[t].enabled)
+                    steps[t-start-1] = BranchExperiment.step(last,cur);
                 last = cur;
             }
             idle.put(entry.getKey(),steps);
@@ -73,8 +78,8 @@ final class ObservationExperiment {
             var moved = new TreeSet<String>();
             for (String id : rig.parentFirst()) {
                 int count = 0;
-                for (int t=0;t<FRAMES;t++) {
-                    var a = data.get("neutral").get(id)[state.equals("neutral") ? 0 : t];
+                for (int t=start;t<end;t++) {
+                    var a = data.get("neutral").get(id)[state.equals("neutral") ? start : t];
                     var b = data.get(state).get(id)[t];
                     if (a.enabled!=b.enabled || a.draw!=b.draw) conditional.add(id);
                     if (a.enabled && b.enabled && a.moves(b)) count++;
@@ -86,6 +91,17 @@ final class ObservationExperiment {
         System.out.print(path.getFileName()+" conditional="+conditional.size());
         active.forEach((state,ids)->System.out.print(" "+state+"="+ids.size()));
         System.out.println();
+    }
+
+    static void windows(Path path,Set<String> expected,ModelSnapshot source,ModelSnapshot target,
+                        Map<String,String> aliases,List<MatchPair> baseline) throws IOException {
+        if (!Boolean.getBoolean("efpi.windows")) return;
+        for (int span:new int[]{16,24,32}) for (int start=0;start+span<=FRAMES;start+=8) {
+            System.out.printf("WINDOW %s %d %d%n",target.modelId(),start,start+span);
+            var slice=new ObservationExperiment(path,target.rig(),expected,start,start+span);
+            slice.compare(source,target,aliases,baseline);
+            System.out.println("END_WINDOW");
+        }
     }
 
     enum Signal { BASE, IDLE, WALK, ATTACK, MOTION, VISIBILITY, BOTH, LOOK, ALL }
@@ -157,7 +173,9 @@ final class ObservationExperiment {
             var states = new TreeSet<>(Set.of("neutral","look","walk"));
             if (key.equals("vex")) states.add("attack");
             var observation = new ObservationExperiment(Path.of(args[1],"observe-"+key+".tsv"),target.rig(),states);
-            observation.compare(source,target,Map.of(),BodyRegionMatcher.match(source,target).matches());
+            var baseline=BodyRegionMatcher.match(source,target).matches();
+            observation.compare(source,target,Map.of(),baseline);
+            windows(Path.of(args[1],"observe-"+key+".tsv"),states,source,target,Map.of(),baseline);
         }
     }
 }

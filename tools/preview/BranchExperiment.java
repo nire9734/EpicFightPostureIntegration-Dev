@@ -43,6 +43,8 @@ final class BranchExperiment {
     }
 
     private final Rig rig;
+    private final Set<String> distinctHosts=new TreeSet<>();
+    private final Set<String> moving=new HashSet<>();
     private final Set<String> owners=new HashSet<>(), equipment=new TreeSet<>(), core=new TreeSet<>();
     private final Map<Variant,Set<String>> masks=new EnumMap<>(Variant.class);
 
@@ -71,9 +73,30 @@ final class BranchExperiment {
 
     BranchExperiment(ModelSnapshot target, Map<String,Vec3[]> idle, Map<String,Set<String>> active,
                      Set<String> conditional) {
-        rig=target.rig();
-        for (var face:target.mesh().value().orElseThrow().faces()) face.ownerJoint().value().ifPresent(owners::add);
-        var moving=new HashSet<String>();
+        this(target.rig(),target.modelId(),owned(target),idle,active,conditional);
+    }
+
+    private static Set<String> owned(ModelSnapshot target) {
+        var ids=new HashSet<String>();
+        for (var face:target.mesh().value().orElseThrow().faces()) face.ownerJoint().value().ifPresent(ids::add);
+        return ids;
+    }
+
+    // Secondary control: ignore intervening passive mounts when testing for shared supports.
+    private String host(String id) {
+        String p=parent(id);
+        while (parent(p)!=null && !moving.contains(p)) p=parent(p);
+        return p;
+    }
+    Set<String> distinctHosts() { return Set.copyOf(distinctHosts); }
+
+    Set<String> repeated() { return Set.copyOf(masks.get(Variant.PHASE)); }
+
+    BranchExperiment(Rig input,String label,Set<String> faces,Map<String,Vec3[]> idle,
+                     Map<String,Set<String>> active,Set<String> conditional) {
+        rig=input;
+        owners.addAll(faces);
+
         active.values().forEach(moving::addAll);
         // Positive functional anchor and its support path. Other joints can remain unresolved.
         for (String id:active.get("look")) for (String p=id;p!=null;p=parent(p)) core.add(p);
@@ -101,14 +124,20 @@ final class BranchExperiment {
                 if (v==Variant.PHASE && Boolean.getBoolean("efpi.branchControls"))
                     controls(a,b,idle.get(a),idle.get(b));
                 if (p.similarity<.80) continue;
+                if (v==Variant.PHASE && !host(left).equals(host(right))) {
+                    include(distinctHosts,left);
+                    include(distinctHosts,right);
+                }
                 include(masks.get(v),left);
                 include(masks.get(v),right);
                 if (v==Variant.PHASE) System.out.printf(Locale.ROOT,"PEER %s %s %s lag=%d score=%.4f%n",
-                    target.modelId(),a,b,p.lag,p.similarity);
+                    label,a,b,p.lag,p.similarity);
             }
         }
         // A meshless, unobserved holder whose only moving branch was quarantined
         // must not reintroduce the same branch via the descendant proxy.
+        if (Boolean.getBoolean("efpi.ordered"))
+            System.out.printf("HOST %s before=%d after=%d%n",label,masks.get(Variant.PHASE).size(),distinctHosts.size());
         var repeated=Set.copyOf(masks.get(Variant.PHASE));
         var order=new ArrayList<>(rig.parentFirst());
         Collections.reverse(order);
@@ -127,7 +156,7 @@ final class BranchExperiment {
         masks.get(Variant.COMBINED).addAll(equipment);
         masks.get(Variant.COMBINED).addAll(masks.get(Variant.PHASE));
         masks.get(Variant.HOLD).addAll(masks.get(Variant.COMBINED));
-        for (var v:Variant.values()) System.out.println("MASK "+target.modelId()+" "+v+" "+masks.get(v).size());
+        for (var v:Variant.values()) System.out.println("MASK "+label+" "+v+" "+masks.get(v).size());
         for (var id:rig.parentFirst()) {
             boolean locomotion=active.get("walk").contains(id);
             boolean action=active.getOrDefault("attack",Set.of()).contains(id);
@@ -136,7 +165,7 @@ final class BranchExperiment {
                 masks.get(Variant.VISIBLE).contains(id)?"conditional":
                 equipment.contains(id)?"attachment":
                 locomotion && action?"primary_candidate":moving.contains(id)?"mobile":"unknown";
-            System.out.println("ROLE\t"+target.modelId()+"\t"+id+"\t"+role+"\t"+owners.contains(id));
+            System.out.println("ROLE\t"+label+"\t"+id+"\t"+role+"\t"+owners.contains(id));
         }
     }
 
@@ -155,6 +184,26 @@ final class BranchExperiment {
     void compare(ModelSnapshot source,ModelSnapshot target,List<SourceRegion> regions,List<TargetPart> parts,
                  Map<String,String> aliases,StructureExperiment.Mode mode,ToDoubleBiFunction<String,String> base,
                  Map<String,String> reference,Map<String,List<MatchPair>> result) {
+        if (Boolean.getBoolean("efpi.ordered")) {
+            var blocked=masks.get(Variant.COMBINED);
+            var support=OrderedExperiment.supported(target,moving,blocked);
+            for (String kind:List.of("ORDER","OWN","PARTIAL","EXPAND")) {
+                var pairs=StructureExperiment.solve(source.rig(),rig,regions,parts,aliases,mode,(src,id)->{
+                    if (blocked.contains(id)) return 10;
+                    double score=base.applyAsDouble(src,id);
+                    if (!kind.equals("ORDER")) {
+                        if (!support.contains(id)) score+=.18;
+                        else if (moving.contains(id)) score-=.08;
+                    }
+                    return score;
+                },!kind.equals("OWN"),kind.equals("EXPAND"));
+                String key=mode+"_"+kind;
+                long hit=pairs.stream().filter(p->p.targetJoint().equals(reference.get(p.sourceRoot()))).count();
+                System.out.printf("ORDER %s %s agreed=%d/%d total=%d%n",target.modelId(),key,hit,reference.size(),pairs.size());
+                StructureExperiment.log(target.modelId(),key,pairs,source.rig(),rig,aliases,0);
+                result.put(key,pairs);
+            }
+        }
         for (var variant:Variant.values()) {
             var mask=masks.get(variant);
             // Compare re-optimization with leaving the rejected roles open.
