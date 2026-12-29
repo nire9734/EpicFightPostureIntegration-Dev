@@ -188,9 +188,41 @@ final class ClientAssetsProbe {
                 }
             }
             captureReferenceSources(capture, java.nio.file.Path.of(denseDir).resolve("sources"));
+            capturePosedNonHumanoids(mc, refSource.model(), mobDir);
         } catch (Exception | LinkageError ex) {
             log("MULTIMOB_ERROR " + ex);
         }
+    }
+    /** Opt-in neutral setupAnim-posed capture for non-humanoid targets (Spider/Vex)
+     * to distinguish unposed bakeLayer overlaps from true variant conflicts. */
+    private static void capturePosedNonHumanoids(Minecraft mc, ModelSnapshot refSource, java.nio.file.Path mobDir) {
+        try {
+            var spModel = new net.minecraft.client.model.SpiderModel<>(mc.getEntityModels().bakeLayer(ModelLayers.SPIDER));
+            boolean spPosed = false;
+            try { spModel.setupAnim(null, 0f, 0f, 0f, 0f, 0f); spPosed = true; }
+            catch (Throwable t) { log("POSED spider setupAnim(null) failed: " + t); }
+            var spSnap = ModelPartSnapshotAdapter.captureCurrentPose(spModel.root(), "diagnostic:spider_posed",
+                GenericModelPreparation.staticVariant("vanilla spider model; live PartPose setupAnim(0)=" + spPosed), 1);
+            var spOut = mobDir.resolve("minecraft_spider_posed.efpireplay");
+            java.nio.file.Files.deleteIfExists(spOut);
+            LocalReplay.write(spOut, new LocalReplay.Input("minecraft:spider (posed)", refSource, spSnap, java.util.List.of()));
+            log("POSED_CAPTURED spider posed=" + spPosed + " joints=" + spSnap.rig().joints().size()
+                + " faces=" + spSnap.mesh().value().orElseThrow().faces().size());
+        } catch (Exception | LinkageError ex) { log("POSED_ERROR spider " + ex); }
+
+        try {
+            var vexModel = new net.minecraft.client.model.VexModel(mc.getEntityModels().bakeLayer(ModelLayers.VEX));
+            boolean vexPosed = false;
+            try { vexModel.setupAnim(null, 0f, 0f, 0f, 0f, 0f); vexPosed = true; }
+            catch (Throwable t) { log("POSED vex setupAnim(null) failed: " + t); }
+            var vexSnap = ModelPartSnapshotAdapter.capture(vexModel, "diagnostic:vex_posed",
+                GenericModelPreparation.staticVariant("vanilla vex model; setupAnim(0)=" + vexPosed), 1);
+            var vexOut = mobDir.resolve("minecraft_vex_posed.efpireplay");
+            java.nio.file.Files.deleteIfExists(vexOut);
+            LocalReplay.write(vexOut, new LocalReplay.Input("minecraft:vex (posed)", refSource, vexSnap, java.util.List.of()));
+            log("POSED_CAPTURED vex posed=" + vexPosed + " joints=" + vexSnap.rig().joints().size()
+                + " faces=" + vexSnap.mesh().value().orElseThrow().faces().size());
+        } catch (Exception | LinkageError ex) { log("POSED_ERROR vex " + ex); }
     }
     /** Opt-in capture of registered non-Biped EF reference rig+mesh+clip pairs for
      * cross-rig research; active only when efpi.densePreviewDir is set. */

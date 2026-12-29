@@ -150,6 +150,96 @@ public final class BodyRegionMatcher {
         return out;
     }
 
+    private record Obb(Vec3 center, Vec3[] axes, double[] half) {}
+
+    private static Obb obbOf(Rig rig, String jid, Collection<Vec3> worldPts) {
+        var bind = rig.modelBind().get(jid);
+        var inv = rig.inverseModelBind().get(jid);
+        var localPts = new ArrayList<Vec3>(worldPts.size());
+        for (var p : worldPts) localPts.add(inv.transformPoint(p));
+        var lb = boxOf(localPts);
+        Vec3 lCenter = lb.center();
+        Vec3 lHalf = lb.size().scale(0.5);
+        Vec3 ax = bind.columnX(), ay = bind.columnY(), az = bind.columnZ();
+        double lx = Math.max(ax.length(), EPS), ly = Math.max(ay.length(), EPS), lz = Math.max(az.length(), EPS);
+        return new Obb(
+            bind.transformPoint(lCenter),
+            new Vec3[]{ax.scale(1.0 / lx), ay.scale(1.0 / ly), az.scale(1.0 / lz)},
+            new double[]{lHalf.x() * lx, lHalf.y() * ly, lHalf.z() * lz});
+    }
+
+    /** 15-axis Separating Axis Theorem test between two oriented bounding boxes.
+     * Distinguishes empty-air AABB overlaps of rotated limbs from true 3D intersection. */
+    private static boolean obbIntersects(Obb a, Obb b, double tol) {
+        Vec3 d = b.center.subtract(a.center);
+        for (int i = 0; i < 3; i++) {
+            Vec3 axis = a.axes[i];
+            double ra = a.half[i];
+            double rb = Math.abs(b.axes[0].dot(axis)) * b.half[0]
+                + Math.abs(b.axes[1].dot(axis)) * b.half[1]
+                + Math.abs(b.axes[2].dot(axis)) * b.half[2];
+            if (Math.abs(d.dot(axis)) > ra + rb - tol) return false;
+        }
+        for (int j = 0; j < 3; j++) {
+            Vec3 axis = b.axes[j];
+            double rb = b.half[j];
+            double ra = Math.abs(a.axes[0].dot(axis)) * a.half[0]
+                + Math.abs(a.axes[1].dot(axis)) * a.half[1]
+                + Math.abs(a.axes[2].dot(axis)) * a.half[2];
+            if (Math.abs(d.dot(axis)) > ra + rb - tol) return false;
+        }
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                Vec3 raw = a.axes[i].cross(b.axes[j]);
+                double len = raw.length();
+                if (len < 1e-6) continue;
+                Vec3 axis = raw.scale(1.0 / len);
+                double ra = Math.abs(a.axes[0].dot(axis)) * a.half[0]
+                    + Math.abs(a.axes[1].dot(axis)) * a.half[1]
+                    + Math.abs(a.axes[2].dot(axis)) * a.half[2];
+                double rb = Math.abs(b.axes[0].dot(axis)) * b.half[0]
+                    + Math.abs(b.axes[1].dot(axis)) * b.half[1]
+                    + Math.abs(b.axes[2].dot(axis)) * b.half[2];
+                if (Math.abs(d.dot(axis)) > ra + rb - tol) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean pointInObb(Vec3 p, Obb o, double tol) {
+        Vec3 d = p.subtract(o.center);
+        return Math.abs(d.dot(o.axes[0])) <= o.half[0] + tol
+            && Math.abs(d.dot(o.axes[1])) <= o.half[1] + tol
+            && Math.abs(d.dot(o.axes[2])) <= o.half[2] + tol;
+    }
+
+    /** Deterministic voxelized OBB intersection volume inside the smaller OBB.
+     * Avoids overestimating overlap of rotated diagonal limbs from inflated AABBs. */
+    private static double obbOverlapVolume(Obb a, Obb b) {
+        double volA = 8.0 * a.half[0] * a.half[1] * a.half[2];
+        double volB = 8.0 * b.half[0] * b.half[1] * b.half[2];
+        Obb small = volA <= volB ? a : b;
+        Obb large = volA <= volB ? b : a;
+        double smallVol = Math.min(volA, volB);
+        if (smallVol <= EPS) return 0.0;
+        final int N = 8;
+        int inside = 0;
+        int total = N * N * N;
+        for (int ix = 0; ix < N; ix++) {
+            double ux = ((ix + 0.5) / N * 2.0 - 1.0) * small.half[0];
+            Vec3 px = small.center.add(small.axes[0].scale(ux));
+            for (int iy = 0; iy < N; iy++) {
+                double uy = ((iy + 0.5) / N * 2.0 - 1.0) * small.half[1];
+                Vec3 pxy = px.add(small.axes[1].scale(uy));
+                for (int iz = 0; iz < N; iz++) {
+                    double uz = ((iz + 0.5) / N * 2.0 - 1.0) * small.half[2];
+                    if (pointInObb(pxy.add(small.axes[2].scale(uz)), large, 1e-6)) inside++;
+                }
+            }
+        }
+        return smallVol * ((double) inside / total);
+    }
+
     public static List<TargetPart> classifyTarget(ModelSnapshot target) {
         var mesh = target.mesh().value().orElseThrow();
         var rig = mesh.rig();
@@ -157,6 +247,7 @@ public final class BodyRegionMatcher {
         var frame = boxOf(allPts);
 
         var boxes = new LinkedHashMap<String, Box>();
+        var obbs = new LinkedHashMap<String, Obb>();
         var faceCounts = new LinkedHashMap<String, Integer>();
         for (String jid : rig.parentFirst()) {
             var pts = new ArrayList<Vec3>();
@@ -169,6 +260,7 @@ public final class BodyRegionMatcher {
             }
             if (fc > 0) {
                 boxes.put(jid, boxOf(pts));
+                obbs.put(jid, obbOf(rig, jid, pts));
                 faceCounts.put(jid, fc);
             }
         }
@@ -193,25 +285,43 @@ public final class BodyRegionMatcher {
                 if (other.equals(jid)) continue;
                 var ob = entry.getValue();
                 double oVol = Math.max(ob.volume(), EPS);
-                double ov = b.overlapVolume(ob);
+                double aabbOv = b.overlapVolume(ob);
+                if (aabbOv <= EPS) continue;
+                // Skip empty-air AABB overlaps of rotated limbs when tight local-frame OBBs are separated.
+                if (!obbIntersects(obbs.get(jid), obbs.get(other), 1e-4)) continue;
+                double ov = Math.min(aabbOv, obbOverlapVolume(obbs.get(jid), obbs.get(other)));
                 if (ov <= EPS) continue;
-                double ratioMin = ov / Math.min(vol, oVol);
-                double ratioSelf = ov / vol;
+                var oa = obbs.get(jid); var oob = obbs.get(other);
+                double oVolA = Math.max(8.0 * oa.half[0] * oa.half[1] * oa.half[2], EPS);
+                double oVolB = Math.max(8.0 * oob.half[0] * oob.half[1] * oob.half[2], EPS);
+                double ratioMin = ov / Math.min(oVolA, oVolB);
+                double ratioSelf = ov / oVolA;
                 if (ratioMin > maxRatio) {
                     maxRatio = ratioMin;
                     maxWith = other;
                 }
                 // Check nested overlay/accessory strictly by enclosure or parent/child attachment.
                 boolean isChildOfOther = rig.byId().get(jid).parentId().map(other::equals).orElse(false);
+                boolean isParentOfOther = rig.byId().get(other).parentId().map(jid::equals).orElse(false);
                 if ((ob.encloses(b, 0.05) && oVol > vol * 1.05)
                     || (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && ratioMin >= NESTED_OVERLAP_MIN)) {
                     if (b.encloses(ob, 0.05) && vol > oVol * 1.05) {
                         kind = PartKind.NESTED_ACCESSORY;
                         host = other;
                     }
-                } else if (isChildOfOther && ratioSelf < NESTED_OVERLAP_MIN && vol < oVol * 0.5) {
+                } else if (isChildOfOther && ratioSelf >= 0.35 && ratioSelf < NESTED_OVERLAP_MIN && vol < oVol * 0.5) {
                     kind = PartKind.NESTED_ACCESSORY;
                     host = other;
+                } else if ((isChildOfOther || isParentOfOther) && ratioMin < 0.35) {
+                    // Small direct parent-child socket overlap (e.g. articulated arm/leg attached to torso),
+                    // NOT a competing sibling visibility variant (Illusioner arms/robe, Silverfish layers).
+                    continue;
+                } else if (ratioMin < 0.20
+                    && Math.abs(oa.axes[0].dot(oob.axes[0])) < 0.96
+                    && rig.byId().get(jid).parentId().equals(rig.byId().get(other).parentId())) {
+                    // Distinct radial sibling limbs diverging from a shared hub (only touching at the socket),
+                    // NOT parallel overlapping variant layers (Illusioner/Silverfish).
+                    continue;
                 } else if (ratioMin > TOUCH_OVERLAP_MAX) {
                     // Significant non-nested overlap -> mark as potential visibility/variant conflict.
                     if (kind == PartKind.PRIMARY_SOLID) {

@@ -216,7 +216,9 @@ public final class PreviewExporter {
         Path mobsDir = denseDir.resolve("mobs");
         if (Files.isDirectory(mobsDir)) {
             for (String mName : List.of("skeleton", "enderman", "iron_golem", "vex", "spider")) {
-                Path mp = mobsDir.resolve("minecraft_" + mName + ".efpireplay");
+                Path mpPosed = mobsDir.resolve("minecraft_" + mName + "_posed.efpireplay");
+                Path mp = (mName.equals("spider") && Files.isRegularFile(mpPosed))
+                    ? mpPosed : mobsDir.resolve("minecraft_" + mName + ".efpireplay");
                 if (Files.isRegularFile(mp)) targets.put(mName, LocalReplay.read(mp).target());
             }
         }
