@@ -402,6 +402,7 @@ public final class PreviewExporter {
     <option value="normal">Normal RGB</option>
   </select>
   <label><input type="checkbox" id="bindChk"/>Bind Pose</label>
+  <label><input type="checkbox" id="groundChk" checked/>Ground</label>
   <label><input type="checkbox" id="zbufChk" checked/>Z-Buf</label>
   <label><input type="checkbox" id="wireChk"/>Wire</label>
   <label><input type="checkbox" id="boneChk"/>Bones</label>
@@ -642,6 +643,7 @@ function tick(now) {
     const zScale = zoom * fitScale * Math.min(1.0, W / 1020);
     const cyCenter = mob.cy * 0.90;
     const shade = shadeSel.value, useZBuf = document.getElementById('zbufChk').checked;
+    const showGround = document.getElementById('groundChk').checked;
     const wire = document.getElementById('wireChk').checked, showBone = document.getElementById('boneChk').checked;
     const light = norm([0.45, 0.85, 0.65]);
     const srcTex = texCache.get('src');
@@ -694,12 +696,48 @@ function tick(now) {
         ctx.closePath(); ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`; ctx.fill();
       }
     }
-    // Draw ground-level reference tick (y=0) under each model so height/offset stays directly comparable.
-    ctx.strokeStyle = 'rgba(88,166,255,0.28)'; ctx.lineWidth = 1;
-    for (const {ox} of skinned) {
-      const a = project([-0.6, 0, 0], ox, cyCenter, W, H, zScale);
-      const b = project([0.6, 0, 0], ox, cyCenter, W, H, zScale);
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    // Draw subtle translucent Y=0 ground plane with 1-block grid (same plane & scale for all 3 models).
+    // Drawn with low alpha so parts sinking below Y=0 remain clearly visible.
+    if (showGround) {
+      const gxHalf = Math.ceil(mob.ox + 2.0);
+      const gzHalf = 3;
+      const gCorners = [
+        project([-gxHalf, 0, -gzHalf], 0, cyCenter, W, H, zScale),
+        project([ gxHalf, 0, -gzHalf], 0, cyCenter, W, H, zScale),
+        project([ gxHalf, 0,  gzHalf], 0, cyCenter, W, H, zScale),
+        project([-gxHalf, 0,  gzHalf], 0, cyCenter, W, H, zScale)
+      ];
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.05)';
+      ctx.beginPath();
+      ctx.moveTo(gCorners[0][0], gCorners[0][1]);
+      for (let i = 1; i < 4; i++) ctx.lineTo(gCorners[i][0], gCorners[i][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 1;
+      for (let gx = -gxHalf; gx <= gxHalf; gx++) {
+        const a = project([gx, 0, -gzHalf], 0, cyCenter, W, H, zScale);
+        const b = project([gx, 0,  gzHalf], 0, cyCenter, W, H, zScale);
+        ctx.strokeStyle = gx === 0 ? 'rgba(88,166,255,0.34)' : 'rgba(148,163,184,0.18)';
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+      for (let gz = -gzHalf; gz <= gzHalf; gz++) {
+        const a = project([-gxHalf, 0, gz], 0, cyCenter, W, H, zScale);
+        const b = project([ gxHalf, 0, gz], 0, cyCenter, W, H, zScale);
+        ctx.strokeStyle = gz === 0 ? 'rgba(88,166,255,0.34)' : 'rgba(148,163,184,0.18)';
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+      // Per-model Y=0 center crosshair at (ox, 0, 0).
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)'; ctx.lineWidth = 1.4;
+      for (const {ox} of skinned) {
+        const ax = project([-0.45, 0, 0], ox, cyCenter, W, H, zScale);
+        const bx = project([ 0.45, 0, 0], ox, cyCenter, W, H, zScale);
+        const az = project([0, 0, -0.45], ox, cyCenter, W, H, zScale);
+        const bz = project([0, 0,  0.45], ox, cyCenter, W, H, zScale);
+        ctx.beginPath(); ctx.moveTo(ax[0], ax[1]); ctx.lineTo(bx[0], bx[1]); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(az[0], az[1]); ctx.lineTo(bz[0], bz[1]); ctx.stroke();
+      }
+      ctx.restore();
     }
     for (const {def, verts, mats, ox, label} of skinned) {
       if (wire) {
