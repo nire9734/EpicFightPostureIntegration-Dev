@@ -303,4 +303,42 @@ class SegmentGraphTest {
         var r=result.refinements().stream().filter(x->x.mode().equals("rotation-fk")&&x.bands()==2).findFirst().orElseThrow();
         assertEquals("CPU_HYPOTHESIS_PENDING",r.state(),r.toString());assertEquals(0,r.lengthDrift(),1e-8);
     }
+    @Test void regionMotionDecompositionSeparatesResidualModes(){
+        var s=branchBox(true);var t=widerBox();var g=search(s,t);var m=explicitProximal(s,t,false);
+        // Pure rigid sample set.
+        var pure=RegionMotionDecomposition.analyze(g,chain(g),m,branchSamples(s));
+        assertEquals("DECOMPOSITION_DIAGNOSTIC_PENDING",pure.state());
+        assertEquals(RegionMotionDecomposition.ResidualKind.PURE_RIGID,pure.dominantResidual());
+        assertEquals(0,pure.maxRotationLengthDrift(),1e-12);
+        assertEquals(0,pure.maxAffVsRotVertDisp(),1e-12);
+
+        // Small diagonal scale quantization (~3e-5, like CE clips) with zero shear/translation.
+        var scaledSamples=new ArrayList<>(branchSamples(s));
+        var sLocal=new LinkedHashMap<>(scaledSamples.get(1).pose().local());
+        var b=s.rig().byId().get("a").localBind();
+        var diag=AffineTransform.fromColumns(new Vec3(1.00003,0,0),new Vec3(0,0.99997,0),new Vec3(0,0,1),Vec3.ZERO);
+        sLocal.put("a",b.multiply(diag));
+        scaledSamples.set(1,new SegmentMotion.Sample(1,new Pose(s.rig(),sLocal),0));
+        var scaled=RegionMotionDecomposition.analyze(g,chain(g),m,scaledSamples);
+        assertEquals(RegionMotionDecomposition.ResidualKind.SCALE_ONLY_SMALL,scaled.dominantResidual(),scaled.toString());
+        assertTrue(scaled.maxLocalScaleDev()>2e-5);
+        assertTrue(scaled.maxShear()<1e-12);
+        assertTrue(scaled.maxAffVsRotVertDisp()<2e-4);
+        assertEquals(0,scaled.maxRotationLengthDrift(),1e-12);
+
+        // Dynamic helper translation (like EF elbow slide).
+        var transSamples=new ArrayList<>(branchSamples(s));
+        var tLocal=new LinkedHashMap<>(transSamples.get(1).pose().local());
+        tLocal.put("a",b.multiply(AffineTransform.fromColumns(new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1),new Vec3(0,0.08,0))));
+        transSamples.set(1,new SegmentMotion.Sample(1,new Pose(s.rig(),tLocal),0));
+        var trans=RegionMotionDecomposition.analyze(g,chain(g),m,transSamples);
+        assertEquals(RegionMotionDecomposition.ResidualKind.HELPER_TRANSLATION,trans.dominantResidual());
+        assertTrue(trans.maxLocalTranslation()>0.07);
+        assertTrue(trans.maxAffVsRotVertDisp()>0.05);
+
+        // Foreign pose fails closed to PENDING.
+        var bad=new ArrayList<>(branchSamples(s));
+        bad.set(2,new SegmentMotion.Sample(2,Pose.bind(t.rig()),0));
+        assertEquals("PENDING",RegionMotionDecomposition.analyze(g,chain(g),m,bad).state());
+    }
 }
