@@ -1,8 +1,8 @@
 # EFPI 4.0.0 — 5×6 異種基準骨格・身体構造 交差検証マトリクス
 
-- 検証コードHEAD: `32587c3`（`origin/4.0.0`）
+- 検証コードHEAD: `9ef5c0d`（`origin/4.0.0`）
 - 正式進捗: **13/41**（`INTEGRATION.1` 承認済・正式完了保留、本番経路未接続）
-- 検証方式: 方式B（`ReferenceRigFitter`）＋元メッシュポリゴン/UV保持（`79a4d38`）＋`BodyRegionMatcher` 分岐ハブ検出・非ハブ鎖分割禁止（`32587c3`）
+- 検証方式: 方式B（`ReferenceRigFitter`）＋元メッシュポリゴン/UV保持（`79a4d38`）＋非皮膚化親関節バインド禁止・無次元比率ハブ判定（`9ef5c0d`）
 
 ## 1. 実登録基準資産インベントリ（Forge 1.20.1 実Client取得）
 
@@ -16,26 +16,25 @@
 
 ※ `dragon/neutralized` (38t)・`wither/neutralized` (6t) も登録済みだが本マトリクス対象外。3動作すべてが揃っている基準骨格は **`biped` のみ**。技術的適用成立とEFPI本番対応資格は区別する。
 
-## 2. 5×6 交差検証マトリクス（30組：`MATCH_OK=14`, `FIT_OK=14`, `HELD/REJECTED=16`）
+## 2. 5×6 交差検証マトリクス（30組：`MATCH_OK=12`, `FIT_OK=12`, `HELD/REJECTED=18`）
 
 | 対象Mob | `biped` | `enderman` | `iron_golem` | `vex` | `spider` |
 |---|---|---|---|---|---|
-| `zombie` | ✅ `FIT_OK` 20j `uv=62/62` `conn=6.1e-16` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=7.8e-16` `gap=0.051` | ✅ `FIT_OK` 15j `uv=58/58` `conn=6.7e-16` `gap=0.017` | ⚠️ `FIT_OK`※ 17j `uv=54/54` (`Tail→left_leg`, `Hand_R→right_leg` 誤対応) | ⛔ `PARTIAL` (3/6) |
-| `skeleton` | ✅ `FIT_OK` 20j `uv=62/62` `conn=5.0e-16` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=7.8e-16` `gap=0.026` | ✅ `FIT_OK` 15j `uv=58/58` `conn=6.7e-16` `gap=0.009` | ⚠️ `FIT_OK`※ 17j `uv=54/54` (誤対応) | ⛔ `PARTIAL` (5/6) |
+| `zombie` | ✅ `FIT_OK` 20j `uv=62/62` `conn=6.1e-16` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=6.7e-16` `gap=0.004` | ✅ `FIT_OK` 15j `uv=58/58` `conn=6.7e-16` `gap=0.017` | ⛔ `PARTIAL` (5/6) | ⛔ `PARTIAL` (3/6) |
+| `skeleton` | ✅ `FIT_OK` 20j `uv=62/62` `conn=5.0e-16` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=7.8e-16` `gap=0.004` | ✅ `FIT_OK` 15j `uv=58/58` `conn=6.7e-16` `gap=0.009` | ⛔ `PARTIAL` (4/6) | ⛔ `PARTIAL` (5/6) |
 | `enderman` | ✅ `FIT_OK` 20j `uv=62/62` `conn=1.1e-15` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=1.1e-15` `gap=0.004` | ✅ `FIT_OK` 15j `uv=58/58` `conn=8.9e-16` `gap=0.009` | ⛔ `PARTIAL` (3/6) | ⛔ `PARTIAL` (5/6) |
 | `iron_golem` | ✅ `FIT_OK` 20j `uv=74/74` `conn=8.9e-16` `gap=0.094` | ✅ `FIT_OK` 21j `uv=83/83` `conn=1.2e-15` `gap=0.017` | ✅ `FIT_OK` 15j `uv=64/64` `conn=1.1e-15` `gap=0.021` | ⛔ `PARTIAL` (3/6) | ⛔ `PARTIAL` (4/6) |
 | `vex` | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (0/3) |
-| `spider` | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (0/3) | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (3/3) |
+| `spider` | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (0/3) | ⛔ `VARIANT_CONFLICT` (0/3) | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (3/3) |
 
-全 `FIT_OK` 14組で `bind=2.2–8.9e-16`, `pair=0.0000`, `inv=0`, `build=5.8–40.1ms`。
-
-※ **`vex → zombie / skeleton` の偽陽性**：`BodyRegionMatcher` の数値上は 6/6 で `FULL_BODY` となったが、`vex` は脚を持たないため `Tail (x=0) → left_leg (x=-0.119)`、`Hand_R → right_leg` の誤対応が残る。閾値緩和や個別除外は行わず、**自動探索・適合性判定フェーズでの両側対称性・体節意味検証の必須課題**として記録する。
+全 `FIT_OK` 12組で `unskinnedBoundJoints=0`, `bind=2.2–8.9e-16`, `pair=0.0000`, `inv=0`, `build=6.8–33.0ms`。
 
 ## 3. 発見された構造的課題と今回の汎用修正
 
-1. **非皮膚化中継関節を含むハブの領域肥大（修正済 `32587c3`）**：`Enderman` の `Torso`/`Chest` 配下に皮膚なし `Shoulder_R/L` があるため旧判定がサブツリー全体AABB（腕・頭込み）を採用し、`enderman → enderman` が `body` を取りこぼしていた → 子サブツリー全体の皮膚有無で分岐数 `skinnedBranches >= 2` を判定する汎用ルールへ修正。`enderman → enderman` が 6/6（`Chest → body`, `cost=0.053`, `gap=0.004`）で成立。
-2. **非ハブ肢鎖の異部位分割（修正済 `32587c3`）**：`iron_golem → enderman` で前腕 `RA2/LA2` が `right_leg/left_leg` に誤対応していた → 複数分岐ハブ以外の祖先・子孫ペアが別部位へ割れる割当を禁止するグラフ不変条件を追加。`iron_golem → enderman` が 100% 正しい意味対応（`RA1/LA1→arms`, `RR1/LR1→legs`）で成立。
-3. **AABB重複分類の限界（安全保留維持・未変更）**：`vex`（腕と胴体の肩部重複）と `spider`（8脚のラジアル配置によるAABB空中交差）は、`Illusioner`/`Silverfish` 保護のための `CONFLICTING_VARIANT` ガードにより安全保留を維持。実メッシュ/OBB交差判定＋関節可動構造に基づく分類が後続課題。
+1. **非皮膚化親関節バインドによる肩・上腕異常（修正済 `9ef5c0d`・共通原因確定）**：`enderman → zombie/skeleton` および `vex → zombie/skeleton` の4組すべてで、2関節分割時に皮膚なし中継関節 `Shoulder_L/R (v=0)` が近位親 `sProx` としてメッシュに割当されていた（正常10組はすべて `unskinnedBoundJoints=0`） → `srcJointVertPts.containsKey(sPar)` を必須化し、結果に `unskinnedBoundJoints` 診断を追加。`enderman → zombie/skeleton` が `[Arm_L/R (v=54), Hand_L/R (v=42)]` へ切り替わり、`gap` が `0.051/0.026 → 0.004` へ改善。
+2. **補助キャップ関節によるハブ誤認と `vex → zombie/skeleton` 偽陽性（修正済 `9ef5c0d`）**：`Arm_R/L` 配下に補助関節 `Elbow_R/L (12–13v)` と主枝 `Hand_R/L (42–54v)` の2つがあることで旧 `skinnedBranches >= 2` が `Arm` を胴体ハブと誤認し、`chainSplit` 禁止を回避していた → 無次元比率 `bCount * 3 >= maxBranchSize` による主枝のみカウントへ変更。`vex → zombie` (5/6)・`vex → skeleton` (4/6) が `PARTIAL_BODY_DIAGNOSTIC_PENDING` として正しく保留。
+3. **非皮膚化中継関節を含むハブの領域肥大（修正済 `32587c3`）**：`enderman → enderman` が `Chest → body` (`cost=0.053`, `gap=0.004`) で成立。
+4. **AABB重複分類の限界（原因確定・安全保留維持）**：`ModelLayers.VEX` は未回転 rest pose で腕が胴体と `21.3%` 重複、`ModelLayers.SPIDER` は未回転 rest pose で8脚が X 軸上に並んで `50.0%` 重複している（`Illusioner`: `68.4–70.8%`、`Silverfish`: `25.0–100%`）。閾値緩和は行わず、**ライブ姿勢適用後（`setupAnim` 後）の幾何取得** または **実メッシュ/OBB交差＋可視状態検証** が必要であることを記録。
 
 ## 4. `QUALITY` 工程への移管課題
 - 身体構造に応じた関節自由度・運動伝達量の適応（例：硬い胴体側面に接続する肩の上下運動の過剰感抑制。Iron Golem 固有の例外化・Shoulder一律無効化は禁止）
