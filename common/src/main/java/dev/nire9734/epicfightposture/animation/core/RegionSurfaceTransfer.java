@@ -6,8 +6,7 @@ import java.util.*;
  * Read-only heterogeneous exposed-surface experiment. The proposed field is
  * normalized-box surface displacement, not a semantic binding or rigid target
  * rig. A triangle interpolation counterexample applies to ANY corner positions
- * for this field, independent of joint count and weights. No subdivision or
- * runtime admission is performed.
+ * for this field, independent of joint count and weights. Refinement is a separate diagnostic-only hypothesis; no runtime admission.
  */
 public final class RegionSurfaceTransfer {
     private RegionSurfaceTransfer(){}
@@ -16,6 +15,10 @@ public final class RegionSurfaceTransfer {
     public record Fit(String configuration,int train,int holdout,int triangles,
                       double trainCorner,double holdoutCorner,double holdoutSurface,
                       double normalDelta,double areaDelta,double stretchDelta,int opposed,double timeDelta){}
+    public record Refinement(int bands,String mode,String state,int added,int unique,int faces,int virtuals,int samples,
+                             double bindPosition,double bindNormal,double bindArea,double weightError,double outside,
+                             double lengthDrift,double trainVertex,double holdVertex,double holdSurface,double normalDelta,
+                             double areaDelta,int opposed,long work,long elapsedNanos,String derivedFingerprint){}
     public record Result(String state,String reason,boolean oldProximal,boolean parentAnchor,
                          boolean unaryAnchor,boolean oriented,boolean sameSide,boolean separated,
                          double axisDot,double bodyOffset,double sourceContact,double targetContact,
@@ -23,15 +26,15 @@ public final class RegionSurfaceTransfer {
                          int targetFaces,int targetInterior,int probes,int ambiguous,int usableTriangles,
                          int train,int holdout,double projectionDistance,double bindError,
                          double trainLowerBound,double holdoutLowerBound,double boundaryLowerBound,
-                         double comparisonAllowance,List<Fit> fits,long work,long arrayBytes) {
-        public Result {fits=List.copyOf(fits);}
+                         double comparisonAllowance,List<Fit> fits,List<Refinement> refinements,long work,long arrayBytes) {
+        public Result {fits=List.copyOf(fits);refinements=List.copyOf(refinements);}
     }
     private static final class Report{
         boolean old,parent,unary,oriented,side,separate;
         double axis,offset,sc,tc,projection,bind,trainBound,holdBound,boundary,allowance;
         int se,su,st,te,tu,tf,ti,probes,ambiguous,usable,train,hold;
-        long work,bytes;List<Fit> fits=new ArrayList<>();
-        Result result(String state,String reason){return new Result(state,reason,old,parent,unary,oriented,side,separate,axis,offset,sc,tc,se,su,st,te,tu,tf,ti,probes,ambiguous,usable,train,hold,projection,bind,trainBound,holdBound,boundary,allowance,fits,work,bytes);}
+        long work,bytes;List<Fit> fits=new ArrayList<>();List<Refinement> refinements=new ArrayList<>();
+        Result result(String state,String reason){return new Result(state,reason,old,parent,unary,oriented,side,separate,axis,offset,sc,tc,se,su,st,te,tu,tf,ti,probes,ambiguous,usable,train,hold,projection,bind,trainBound,holdBound,boundary,allowance,fits,refinements,work,bytes);}
     }
     private record Box(Vec3 min,Vec3 size){
         Vec3 norm(Vec3 p){return new Vec3((p.x()-min.x())/size.x(),(p.y()-min.y())/size.y(),(p.z()-min.z())/size.z());}
@@ -145,6 +148,134 @@ public final class RegionSurfaceTransfer {
             }
         }
         return new Fit(name,(n+1)/2,n/2,cells.size(),train,hold,surface,normal,area,stretch,opposed,time);
+    }
+    private static Probe project(Vec3 p,Box tb,List<Tri> tris,List<Vec3> norm){
+        Vec3 q=tb.norm(p);double best=Double.POSITIVE_INFINITY;var hits=new ArrayList<Hit>();
+        for(var tri:tris){
+            var h=nearest(tri,q,norm.get(tri.a),norm.get(tri.b),norm.get(tri.c));if(h==null)continue;
+            if(h.distance<best-EPS){hits.clear();best=h.distance;}
+            if(h.distance<=best+EPS)hits.add(h);
+        }
+        if(hits.isEmpty())throw new IllegalArgumentException("unresolved refinement projection");
+        return new Probe(p,List.copyOf(hits));
+    }
+    private static Vec3 goal(Probe p,Mesh sm,CpuSkinner.Result source,AffineTransform isolate,AffineTransform map,double allowance){
+        Vec3 reference=null;
+        for(var h:p.hits){
+            var t=h.tri;var rest=bary(sm.vertices().get(t.a).position(),sm.vertices().get(t.b).position(),sm.vertices().get(t.c).position(),h.a,h.b,h.c);
+            var posed=bary(source.vertices().get(t.a).position(),source.vertices().get(t.b).position(),source.vertices().get(t.c).position(),h.a,h.b,h.c);
+            var g=p.point.add(map.transformDirection(isolate.transformPoint(posed).subtract(rest)));
+            if(reference==null)reference=g;else if(reference.subtract(g).length()>allowance)throw new IllegalArgumentException("ambiguous refined surface");
+        }
+        return reference;
+    }
+    /** Diagnostic rig hypothesis: same supported source tree, mapped pivots;
+     * affine conjugation versus proper rotation-only FK preserving target lengths.
+     * No correspondence, root or action certificate is produced. */
+    private static Refinement refine(ModelSnapshot target,String owner,Mesh sm,String root,List<String> all,
+                                     List<Tri> tris,List<Vec3> norm,Box tb,AffineTransform map,List<SegmentMotion.Sample> samples,
+                                     double allowance,int bands,boolean rigid){
+        long start=System.nanoTime(),work=0;int added=0,unique=0,faces=0,virtuals=0,done=0,opposed=0;
+        double bp=0,bn=0,ba=0,we=0,outside=0,len=0,train=0,hold=0,surface=0,normal=0,area=0;
+        String fingerprint="";String mode=rigid?"rotation-fk":"affine-field";
+        try{
+            var split=LocalMeshSubdivision.split(target,owner,bands);var tm=split.mesh();added=split.addedVertices();unique=split.uniquePositions();faces=split.regionFaces().size();ba=split.areaError();
+            var sr=sm.rig();var tr=tm.rig();var binding=new LinkedHashMap<String,String>();binding.put(root,owner);
+            var joints=new ArrayList<>(tr.joints());var globals=new LinkedHashMap<>(tr.modelBind());
+            var ev=new Evidence(Evidence.Origin.VIRTUAL,"efpi:refinement-hypothesis","conditional region projection; not admitted");
+            for(String id:all)if(!id.equals(root)){
+                String parent=binding.get(sr.byId().get(id).parentId().orElseThrow());
+                if(parent==null)throw new IllegalArgumentException("unsupported intermediate carrier");
+                var pivot=map.transformPoint(sr.modelBind().get(id).translation());
+                if(distanceToBox(pivot,tb)>EPS)throw new IllegalArgumentException("carrier outside observed solid");
+                var q=AffineBindMotion.factor(sr.modelBind().get(id));
+                if(q.distortion()>AffineBindMotion.MOTION_BUDGET)throw new IllegalArgumentException("uncertified bind basis");
+                var rot=q.rotation().rotationMatrix();var global=AffineTransform.fromColumns(rot.columnX(),rot.columnY(),rot.columnZ(),pivot);
+                var local=globals.get(parent).inverse().multiply(global);String name="efpi:refinement/"+id;
+                joints.add(new Rig.Joint(name,"",Optional.of(parent),Rig.Role.JOINT,local,Evidence.Observation.present(local.translation(),ev),ev));
+                globals.put(name,global);binding.put(id,name);
+            }
+            var rig=new Rig(joints);virtuals=binding.size()-1;
+            for(String id:tr.parentFirst())if(SegmentMotion.residual(tr.modelBind().get(id),rig.modelBind().get(id))>EPS)throw new IllegalArgumentException("bind drift");
+            // Precompute geometry probes; independent interior points at triangle
+            // centroids, edge midpoints. Evaluate actual reconstructed facets.
+            var positions=new LinkedHashMap<Vec3,Integer>();
+            var vertexProbe=new TreeMap<Integer,Integer>();for(int i:new TreeSet<>(split.regionVertices()))vertexProbe.put(i,index(positions,tm.vertices().get(i).position()));
+            var cells=new ArrayList<int[]>();
+            for(int f:split.regionFaces()){
+                var ix=tm.faces().get(f).indices();
+                for(int[] k:new int[][]{{0,1,2},{0,2,3},{1,2,3},{1,3,0}}){
+                    int a=ix.get(k[0]),b=ix.get(k[1]),c=ix.get(k[2]);Vec3 x=tm.vertices().get(a).position(),y=tm.vertices().get(b).position(),z=tm.vertices().get(c).position();
+                    cells.add(new int[]{a,b,c,index(positions,mid(x,y)),index(positions,mid(y,z)),index(positions,mid(z,x)),index(positions,bary(x,y,z,1.0/3,1.0/3,1.0/3))});
+                }
+            }
+            work=(long)positions.size()*tris.size()*(samples.size()+1)+(long)samples.size()*(tm.vertices().size()*8L+sm.vertices().size()*8L+vertexProbe.size()*all.size()*all.size()*24L);
+            if(work>MAX_WORK)throw new IllegalArgumentException("refinement work budget");
+            var probes=positions.keySet().stream().map(p->project(p,tb,tris,norm)).toList();
+            var goals=new Vec3[samples.size()][probes.size()];var poses=new ArrayList<Pose>();
+            String sourceParent=sr.byId().get(root).parentId().orElseThrow();var inv=map.inverse();
+            var affine=rigid?new AffineBindMotion(sr,true):null;
+            for(int k=0;k<samples.size();k++){
+                var sp=samples.get(k).pose();var src=CpuSkinner.deform(sm,sp);var isolate=sr.modelBind().get(sourceParent).multiply(sp.model().get(sourceParent).inverse());
+                for(int i=0;i<probes.size();i++)goals[k][i]=goal(probes.get(i),sm,src,isolate,map,allowance);
+                var model=new LinkedHashMap<>(rig.modelBind());
+                for(String id:all){
+                    String tid=binding.get(id);var bind=rig.modelBind().get(tid);
+                    var motion=isolate.multiply(sp.model().get(id)).multiply(sr.inverseModelBind().get(id));
+                    if(!rigid){model.put(tid,map.multiply(motion).multiply(inv).multiply(bind));continue;}
+                    affine.delta(sp,id); // original measured source-only safety budget
+                    var q=AffineBindMotion.factor(motion);if(q.distortion()>AffineBindMotion.MOTION_BUDGET||Math.abs(q.scale()-1)>AffineBindMotion.MOTION_BUDGET)throw new IllegalArgumentException("isolated rotation budget");
+                    var rot=q.rotation().rotationMatrix().multiply(bind);
+                    String parent=rig.byId().get(tid).parentId().orElseThrow();
+                    var center=model.get(parent).transformPoint(rig.byId().get(tid).localBind().translation());
+                    model.put(tid,AffineTransform.fromColumns(rot.columnX(),rot.columnY(),rot.columnZ(),center));
+                }
+                poses.add(Pose.fromModel(rig,model));
+            }
+            var vs=new ArrayList<>(tm.vertices());
+            for(var entry:vertexProbe.entrySet()){
+                int i=entry.getKey(),pi=entry.getValue();var v=vs.get(i);var g=new Vec3[samples.size()];var p=new Vec3[samples.size()][all.size()];
+                for(int k=0;k<g.length;k++){g[k]=goals[k][pi];for(int j=0;j<all.size();j++){var tid=binding.get(all.get(j));p[k][j]=poses.get(k).model().get(tid).multiply(rig.inverseModelBind().get(tid)).transformPoint(v.position());}}
+                var w=fit(p,g,authored(probes.get(pi),sm,sr,all));var influences=new ArrayList<Mesh.Influence>();
+                double sum=Arrays.stream(w).sum();for(int j=0;j<w.length;j++)if(w[j]>0)influences.add(new Mesh.Influence(binding.get(all.get(j)),w[j]/sum));
+                vs.set(i,new Mesh.Vertex(v.position(),v.normal(),v.uvSets(),v.color(),new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,influences,ev),v.evidence()));
+            }
+            var mesh=new Mesh(rig,vs,tm.faces(),ev);fingerprint=SnapshotFingerprint.of(new ModelSnapshot("efpi:diagnostic-refinement",target.modelId(),target.variant(),target.generation(),target.sourceFrame(),rig,Evidence.Observation.present(mesh,ev),ev)).instance();var bind=CpuSkinner.deform(mesh,Pose.bind(rig));
+            for(int i=0;i<vs.size();i++){
+                bp=Math.max(bp,bind.vertices().get(i).position().subtract(vs.get(i).position()).length());
+                if(vs.get(i).normal().value().isPresent())bn=Math.max(bn,bind.vertices().get(i).normal().value().orElseThrow().subtract(vs.get(i).normal().value().orElseThrow()).length());
+            }
+            if(bp>EPS||bn>EPS)throw new IllegalArgumentException("refined bind mismatch");
+            for(int k=0;k<poses.size();k++){
+                var pose=poses.get(k);var actual=CpuSkinner.deform(mesh,pose);we=Math.max(we,actual.maxRawWeightError());
+                for(int i=0;i<vs.size();i++){
+                    var p=actual.vertices().get(i).position();
+                    if(!vertexProbe.containsKey(i))outside=Math.max(outside,p.subtract(bind.vertices().get(i).position()).length());
+                    else {double error=p.subtract(goals[k][vertexProbe.get(i)]).length();if(k%2==0)train=Math.max(train,error);else hold=Math.max(hold,error);}
+                }
+                for(String id:binding.values()){
+                    String par=rig.byId().get(id).parentId().orElseThrow();
+                    len=Math.max(len,Math.abs(pose.model().get(id).translation().subtract(pose.model().get(par).translation()).length()-rig.modelBind().get(id).translation().subtract(rig.modelBind().get(par).translation()).length()));
+                }
+                if(k%2!=0)for(var c:cells){
+                    Vec3 a=actual.vertices().get(c[0]).position(),b=actual.vertices().get(c[1]).position(),d=actual.vertices().get(c[2]).position();
+                    Vec3[] p={a,b,d,mid(a,b),mid(b,d),mid(d,a),bary(a,b,d,1.0/3,1.0/3,1.0/3)};
+                    int[] ids={vertexProbe.get(c[0]),vertexProbe.get(c[1]),vertexProbe.get(c[2]),c[3],c[4],c[5],c[6]};
+                    for(int i=0;i<7;i++)surface=Math.max(surface,p[i].subtract(goals[k][ids[i]]).length());
+                    for(int[] sub:new int[][]{{0,3,5},{3,1,4},{5,4,2},{3,4,5}}){
+                        var cross=p[sub[1]].subtract(p[sub[0]]).cross(p[sub[2]].subtract(p[sub[0]]));
+                        var g=goals[k];var ref=g[ids[sub[1]]].subtract(g[ids[sub[0]]]).cross(g[ids[sub[2]]].subtract(g[ids[sub[0]]]));
+                        area=Math.max(area,Math.abs(cross.length()-ref.length())/2);
+                        if(cross.length()>EPS&&ref.length()>EPS){normal=Math.max(normal,cross.normalized().subtract(ref.normalized()).length());if(cross.dot(ref)<0)opposed++;}
+                    }
+                }
+                done++;
+            }
+            if(outside>EPS)throw new IllegalArgumentException("outside deformation");
+            return new Refinement(bands,mode,"CPU_HYPOTHESIS_PENDING",added,unique,faces,virtuals,done,bp,bn,ba,we,outside,len,train,hold,surface,normal,area,opposed,work,System.nanoTime()-start,fingerprint);
+        }catch(IllegalArgumentException|ArithmeticException|NoSuchElementException ex){
+            return new Refinement(bands,mode,"PENDING: "+ex.getMessage(),added,unique,faces,virtuals,done,bp,bn,ba,we,outside,len,train,hold,surface,normal,area,opposed,work,System.nanoTime()-start,fingerprint);
+        }
     }
     public static Result inspect(SegmentGraph.Search search,SegmentGraph.Candidate candidate,RigMatch match,List<SegmentMotion.Sample> input){
         var r=new Report();
@@ -281,6 +412,8 @@ public final class RegionSurfaceTransfer {
             r.fits.add(compare("branch-projected",all,false,probes,usable,goals,motions,all,sm));
             r.fits.add(compare("main-training-fit",candidate.source().chain(),true,probes,usable,goals,motions,all,sm));
             r.fits.add(compare("branch-training-fit",all,true,probes,usable,goals,motions,all,sm));
+            if(r.ambiguous==0)for(int bands:new int[]{1,2,4,8})for(boolean rigid:new boolean[]{false,true})
+                r.refinements.add(refine(t.snapshot(),owner,sm,root,all,st,normalized,tb,map,samples,r.allowance,bands,rigid));
             return r.result("FIELD_DIAGNOSTIC_PENDING","conditional normalized-box projected displacement; both quad diagonals; fits are max over alternatives; affine carriers only, not rigid target pose or correspondence certificate");
         }catch(IllegalArgumentException|ArithmeticException|NoSuchElementException ex){return r.result("PENDING","field refusal: "+ex.getMessage());}
     }

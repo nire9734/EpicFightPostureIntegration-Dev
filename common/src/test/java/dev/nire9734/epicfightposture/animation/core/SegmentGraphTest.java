@@ -269,4 +269,22 @@ class SegmentGraphTest {
         var r=RegionSurfaceTransfer.inspect(g,chain(g),explicitProximal(s,t,false),samples);
         assertEquals("PENDING",r.state());assertTrue(r.fits().isEmpty());
     }
+    @Test void axialRefinementPreservesBindAndIsBounded(){
+        var t=widerBox();var fp=SnapshotFingerprint.of(t);var m=t.mesh().value().orElseThrow();
+        var r=LocalMeshSubdivision.split(t,"leaf",4);
+        assertEquals(20,r.uniquePositions());assertEquals(24,r.addedVertices());assertEquals(18,r.regionFaces().size());
+        assertEquals(0,r.areaError(),1e-8);assertEquals(0,CpuSkinner.deform(r.mesh(),Pose.bind(t.rig())).maxDisplacement(),1e-8);
+        assertEquals(m.vertices(),r.mesh().vertices().subList(0,m.vertices().size()));assertEquals(fp,SnapshotFingerprint.of(t));
+        boolean refused=false;try{LocalMeshSubdivision.split(t,"leaf",9);}catch(IllegalArgumentException expected){refused=true;}assertTrue(refused);
+    }
+    @Test void refinementRunsActualCpuWithoutCertifyingRegion(){
+        var s=branchBox(true);var t=widerBox();var g=search(s,t);var fp=SnapshotFingerprint.of(t);
+        var r=RegionSurfaceTransfer.inspect(g,chain(g),explicitProximal(s,t,false),branchSamples(s));
+        assertEquals("FIELD_DIAGNOSTIC_PENDING",r.state());assertEquals(8,r.refinements().size());
+        var a=r.refinements().stream().filter(x->x.mode().equals("affine-field")&&x.bands()==4).findFirst().orElseThrow();
+        assertEquals("CPU_HYPOTHESIS_PENDING",a.state(),a.toString());assertEquals(2,a.virtuals());assertEquals(5,a.samples());assertEquals(0,a.bindPosition(),1e-8);
+        assertEquals(0,a.outside(),1e-8);assertEquals(fp,SnapshotFingerprint.of(t));
+        var b=r.refinements().stream().filter(x->x.mode().equals("rotation-fk")&&x.bands()==4).findFirst().orElseThrow();
+        assertEquals("CPU_HYPOTHESIS_PENDING",b.state(),b.toString());assertEquals(0,b.lengthDrift(),1e-8);
+    }
 }
