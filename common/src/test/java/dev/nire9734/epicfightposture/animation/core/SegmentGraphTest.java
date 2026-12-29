@@ -243,4 +243,30 @@ class SegmentGraphTest {
         assertEquals(0,result.targetNormal(),1e-8);assertEquals(0,result.outside(),1e-8);
         assertEquals(fp,SnapshotFingerprint.of(t));
     }
+    @Test void nonAffineInteriorHasCornerIndependentLowerBound(){
+        var a=Vec3.ZERO;var b=new Vec3(2,0,0);var c=new Vec3(0,2,0);
+        assertEquals(0,RegionSurfaceTransfer.triangleLowerBound(a,b,c,new Vec3(1,0,0),.5,.5,0),1e-8);
+        assertEquals(.5,RegionSurfaceTransfer.triangleLowerBound(a,b,c,new Vec3(1,1,0),.5,.5,0),1e-8);
+    }
+    private static ModelSnapshot widerBox(){
+        var t=branchBox(false);var m=t.mesh().value().orElseThrow();
+        var vs=m.vertices().stream().map(v->new Mesh.Vertex(new Vec3(v.position().x()*2,v.position().y()*1.5,v.position().z()),v.normal(),v.uvSets(),v.color(),v.skin(),v.evidence())).toList();
+        return new ModelSnapshot(t.provider(),t.modelId(),t.variant(),t.generation(),t.sourceFrame(),t.rig(),Evidence.Observation.present(new Mesh(t.rig(),vs,m.faces(),E),E),E);
+    }
+    @Test void differentShapeGetsSurfaceExperimentButNeverAdmission(){
+        var s=branchBox(true);var t=widerBox();var g=search(s,t);var fp=SnapshotFingerprint.of(t);
+        var r=RegionSurfaceTransfer.inspect(g,chain(g),explicitProximal(s,t,false),branchSamples(s));
+        assertEquals("FIELD_DIAGNOSTIC_PENDING",r.state(),r.toString());
+        assertFalse(r.oldProximal());assertTrue(r.oriented());assertTrue(r.separated());
+        assertEquals(8,r.targetUnique());assertEquals(0,r.targetInterior());assertEquals(24,r.usableTriangles());
+        assertEquals(4,r.fits().size());assertEquals(3,r.train());assertEquals(2,r.holdout());
+        assertEquals(0,r.bindError(),1e-8);assertTrue(r.fits().get(0).holdoutSurface()>0);
+        assertEquals(fp,SnapshotFingerprint.of(t));
+    }
+    @Test void foreignSurfaceSampleRemainsPending(){
+        var s=branchBox(true);var t=widerBox();var g=search(s,t);var samples=new ArrayList<>(branchSamples(s));
+        samples.set(2,new SegmentMotion.Sample(2,Pose.bind(t.rig()),0));
+        var r=RegionSurfaceTransfer.inspect(g,chain(g),explicitProximal(s,t,false),samples);
+        assertEquals("PENDING",r.state());assertTrue(r.fits().isEmpty());
+    }
 }

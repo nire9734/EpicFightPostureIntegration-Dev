@@ -1,1 +1,1 @@
-I1 S4 local branch shape gate, source configuration comparison and isolated CPU diagnostic
+I1 S4e/f heterogeneous projected surface lower bound and constrained holdout fitting

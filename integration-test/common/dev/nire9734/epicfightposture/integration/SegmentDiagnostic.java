@@ -75,6 +75,7 @@ final class SegmentDiagnostic {
                 if(branchFitAttempts<4&&search.proposal().contains(c)&&!c.source().externalChildren().isEmpty()){
                     branchFitAttempts++;
                     System.out.println(prefix+"BRANCH_REGION source="+c.source().chain()+" target="+c.target().chain()+" "+BranchRegionMotion.inspect(search,c,jointMatch,samples));
+                    System.out.println(prefix+"SURFACE_TRANSFER source="+c.source().chain()+" target="+c.target().chain()+" "+RegionSurfaceTransfer.inspect(search,c,jointMatch,samples));
                     for(var fit:SegmentMotion.branchFits(s,c.source(),samples))
                         System.out.println(prefix+"BRANCH_FIT source="+c.source().chain()+" target="+c.target().chain()+" "+fit);
                 }
