@@ -1,7 +1,7 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`94c82f9`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`488f2aa3450c7caf379d70027a6456ce7333be8f`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合・ヒンジピボット保持・退化面と法線反転の診断分離。
@@ -20,6 +20,13 @@
   - `94c82f9`：**`CataclysmABPreviewExporter` 埋め込みJSONルート閉じ括弧 `}` 欠落を修正・再生成＆実ブラウザ検証完了（コンソールエラー0・9クリップ・3モデル描画・再生時間進行確認）**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
+
+## 動的品質評価・全体探索・Pivot比較（`488f2aa`）
+- **S1** `MotionQualityReport` は既存CPU Skinningを使い、単関節30°回転の3軸テストで、子孫・非子孫にかかるSkin Weightの理論応答と実際の頂点移動を比較する。JSONLに関節・領域・符号付きゲイン・誤差を出力。キャプチャ済みクリップを走査し、局所基底・Bind長で正規化した並進・面積/辺長・領域重心の速度差・Bindで最も近い親子領域頂点ペアの離隔増分とピークフレームを記録する。元クリップ側の計測も出力し、意図的な変形や元からの離隔は診断所見として扱う。離隔値の定義は過去の毎フレーム最近傍指標と異なる。
+- **S2** `RegionGraphExperiment` は位置・形状・分岐・祖先関係・連鎖の長さから、未割当も含む一対一仮説を幅48のビーム探索で順位付けする。Cataclysm 3体×9クリップで最上位候補を試行。Test C→探索候補の最大離隔増分（block）は Ignis **0.925→0.732**、Maledictus **0.921→2.200**、Scylla **0.614→0.776**。Scyllaのchest・head・両腕とMaledictusのbodyを回復したが、装飾や蛇・弓弦への誤割当が残る。Maledictusの上位2候補のスコア差は約0.0005。Test B/Cを比較基準に維持し、探索候補は診断専用。
+- **S3** Dragonでは回転応答を前後脚のメッシュで確認。後脚先端は1部位を2関節で共有し、最大Pivot差が約0.694 block。一対一部位のみ元Pivotへ戻す試験で右前足先の最大離隔 **0.733→0.406**、左前足先 **0.558→0.329**、左右後脚の最大値 **1.317/1.454** は同値。翼側の最大値はわずかに増えたため試験用に留める。Vexの両翼は基準Bind入力で頂点RMS **0.500 block** の初期変位を観測。3軸プローブは設計上の回転に追従し、実クリップの開閉方向の正否は未判定。合成試験で逆回転・欠落・漏れ・Pivotずれを識別した。
+- **S4** Core Lab **182/182**、Forge `LocalRigAdmissionTest` **10/10**。キャプチャ済みIllusioner/Silverfish各2入力はいずれも `VARIANT_CONFLICT_PENDING`。7×11行列は **14成立・58保留・19組再生・21,934フレーム** を再現し、従来HTMLとSHA一致。CataclysmのTest B/C各9クリップ×3体（54組）のHTML埋め込みJSONをパースし、フレーム配列を検証。正式FULL/Client CIは未実行。
+- **ローカル再現** Core LabのJava出力をclasspathに入れ、Java 17で `tools/preview/{PreviewExporter,CataclysmABPreviewExporter,RegionGraphExperiment,AuthoredPivotExperiment}.java` をUTF-8でコンパイル（`-sourcepath common/src/main/java`）。既存入力と各Exporterを使い、Java起動に `-Defpi.motionQuality=true` を追加すると出力HTMLと同階層へ `matrix_motion_quality.jsonl` / `cataclysm_motion_quality.jsonl` を生成する。Cataclysmには `-Defpi.graphExperiment=true`、行列には `-Defpi.authoredPivotPair=dragon|ender_dragon` を併用。PowerShellでは各 `-D` 引数を単一引用符で囲む。今回の出力先は `.efpi-local/preview/motion/`。
 
 ## 今回実施した複雑な身体構造・異種モデル基盤の有限検証（`93d0708`）
 - **1. `Dragon` / `Wither` 実資産取得・評価（Forge 1.20.1 実Client取得成功）**：
@@ -83,6 +90,6 @@
 - **Test B / C 成立状況**: `Ignis`（`B=OK 6`, `C=OK 6, j=64, uv=589/589`）・`Maledictus`（`B=OK 6`, `C=OK 10, j=58, uv=494/494`）・`Scylla`（`B=OK 6`, `C=OK 10, j=122, uv=810/810`）。
 
 ## 残存課題・次の作業
-1. ユーザーによる `.efpi-local/preview/cataclysm_test_b_vs_c.html`（Test B vs Test C）および `.efpi-local/preview/index.html`（`Dragon` 4脚・`Wither` 対照）の目視確認。
-2. `Cataclysm` 3体の Test C（4.0.0 自動解析）残存誤対応（`Maledictus` `bow/bow_string/string2`・`Chest↔head`、`Scylla` `Chest↔l_armor`、`Ignis` 脚非存在の区別）のさらなる改善（`srcHub` 分岐次数整合）。
-3. **`INTEGRATION.1` 正式検証・最小本番接続**（未承認の間は未接続維持）。
+1. 元の可動・可視性の証拠を使い、主骨格と従属領域を分ける。Ignisの不存在領域と不足関節を区別し、Scyllaの蛇・鎖、Maledictusの武器を腕の仮説から分離する。利用可能な部品名は補助証拠として検討する。
+2. Dragon後脚の共有メッシュ分割と局所軸を独立に試験する。Vexは元の翼ヒンジ方向と位相の証拠を取得し、Bind変位と開閉方向を分離する。既存2つのHTMLは開発者による確認に再利用できる。
+3. 動的評価は現状ログのピークと合成プローブまで。正規化軌跡の比較・動的貫通・実クリップでの閾値検証を追加する。正式進捗は13/41、I1正式完了は保留。本番Patch/Renderer接続は別判断。
