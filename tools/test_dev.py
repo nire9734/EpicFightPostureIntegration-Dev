@@ -29,7 +29,7 @@ class DevTest(unittest.TestCase):
             dev.launch(Path("C:/work space/gradlew.bat"), ["--tests", "*SegmentGraphTest"],
                        Path("C:/work space"), {"JAVA_HOME": "C:/Java/JDK 17"})
             command = mocked.call_args.args[0]
-            self.assertIn('"C:/work space/gradlew.bat"', command)
+            self.assertIn(f'"{Path("C:/work space/gradlew.bat")}"', command)
             with self.assertRaises(RuntimeError):
                 dev.launch(Path("C:/work&bad/gradlew.bat"), [], Path("C:/work"), {"JAVA_HOME": "C:/Java"})
 

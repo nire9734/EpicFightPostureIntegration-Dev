@@ -190,6 +190,19 @@ def run(args):
                     raise RuntimeError("less than 2 GiB free; no client started")
                 game, resources = out / "game", out / "resources"
                 game.mkdir()
+                if args.loader == "forge":
+                    # Avoid Forge 1.20.1 fmlearlydisplay SimpleFont FileSystemNotFoundException crash on Windows.
+                    cfg = game / "config"
+                    cfg.mkdir()
+                    (cfg / "fml.toml").write_text(
+                        'earlyWindowHeight = 480\nversionCheck = true\nearlyWindowControl = false\n'
+                        'earlyWindowFBScale = 1\nearlyWindowProvider = "fmlearlywindow"\nearlyWindowWidth = 854\n'
+                        'earlyWindowMaximized = false\ndefaultConfigPath = "defaultconfigs"\n'
+                        'disableOptimizedDFU = true\nearlyWindowSkipGLVersions = []\n'
+                        'earlyWindowLogHelpMessage = false\nmaxThreads = -1\n'
+                        'earlyWindowSquir = false\nearlyWindowShowCPU = false\n',
+                        encoding="utf-8",
+                    )
                 structure(resources / "data" / MOD / structures / "efpi_integration_empty.nbt", version)
                 flags = ["--console=plain", "--max-workers=2", "--no-daemon"]
                 if args.offline: flags.append("--offline")
