@@ -1,1 +1,1 @@
-I1 integrated terminal mesh refinement and conditional affine/rotation CPU hypotheses
+I1 isolated rotation safety and observed source feature ring comparison

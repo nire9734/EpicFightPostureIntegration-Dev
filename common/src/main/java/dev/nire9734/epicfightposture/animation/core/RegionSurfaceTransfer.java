@@ -149,6 +149,9 @@ public final class RegionSurfaceTransfer {
         }
         return new Fit(name,(n+1)/2,n/2,cells.size(),train,hold,surface,normal,area,stretch,opposed,time);
     }
+    private static double linearDistance(AffineTransform a,AffineTransform b){
+        return Math.hypot(Math.hypot(a.columnX().subtract(b.columnX()).length(),a.columnY().subtract(b.columnY()).length()),a.columnZ().subtract(b.columnZ()).length());
+    }
     private static Probe project(Vec3 p,Box tb,List<Tri> tris,List<Vec3> norm){
         Vec3 q=tb.norm(p);double best=Double.POSITIVE_INFINITY;var hits=new ArrayList<Hit>();
         for(var tri:tris){
@@ -174,12 +177,12 @@ public final class RegionSurfaceTransfer {
      * No correspondence, root or action certificate is produced. */
     private static Refinement refine(ModelSnapshot target,String owner,Mesh sm,String root,List<String> all,
                                      List<Tri> tris,List<Vec3> norm,Box tb,AffineTransform map,List<SegmentMotion.Sample> samples,
-                                     double allowance,int bands,boolean rigid){
+                                     double allowance,int bands,boolean rigid,List<Double> featureCuts){
         long start=System.nanoTime(),work=0;int added=0,unique=0,faces=0,virtuals=0,done=0,opposed=0;
         double bp=0,bn=0,ba=0,we=0,outside=0,len=0,train=0,hold=0,surface=0,normal=0,area=0;
-        String fingerprint="";String mode=rigid?"rotation-fk":"affine-field";
+        String fingerprint="";String mode=(rigid?"rotation-fk":"affine-field")+(featureCuts==null?"":"-features");
         try{
-            var split=LocalMeshSubdivision.split(target,owner,bands);var tm=split.mesh();added=split.addedVertices();unique=split.uniquePositions();faces=split.regionFaces().size();ba=split.areaError();
+            var split=featureCuts==null?LocalMeshSubdivision.split(target,owner,bands):LocalMeshSubdivision.split(target,owner,featureCuts);var tm=split.mesh();added=split.addedVertices();unique=split.uniquePositions();faces=split.regionFaces().size();ba=split.areaError();
             var sr=sm.rig();var tr=tm.rig();var binding=new LinkedHashMap<String,String>();binding.put(root,owner);
             var joints=new ArrayList<>(tr.joints());var globals=new LinkedHashMap<>(tr.modelBind());
             var ev=new Evidence(Evidence.Origin.VIRTUAL,"efpi:refinement-hypothesis","conditional region projection; not admitted");
@@ -214,7 +217,15 @@ public final class RegionSurfaceTransfer {
             var probes=positions.keySet().stream().map(p->project(p,tb,tris,norm)).toList();
             var goals=new Vec3[samples.size()][probes.size()];var poses=new ArrayList<Pose>();
             String sourceParent=sr.byId().get(root).parentId().orElseThrow();var inv=map.inverse();
-            var affine=rigid?new AffineBindMotion(sr,true):null;
+            // The entire source rig is not a required rigid approximation in this
+            // isolated experiment: full affine FK and parent inverse remain exact.
+            // Only the supported subtree needs the existing local/dynamic budgets.
+            if(rigid)for(String id:all){
+                var j=sr.byId().get(id);
+                var f=AffineBindMotion.factor(j.localBind());
+                if(j.evidence().origin()!=Evidence.Origin.AUTHORED||f.distortion()>AffineBindMotion.LOCAL_BUDGET)
+                    throw new IllegalArgumentException("isolated carrier local bind budget: "+id+" "+f.distortion());
+            }
             for(int k=0;k<samples.size();k++){
                 var sp=samples.get(k).pose();var src=CpuSkinner.deform(sm,sp);var isolate=sr.modelBind().get(sourceParent).multiply(sp.model().get(sourceParent).inverse());
                 for(int i=0;i<probes.size();i++)goals[k][i]=goal(probes.get(i),sm,src,isolate,map,allowance);
@@ -223,7 +234,14 @@ public final class RegionSurfaceTransfer {
                     String tid=binding.get(id);var bind=rig.modelBind().get(tid);
                     var motion=isolate.multiply(sp.model().get(id)).multiply(sr.inverseModelBind().get(id));
                     if(!rigid){model.put(tid,map.multiply(motion).multiply(inv).multiply(bind));continue;}
-                    affine.delta(sp,id); // original measured source-only safety budget
+                    var localDelta=sr.byId().get(id).localBind().inverse().multiply(sp.local().get(id));
+                    var localRotation=AffineBindMotion.factor(localDelta).rotation().rotationMatrix();
+                    if(linearDistance(localDelta,localRotation)>AffineBindMotion.LOCAL_BUDGET)
+                        throw new IllegalArgumentException("isolated carrier local motion budget: "+id);
+                    // Same existing dimensionless dynamic bound, on the actual
+                    // isolated skin motion rather than unrelated world joints.
+                    if(linearDistance(motion,AffineBindMotion.factor(motion).rotation().rotationMatrix())>AffineBindMotion.MOTION_BUDGET)
+                        throw new IllegalArgumentException("isolated carrier dynamic budget: "+id);
                     var q=AffineBindMotion.factor(motion);if(q.distortion()>AffineBindMotion.MOTION_BUDGET||Math.abs(q.scale()-1)>AffineBindMotion.MOTION_BUDGET)throw new IllegalArgumentException("isolated rotation budget");
                     var rot=q.rotation().rotationMatrix().multiply(bind);
                     String parent=rig.byId().get(tid).parentId().orElseThrow();
@@ -413,7 +431,14 @@ public final class RegionSurfaceTransfer {
             r.fits.add(compare("main-training-fit",candidate.source().chain(),true,probes,usable,goals,motions,all,sm));
             r.fits.add(compare("branch-training-fit",all,true,probes,usable,goals,motions,all,sm));
             if(r.ambiguous==0)for(int bands:new int[]{1,2,4,8})for(boolean rigid:new boolean[]{false,true})
-                r.refinements.add(refine(t.snapshot(),owner,sm,root,all,st,normalized,tb,map,samples,r.allowance,bands,rigid));
+                r.refinements.add(refine(t.snapshot(),owner,sm,root,all,st,normalized,tb,map,samples,r.allowance,bands,rigid,null));
+            // Candidate rings aligned to observed source surface vertices; no
+            // fitting/evaluation frames are used to choose their locations.
+            var cuts=new TreeSet<Double>();int longAxis=dominant(td);
+            for(var p:srcPts){double f=component(sb.norm(p),longAxis);if(f>EPS&&f<1-EPS)cuts.add(f);}
+            var features=new ArrayList<Double>();for(double f:cuts)if(features.isEmpty()||f-features.get(features.size()-1)>EPS)features.add(f);
+            if(r.ambiguous==0&&!features.isEmpty()&&features.size()<=7)for(boolean rigid:new boolean[]{false,true})
+                r.refinements.add(refine(t.snapshot(),owner,sm,root,all,st,normalized,tb,map,samples,r.allowance,features.size()+1,rigid,features));
             return r.result("FIELD_DIAGNOSTIC_PENDING","conditional normalized-box projected displacement; both quad diagonals; fits are max over alternatives; affine carriers only, not rigid target pose or correspondence certificate");
         }catch(IllegalArgumentException|ArithmeticException|NoSuchElementException ex){return r.result("PENDING","field refusal: "+ex.getMessage());}
     }

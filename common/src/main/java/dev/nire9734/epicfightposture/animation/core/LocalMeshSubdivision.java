@@ -33,6 +33,13 @@ public final class LocalMeshSubdivision {
     }
     public static Result split(ModelSnapshot snapshot,String owner,int bands){
         if(bands<1||bands>8)throw new IllegalArgumentException("subdivision budget");
+        var cuts=new ArrayList<Double>();for(int j=1;j<bands;j++)cuts.add(j/(double)bands);
+        return split(snapshot,owner,cuts);
+    }
+    public static Result split(ModelSnapshot snapshot,String owner,List<Double> inputCuts){
+        var cuts=List.copyOf(inputCuts);int bands=cuts.size()+1;
+        if(bands>8)throw new IllegalArgumentException("subdivision budget");
+        double last=0;for(double cut:cuts){if(!Double.isFinite(cut)||cut<=last||cut>=1)throw new IllegalArgumentException("invalid split fractions");last=cut;}
         var obs=TerminalGeometry.inspect(snapshot,owner);
         if(!obs.independent()||obs.candidate().isEmpty())throw new IllegalArgumentException("no independent terminal solid");
         var term=obs.candidate().orElseThrow();var mesh=snapshot.mesh().value().orElseThrow();
@@ -53,7 +60,7 @@ public final class LocalMeshSubdivision {
             int[] left=new int[bands+1],right=new int[bands+1];left[0]=a;right[0]=b;left[bands]=d;right[bands]=c;
             for(int j=1;j<bands;j++){
                 boolean asc=coordinate(vs.get(a).position(),axis)<coordinate(vs.get(d).position(),axis);
-                double f=(asc?j:bands-j)/(double)bands;
+                double f=cuts.get((asc?j:bands-j)-1);
                 left[j]=vs.size();vs.add(interpolate(vs.get(asc?a:d),vs.get(asc?d:a),f));
                 right[j]=vs.size();vs.add(interpolate(vs.get(asc?b:c),vs.get(asc?c:b),f));
             }

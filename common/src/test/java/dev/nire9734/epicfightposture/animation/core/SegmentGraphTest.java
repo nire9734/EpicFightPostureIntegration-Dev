@@ -287,4 +287,20 @@ class SegmentGraphTest {
         var b=r.refinements().stream().filter(x->x.mode().equals("rotation-fk")&&x.bands()==4).findFirst().orElseThrow();
         assertEquals("CPU_HYPOTHESIS_PENDING",b.state(),b.toString());assertEquals(0,b.lengthDrift(),1e-8);
     }
+    @Test void featureCutsPreserveConformingBoundary(){
+        var t=widerBox();var r=LocalMeshSubdivision.split(t,"leaf",List.of(.2,.65));
+        assertEquals(16,r.uniquePositions());assertEquals(16,r.addedVertices());assertEquals(14,r.regionFaces().size());
+        assertEquals(0,r.areaError(),1e-8);
+        assertEquals(4L,r.regionVertices().stream().map(i->r.mesh().vertices().get(i).position()).distinct().filter(p->Math.abs(p.x()-1.6)<1e-8).count());
+    }
+    @Test void isolatedRotationDoesNotApproximateUnrelatedSourceJoint(){
+        var s=branchBox(true);var old=s.mesh().value().orElseThrow();var joints=new ArrayList<>(s.rig().joints());
+        var stretch=AffineTransform.fromColumns(new Vec3(2,0,0),new Vec3(0,1,0),new Vec3(0,0,1),new Vec3(0,3,0));
+        joints.add(new Rig.Joint("unrelated","",Optional.of("r"),Rig.Role.JOINT,stretch,Evidence.Observation.present(stretch.translation(),E),E));
+        var rig=new Rig(joints);s=new ModelSnapshot(s.provider(),s.modelId(),s.variant(),s.generation(),s.sourceFrame(),rig,
+            Evidence.Observation.present(new Mesh(rig,old.vertices(),old.faces(),E),E),E);
+        var t=widerBox();var g=search(s,t);var result=RegionSurfaceTransfer.inspect(g,chain(g),explicitProximal(s,t,false),branchSamples(s));
+        var r=result.refinements().stream().filter(x->x.mode().equals("rotation-fk")&&x.bands()==2).findFirst().orElseThrow();
+        assertEquals("CPU_HYPOTHESIS_PENDING",r.state(),r.toString());assertEquals(0,r.lengthDrift(),1e-8);
+    }
 }
