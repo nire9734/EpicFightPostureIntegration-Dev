@@ -107,19 +107,54 @@ public final class BodyRegionMatcher {
     }
 
     /** Compute normalization frame from non-degenerate 3D solid parts so thin 2D planar
-     * appendages (wings/capes/fins) do not distort the core body aspect ratio or center.
+     * appendages (wings/capes/fins) and extreme protruding outliers (e.g. long tails/weapons
+     * extending far beyond the core body) do not distort the core aspect ratio or center.
      * Falls back to all vertices if no 3D solid exists. */
     private static Box solidCoreFrame(Mesh mesh, Collection<Box> partBoxes, List<Vec3> allPts) {
+        var solids = new ArrayList<Box>();
+        for (var b : partBoxes) {
+            if (!isFlatPlane(b)) solids.add(b);
+        }
+        if (solids.isEmpty()) return boxOf(allPts);
+        // When enough 3D solids exist, exclude extreme spatial/extent outliers (>3x median spread)
+        // so a single long protruding tail or weapon cannot collapse normalized body matching.
+        List<Box> core = solids;
+        if (solids.size() >= 4) {
+            double[] dists = new double[solids.size()];
+            double[] cx = new double[solids.size()], cy = new double[solids.size()], cz = new double[solids.size()];
+            double[] maxDim = new double[solids.size()];
+            for (int i = 0; i < solids.size(); i++) {
+                var c = solids.get(i).center();
+                var s = solids.get(i).size();
+                cx[i] = c.x(); cy[i] = c.y(); cz[i] = c.z();
+                maxDim[i] = Math.max(s.x(), Math.max(s.y(), s.z()));
+            }
+            Vec3 med = new Vec3(median(cx), median(cy), median(cz));
+            for (int i = 0; i < solids.size(); i++) {
+                dists[i] = solids.get(i).center().subtract(med).length();
+            }
+            double medDist = Math.max(median(dists), 1e-3);
+            double medDim = Math.max(median(maxDim), 1e-3);
+            var filtered = new ArrayList<Box>(solids.size());
+            for (int i = 0; i < solids.size(); i++) {
+                if (dists[i] <= medDist * 3.0 && maxDim[i] <= medDim * 3.0) filtered.add(solids.get(i));
+            }
+            if (filtered.size() >= 3) core = filtered;
+        }
         double x0 = Double.POSITIVE_INFINITY, y0 = Double.POSITIVE_INFINITY, z0 = Double.POSITIVE_INFINITY;
         double x1 = Double.NEGATIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY, z1 = Double.NEGATIVE_INFINITY;
-        boolean any = false;
-        for (var b : partBoxes) {
-            if (isFlatPlane(b)) continue;
-            any = true;
+        for (var b : core) {
             x0 = Math.min(x0, b.min().x()); y0 = Math.min(y0, b.min().y()); z0 = Math.min(z0, b.min().z());
             x1 = Math.max(x1, b.max().x()); y1 = Math.max(y1, b.max().y()); z1 = Math.max(z1, b.max().z());
         }
-        return any ? new Box(new Vec3(x0, y0, z0), new Vec3(x1, y1, z1)) : boxOf(allPts);
+        return new Box(new Vec3(x0, y0, z0), new Vec3(x1, y1, z1));
+    }
+
+    private static double median(double[] vals) {
+        double[] copy = vals.clone();
+        Arrays.sort(copy);
+        int n = copy.length;
+        return (n % 2 == 1) ? copy[n / 2] : 0.5 * (copy[n / 2 - 1] + copy[n / 2]);
     }
 
     private static Vec3 sortedVec(Vec3 v) {
@@ -455,6 +490,45 @@ public final class BodyRegionMatcher {
                 box.min(), box.max(), normPoint(box.center(), frame), normSize(box, frame)));
         }
         return regions;
+    }
+
+    /**
+     * Read-only topological breakdown of overlapping CONFLICTING_VARIANT parts.
+     * Never relaxes classification; enables callers to distinguish dense rigid child
+     * sub-cubes from sibling visibility variants without joint-name heuristics.
+     */
+    public record ConflictTopology(
+        int parentChild,
+        int sibling,
+        int crossBranch,
+        int rotatedLeafChildren
+    ) {}
+
+    public static ConflictTopology analyzeConflictTopology(Rig rig, List<TargetPart> parts) {
+        int pc = 0, sib = 0, cross = 0, rotLeaf = 0;
+        for (var p : parts) {
+            if (p.kind() != PartKind.CONFLICTING_VARIANT) continue;
+            String o = p.overlapWith();
+            if (o.isEmpty() || !rig.byId().containsKey(o)) { cross++; continue; }
+            boolean isChild = rig.byId().get(p.jointId()).parentId().map(o::equals).orElse(false);
+            boolean isPar = rig.byId().get(o).parentId().map(p.jointId()::equals).orElse(false);
+            boolean isSib = rig.byId().get(p.jointId()).parentId().equals(rig.byId().get(o).parentId());
+            if (isChild || isPar) {
+                pc++;
+                if (isChild && rig.children().get(p.jointId()).isEmpty()) {
+                    var loc = rig.byId().get(p.jointId()).localBind();
+                    double rotDev = loc.columnX().subtract(new Vec3(1, 0, 0)).length()
+                        + loc.columnY().subtract(new Vec3(0, 1, 0)).length()
+                        + loc.columnZ().subtract(new Vec3(0, 0, 1)).length();
+                    if (rotDev > 1e-4) rotLeaf++;
+                }
+            } else if (isSib) {
+                sib++;
+            } else {
+                cross++;
+            }
+        }
+        return new ConflictTopology(pc, sib, cross, rotLeaf);
     }
 
     public static Result match(ModelSnapshot source, ModelSnapshot target) {

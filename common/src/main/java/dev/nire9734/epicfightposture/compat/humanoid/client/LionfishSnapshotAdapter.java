@@ -34,7 +34,8 @@ public final class LionfishSnapshotAdapter {
                              SnapshotCapture out,Set<AdvancedModelBox> visited,Evidence e) throws ReflectiveOperationException {
         if(!visited.add(p)) throw new IllegalArgumentException("shared/cyclic Lionfish part");
         if(p.defaultscaleX==0&&p.defaultscaleY==0&&p.defaultscaleZ==0)
-            throw new IllegalArgumentException("Lionfish default pose not established");
+            throw new IllegalArgumentException("Lionfish default pose not established for part: "
+                + id + " (" + (p.boxName==null?"":p.boxName) + "); part may be omitted from getAllParts()");
         var b=LionfishSourceRigAdapter.bindValues(p);
         if(p.defaultOffsetX!=0||p.defaultOffsetY!=0||p.defaultOffsetZ!=0)
             throw new IllegalArgumentException("Lionfish nonzero default offset requires verified provider transform");
