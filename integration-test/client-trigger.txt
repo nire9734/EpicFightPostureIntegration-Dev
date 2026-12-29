@@ -1,1 +1,1 @@
-I1 S3 bounded source branch two-carrier feasibility and holdout
+I1 S4 local branch shape gate, source configuration comparison and isolated CPU diagnostic

@@ -189,4 +189,58 @@ class SegmentGraphTest {
         assertTrue(fail.state().startsWith("REJECT_CONSTANT_TWO_CARRIER"));assertEquals(3,fail.infeasible());
         assertEquals(1,fail.maxHoldoutError(),1e-8);
     }
+    private static ModelSnapshot branchBox(boolean source){
+        var rig=source?new Rig(List.of(joint("r",null,Vec3.ZERO),joint("a","r",Vec3.ZERO),joint("b","a",new Vec3(2,0,0)),joint("helper","a",new Vec3(2,.1,0)),joint("socket","b",new Vec3(1,0,0))))
+            :new Rig(List.of(joint("r",null,Vec3.ZERO),joint("leaf","r",Vec3.ZERO)));
+        var positions=List.of(new Vec3(0,-.5,-.5),new Vec3(0,.5,-.5),new Vec3(0,.5,.5),new Vec3(0,-.5,.5),
+            new Vec3(4,-.5,-.5),new Vec3(4,.5,-.5),new Vec3(4,.5,.5),new Vec3(4,-.5,.5));
+        var vs=new ArrayList<Mesh.Vertex>();
+        for(int i=0;i<8;i++){
+            var w=!source?List.of(new Mesh.Influence("leaf",1)):i<4?List.of(new Mesh.Influence("a",1)):
+                List.of(new Mesh.Influence("b",.75),new Mesh.Influence("helper",.25));
+            vs.add(new Mesh.Vertex(positions.get(i),Evidence.Observation.present(new Vec3(0,1,0),E),
+                Evidence.Observation.absent(E),Evidence.Observation.absent(E),new Mesh.Skin(w.size()==1?Mesh.Skin.Kind.RIGID:Mesh.Skin.Kind.WEIGHTED,w,E),E));
+        }
+        var fs=new ArrayList<Mesh.Face>();
+        for(var indices:List.of(List.of(0,1,2,3),List.of(4,7,6,5),List.of(0,4,5,1),List.of(1,5,6,2),List.of(2,6,7,3),List.of(3,7,4,0)))
+            fs.add(new Mesh.Face(indices,Evidence.Observation.present(source?"a":"leaf",E),Evidence.Observation.unknown(U),Evidence.Observation.unknown(U),E));
+        return new ModelSnapshot("fixture","branch-box",Evidence.Observation.absent(E),7,Evidence.Observation.present(CoordinateFrame.CANONICAL,E),rig,
+            Evidence.Observation.present(new Mesh(rig,vs,fs,E),E),E);
+    }
+    private static RigMatch explicitProximal(ModelSnapshot s,ModelSnapshot t,boolean confirm){
+        var m=RigMatcher.compare(s,t);
+        return new RigMatch(m.source(),m.target(),false,m.scale(),m.sourceNodes(),m.targetNodes(),
+            confirm?List.of(new RigMatch.Pair("a","leaf",false,List.of(),List.of(),OptionalDouble.empty(),List.of("independent fixture correspondence"))):List.of(),
+            m.hierarchy(),m.position(),m.ratio(),m.coverage(),m.total(),m.notes());
+    }
+    private static List<SegmentMotion.Sample> branchSamples(ModelSnapshot s){
+        var samples=new ArrayList<SegmentMotion.Sample>();
+        for(int i=0;i<5;i++){
+            var local=new LinkedHashMap<>(Pose.bind(s.rig()).local());
+            double theta=i*.15,c=Math.cos(theta),z=Math.sin(theta);
+            var rotation=AffineTransform.fromColumns(new Vec3(c,z,0),new Vec3(-z,c,0),new Vec3(0,0,1),Vec3.ZERO);
+            local.put("helper",local.get("helper").multiply(rotation));
+            local.put("r",AffineTransform.translation(new Vec3(i,0,0)));
+            samples.add(new SegmentMotion.Sample(i,new Pose(s.rig(),local),0));
+        }
+        return samples;
+    }
+    @Test void branchRegionRequiresIndependentBindingAndMeasuresHoldout(){
+        var s=branchBox(true);var t=branchBox(false);var g=search(s,t);var candidate=chain(g);
+        var result=BranchRegionMotion.inspect(g,candidate,explicitProximal(s,t,false),branchSamples(s));
+        assertEquals("PENDING",result.state());assertEquals(0,result.virtuals());
+        assertEquals(3,result.comparisons().size());assertTrue(result.comparisons().get(1).holdoutPosition()>0);
+        assertEquals(0,result.comparisons().get(2).holdoutPosition(),1e-8);
+        assertTrue(result.roles().stream().anyMatch(r->r.joint().equals("helper")&&r.mixed()>0));
+        assertTrue(result.roles().stream().anyMatch(r->r.joint().equals("socket")&&r.state().contains("UNKNOWN")));
+    }
+    @Test void exactIndependentBranchCanReachLocalCpuWithoutRootMotion(){
+        var s=branchBox(true);var t=branchBox(false);var g=search(s,t);var fp=SnapshotFingerprint.of(t);
+        var result=BranchRegionMotion.inspect(g,chain(g),explicitProximal(s,t,true),branchSamples(s));
+        assertEquals("LOCAL_REFERENCE_ONLY",result.state(),result.toString());
+        assertEquals(2,result.virtuals());assertEquals(5,result.samples());
+        assertEquals(0,result.bindPosition(),1e-8);assertEquals(0,result.targetPosition(),1e-8);
+        assertEquals(0,result.targetNormal(),1e-8);assertEquals(0,result.outside(),1e-8);
+        assertEquals(fp,SnapshotFingerprint.of(t));
+    }
 }
