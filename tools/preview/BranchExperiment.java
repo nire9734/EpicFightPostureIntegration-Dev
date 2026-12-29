@@ -43,6 +43,7 @@ final class BranchExperiment {
     }
 
     private final Rig rig;
+    private Set<String> detected;
     private final Set<String> distinctHosts=new TreeSet<>();
     private final Set<String> moving=new HashSet<>();
     private final Set<String> owners=new HashSet<>(), equipment=new TreeSet<>(), core=new TreeSet<>();
@@ -139,6 +140,7 @@ final class BranchExperiment {
         if (Boolean.getBoolean("efpi.ordered"))
             System.out.printf("HOST %s before=%d after=%d%n",label,masks.get(Variant.PHASE).size(),distinctHosts.size());
         var repeated=Set.copyOf(masks.get(Variant.PHASE));
+        detected=repeated;
         var order=new ArrayList<>(rig.parentFirst());
         Collections.reverse(order);
         for (var mask:masks.values()) {
@@ -181,13 +183,39 @@ final class BranchExperiment {
             a,b,peak(x,y,true,0).similarity,peak(x,y,true,4).similarity,peak(x,y,true,8).similarity,passes);
     }
 
+    void vote(WindowConsensus consensus) { consensus.add(detected,moving); }
+
+    private Set<String> withProxies(Set<String> appendages) {
+        var result=new TreeSet<>(appendages);
+        var reverse=new ArrayList<>(rig.parentFirst());
+        Collections.reverse(reverse);
+        for (String id:reverse) {
+            if (moving.contains(id) || owners.contains(id) || core.contains(id)) continue;
+            var children=rig.children().get(id);
+            if (children.stream().anyMatch(result::contains) &&
+                children.stream().allMatch(c->result.contains(c) || (rig.children().get(c).isEmpty() && !moving.contains(c))))
+                result.add(id);
+        }
+        result.addAll(equipment);
+        return result;
+    }
+
     void compare(ModelSnapshot source,ModelSnapshot target,List<SourceRegion> regions,List<TargetPart> parts,
                  Map<String,String> aliases,StructureExperiment.Mode mode,ToDoubleBiFunction<String,String> base,
-                 Map<String,String> reference,Map<String,List<MatchPair>> result) {
+                 Map<String,String> reference,Map<String,List<MatchPair>> result,WindowConsensus consensus) {
         if (Boolean.getBoolean("efpi.ordered")) {
-            var blocked=masks.get(Variant.COMBINED);
-            var support=OrderedExperiment.supported(target,moving,blocked);
-            for (String kind:List.of("ORDER","OWN","PARTIAL","EXPAND")) {
+            var kinds=new ArrayList<>(List.of("ORDER","OWN","PARTIAL","EXPAND"));
+            if (consensus!=null) kinds.addAll(List.of("VOTE2","VOTE3","PROTECT"));
+            for (String kind:kinds) {
+                Set<String> voted=switch (kind) {
+                    case "VOTE2" -> consensus.mask(2);
+                    case "VOTE3" -> consensus.mask(3);
+                    case "PROTECT" -> consensus.guard(2,rig,source.rig());
+                    default -> null;
+                };
+                var blocked=voted==null?masks.get(Variant.COMBINED):withProxies(voted);
+                if (voted!=null) System.out.println("CONSENSUS "+target.modelId()+" "+kind+" count="+voted.size());
+                var support=OrderedExperiment.supported(target,moving,blocked);
                 var pairs=StructureExperiment.solve(source.rig(),rig,regions,parts,aliases,mode,(src,id)->{
                     if (blocked.contains(id)) return 10;
                     double score=base.applyAsDouble(src,id);
@@ -196,7 +224,7 @@ final class BranchExperiment {
                         else if (moving.contains(id)) score-=.08;
                     }
                     return score;
-                },!kind.equals("OWN"),kind.equals("EXPAND"));
+                },!kind.equals("OWN"),kind.equals("EXPAND") || voted!=null);
                 String key=mode+"_"+kind;
                 long hit=pairs.stream().filter(p->p.targetJoint().equals(reference.get(p.sourceRoot()))).count();
                 System.out.printf("ORDER %s %s agreed=%d/%d total=%d%n",target.modelId(),key,hit,reference.size(),pairs.size());

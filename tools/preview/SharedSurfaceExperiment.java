@@ -109,7 +109,7 @@ final class SharedSurfaceExperiment {
     }
 
     // Keep every other model-space joint fixed, even children of the changed pivot.
-    private Rig move(Rig rig,String selected,Vec3 pivot) {
+    static Rig move(Rig rig,String selected,Vec3 pivot) {
         var bind=new HashMap<>(rig.modelBind());
         var old=bind.get(selected);
         bind.put(selected,AffineTransform.fromColumns(old.columnX(),old.columnY(),old.columnZ(),pivot));

@@ -31,11 +31,22 @@ final class ObservationExperiment {
 
     private static final int FRAMES = 32;
     private final Map<String,Set<String>> active = new TreeMap<>();
+    private final List<ObservationExperiment> slices=new ArrayList<>();
+    private WindowConsensus consensus;
     private final Map<String,Vec3[]> idle = new TreeMap<>();
     private final Set<String> conditional = new HashSet<>();
 
     ObservationExperiment(Path path, Rig rig, Set<String> expected) throws IOException {
         this(path,rig,expected,0,FRAMES);
+        if (Boolean.getBoolean("efpi.consensus")) {
+            consensus=new WindowConsensus();
+            // Exclude the full series from voting. The full series is the comparison baseline.
+            for (int span:new int[]{16,24}) for (int start=0;start+span<=FRAMES;start+=8) {
+                var slice=new ObservationExperiment(path,rig,expected,start,start+span);
+                // Faces are supplied once the target snapshot is available.
+                slices.add(slice);
+            }
+        }
     }
 
     private ObservationExperiment(Path path,Rig rig,Set<String> expected,int start,int end) throws IOException {
@@ -112,6 +123,10 @@ final class ObservationExperiment {
         var parts = BodyRegionMatcher.analyzeAggregated(target).parts();
         var branches = Boolean.getBoolean("efpi.branchExperiment")
             ? new BranchExperiment(target,idle,active,conditional) : null;
+        if (consensus!=null) {
+            for (var s:slices) new BranchExperiment(target,s.idle,s.active,s.conditional).vote(consensus);
+            slices.clear();
+        }
         var look = active.get("look");
         var reference = new HashMap<String,String>();
         for (var p : baseline) reference.put(p.sourceRoot(),p.targetJoint());
@@ -141,7 +156,7 @@ final class ObservationExperiment {
                 StructureExperiment.log(target.modelId(),method,pairs,source.rig(),target.rig(),aliases,0);
                 result.put(method,pairs);
                 if (branches!=null && signal==Signal.ALL)
-                    branches.compare(source,target,regions,parts,aliases,mode,adjust,reference,result);
+                    branches.compare(source,target,regions,parts,aliases,mode,adjust,reference,result,consensus);
                 if (signal==Signal.ALL && mode==StructureExperiment.Mode.SHAPE) {
                     // Keep each evidence vector intact but destroy its relation to target joint identity.
                     var ids = new ArrayList<>(target.rig().parentFirst());

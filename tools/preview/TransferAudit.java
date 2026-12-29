@@ -52,6 +52,9 @@ final class TransferAudit {
         var d = x.normalized().subtract(y.normalized());
         return d.dot(d);
     }
+    double rms() { return Math.sqrt(error/count); }
+    double gain() { return input>0 ? Math.sqrt(output/input) : Double.NaN; }
+
     void print(String key) {
         System.out.printf(Locale.ROOT,"PATH %s n=%d rms=%.5f gain=%.5f basis=%.5f%n",key,count,
             Math.sqrt(error/count),input > 0 ? Math.sqrt(output/input) : Double.NaN,Math.sqrt(basis/(3*count)));

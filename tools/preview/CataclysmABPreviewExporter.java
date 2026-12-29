@@ -355,6 +355,8 @@ public final class CataclysmABPreviewExporter {
             ? "cataclysm_motion_quality.jsonl" : "observation_motion_quality.jsonl";
         if (System.getProperty("efpi.observations")!=null && Boolean.getBoolean("efpi.branchExperiment")) filename = "branch_motion_quality.jsonl";
         if (Boolean.getBoolean("efpi.ordered")) filename="ordered_motion_quality.jsonl";
+        if (Boolean.getBoolean("efpi.autoPivot")) filename="pivot_quality.jsonl";
+        if (Boolean.getBoolean("efpi.rebuild")) filename="rebuild_quality.jsonl";
         Path report = Path.of(args[0]).toAbsolutePath().resolveSibling(filename);
         Files.createDirectories(report.getParent());
         try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
@@ -416,6 +418,10 @@ public final class CataclysmABPreviewExporter {
 
         // Build per-boss Test B & Test C + per-part mapping table JSON & Markdown.
         String observations = System.getProperty("efpi.observations");
+        boolean pivot=Boolean.getBoolean("efpi.autoPivot"), rebuild=Boolean.getBoolean("efpi.rebuild");
+        if ((pivot || rebuild) && (observations==null || !Boolean.getBoolean("efpi.branchExperiment")
+            || (pivot && !Boolean.getBoolean("efpi.ordered")) || (pivot && rebuild)))
+            throw new IllegalArgumentException("select one trial with observations and branchExperiment; autoPivot requires ordered");
         var bossNames = List.of("ignis", "maledictus", "scylla");
         var md = new StringBuilder("# Cataclysm 3体: 3.4.0由来（Test B）vs 4.0.0自動（Test C）パーツ対応表\n\n");
         md.append("※診断専用（ローカル限定・本番未接続）。第三者資産を含まない。\n\n");
@@ -505,6 +511,40 @@ public final class CataclysmABPreviewExporter {
                 ObservationExperiment.windows(input,Set.of("neutral","look","walk","attack","variant"),
                     bipedSrc,tgt,nameMap,testBMatches);
                 var alternatives = evidence.compare(bipedSrc,tgt,nameMap,testBMatches);
+                if (Boolean.getBoolean("efpi.rebuild")) {
+                    var original=buildArt(tgt,actions,alternatives.get("NAME_HOLD"),sRegs);
+                    var patch=new SurfaceRebuild(boss,tgt,original);
+                    var assembled=patch.assembled();
+                    var fixed=new FixedContact(original.fittedMesh(),assembled.fittedMesh(),original.sourceToTargetPart());
+                    for (var dc:denseClips) {
+                        for (var frame:dc.models()) {
+                            var model=new LinkedHashMap<String,AffineTransform>();
+                            for (int i=0;i<dc.jointOrder().size();i++) model.put(dc.jointOrder().get(i),frame.get(i));
+                            var pose=Pose.fromModel(bipedRig,model);
+                            patch.sample(pose);
+                            fixed.sample(MotionQualityReport.transfer(original,pose));
+                        }
+                        fixed.finish(boss,dc.label());
+                    }
+                    patch.report();
+                    if (qualityOutput!=null) trial(qualityOutput,boss+"|REBUILD",tgt,bipedRig,assembled,denseClips);
+                    continue;
+                }
+                if (Boolean.getBoolean("efpi.autoPivot")) {
+                    var train=new ArrayList<Pose>();
+                    for (var dc:denseClips) {
+                        if (!(dc.label().startsWith("ASSASSINATION ") || dc.label().startsWith("GUARD_BREAK "))) continue;
+                        for (int t=0;t<dc.models().size();t+=10) {
+                            var model=new LinkedHashMap<String,AffineTransform>();
+                            for (int j=0;j<dc.jointOrder().size();j++) model.put(dc.jointOrder().get(j),dc.models().get(t).get(j));
+                            train.add(Pose.fromModel(bipedRig,model));
+                        }
+                    }
+                    var fit=buildArt(tgt,actions,alternatives.get("NAME_EXPAND"),sRegs);
+                    var winner=new PivotSelection(fit).choose(boss,tgt,train);
+                    if (qualityOutput!=null) trial(qualityOutput,boss+"|AUTO",tgt,bipedRig,winner,denseClips);
+                    continue;
+                }
                 String[] probe=System.getProperty("efpi.sharedProbe","").split(",");
                 if (probe.length==3 && boss.equals(probe[0])) {
                     var fixed=buildArt(tgt,actions,alternatives.get("NAME_HOLD"),sRegs);

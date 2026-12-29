@@ -11,7 +11,22 @@ public final class RepeatedLimbCheck {
             Evidence.Observation.present(Vec3.ZERO,e),e);
     }
 
-    static int run(boolean separate,boolean idleMotion,boolean orthogonal,boolean activeMount,boolean fork,int span) {
+    private static Rig reference(int branches,int length) {
+        var joints=new ArrayList<Rig.Joint>();
+        joints.add(joint("hub",null));
+        for (int i=0;i<branches;i++) {
+            String parent="hub";
+            for (int j=0;j<length;j++) {
+                String name="ref"+i+"_"+j;
+                joints.add(joint(name,parent));
+                parent=name;
+            }
+        }
+        return new Rig(joints);
+    }
+
+    private static Rig run(boolean separate,boolean idleMotion,boolean orthogonal,boolean activeMount,
+                           boolean fork,int span,int offset,WindowConsensus votes) {
         var joints=new ArrayList<Rig.Joint>();
         joints.add(joint("root",null));
         var owners=new HashSet<String>();
@@ -32,7 +47,7 @@ public final class RepeatedLimbCheck {
             limbs.add(tip);
             var steps=new Vec3[span-1];
             for (int t=0;t<steps.length;t++) {
-                double speed=.08*Math.sin(.43*(t-i));
+                double speed=.08*Math.sin(.43*(t+offset-i));
                 steps[t]=orthogonal && i%2==1 ? new Vec3(0,speed,0) : new Vec3(speed,0,0);
             }
             idle.put(tip,steps);
@@ -43,23 +58,39 @@ public final class RepeatedLimbCheck {
         if (activeMount) for (int i=0;i<4;i++) walk.add("mount"+i);
         active.put("walk",walk);
         active.put("neutral",idleMotion?limbs:Set.of());
-        var test=new BranchExperiment(new Rig(joints),"synthetic",owners,idle,active,Set.of());
+        var rig=new Rig(joints);
+        var test=new BranchExperiment(rig,"synthetic",owners,idle,active,Set.of());
         int rejected=(int)test.repeated().stream().filter(limbs::contains).count();
         long after=test.distinctHosts().stream().filter(limbs::contains).count();
         System.out.printf("NEGATIVE mounts=%s idle=%s alternateAxes=%s activeMount=%s fork=%s span=%d rejected=%d/8 guarded=%d/8%n",
             separate,idleMotion,orthogonal,activeMount,fork,span,rejected,after);
         if (!activeMount && after!=0) throw new AssertionError("passive mount guard");
-        return rejected;
+        if ((!separate || !idleMotion) && rejected!=0) throw new AssertionError("sibling or inactive tips");
+        if (votes!=null) test.vote(votes);
+        return rig;
     }
 
     public static void main(String[] args) {
         for (int span:new int[]{16,24,32}) {
-            if (run(false,true,false,false,false,span)!=0 || run(true,false,false,false,false,span)!=0)
-                throw new AssertionError("sibling or inactive tips");
-            run(true,true,false,false,false,span);
-            run(true,true,true,false,false,span);
-            run(true,true,false,true,false,span);
-            run(true,true,false,true,true,span);
+            run(false,true,false,false,false,span,0,null);
+            run(true,false,false,false,false,span,0,null);
+            run(true,true,false,false,false,span,0,null);
+            run(true,true,true,false,false,span,0,null);
+            run(true,true,false,true,false,span,0,null);
+            run(true,true,false,true,true,span,0,null);
+        }
+        for (boolean fork:new boolean[]{false,true}) {
+            var votes=new WindowConsensus();
+            Rig target=null;
+            for (int span:new int[]{16,24}) for (int start=0;start+span<=32;start+=8)
+                target=run(true,true,false,fork,fork,span,start,votes);
+            int full=votes.guard(2,target,reference(4,2)).size();
+            int narrow=votes.guard(2,target,reference(2,2)).size();
+            int shallow=votes.guard(2,target,reference(4,1)).size();
+            System.out.printf("FORK active=%s raw=%d full=%d narrow=%d shallow=%d%n",
+                fork,votes.mask(2).size(),full,narrow,shallow);
+            if (votes.mask(2).size()!=8 || full!=0 || narrow!=8 || shallow!=8)
+                throw new AssertionError("branch guard control");
         }
     }
 }
