@@ -510,6 +510,135 @@ public final class BodyRegionMatcher {
     }
 
     /**
+     * Non-destructive analytical aggregation mapping rotated rigid leaf sub-cubes
+     * (Blockbench per-cube rotated armor/blade/horn children) to their owning
+     * non-root parent joint. Keeps the original ModelSnapshot, mesh, UVs, and
+     * joint hierarchy 100% untouched. Never aggregates unrotated variant layers
+     * (Illusioner/Silverfish) or direct children of an empty root (Spider legs).
+     */
+    public record AggregatedView(
+        Map<String, String> subPartToOwner,
+        List<TargetPart> parts,
+        int aggregatedLeafCount,
+        int remainingConflicts
+    ) {
+        public AggregatedView {
+            subPartToOwner = Map.copyOf(subPartToOwner);
+            parts = List.copyOf(parts);
+        }
+    }
+
+    private static boolean hasNonIdentityRotation(AffineTransform loc) {
+        double dev = loc.columnX().subtract(new Vec3(1, 0, 0)).length()
+            + loc.columnY().subtract(new Vec3(0, 1, 0)).length()
+            + loc.columnZ().subtract(new Vec3(0, 0, 1)).length();
+        return dev > 1e-3;
+    }
+
+    public static AggregatedView analyzeAggregated(ModelSnapshot target) {
+        var mesh = target.mesh().value().orElseThrow();
+        var rig = mesh.rig();
+        var ownFaceCounts = new HashMap<String, Integer>();
+        for (var f : mesh.faces()) {
+            f.ownerJoint().value().ifPresent(j -> ownFaceCounts.merge(j, 1, Integer::sum));
+        }
+        var subToOwner = new LinkedHashMap<String, String>();
+        for (String jid : rig.parentFirst()) {
+            if (!rig.children().get(jid).isEmpty()) continue;
+            var parOpt = rig.byId().get(jid).parentId();
+            if (parOpt.isEmpty()) continue;
+            String par = parOpt.get();
+            // Never fold articulated limbs attached to an empty root (e.g. posed Spider legs).
+            if (rig.byId().get(par).parentId().isEmpty() && !ownFaceCounts.containsKey(par)) continue;
+            if (!hasNonIdentityRotation(rig.byId().get(jid).localBind())) continue;
+            if (!ownFaceCounts.containsKey(jid)) continue;
+            subToOwner.put(jid, par);
+        }
+        // Build read-only analytical TargetPart list with aggregated bounds per owner joint.
+        var allPts = mesh.vertices().stream().map(Mesh.Vertex::position).toList();
+        var boxes = new LinkedHashMap<String, Box>();
+        var obbs = new LinkedHashMap<String, Obb>();
+        var faceCounts = new LinkedHashMap<String, Integer>();
+        for (String jid : rig.parentFirst()) {
+            if (subToOwner.containsKey(jid)) continue;
+            var pts = new ArrayList<Vec3>();
+            int fc = 0;
+            for (var f : mesh.faces()) {
+                var ownerOpt = f.ownerJoint().value();
+                if (ownerOpt.isEmpty()) continue;
+                String raw = ownerOpt.get();
+                String eff = subToOwner.getOrDefault(raw, raw);
+                if (eff.equals(jid)) {
+                    fc++;
+                    for (int vi : f.indices()) pts.add(mesh.vertices().get(vi).position());
+                }
+            }
+            if (fc > 0) {
+                boxes.put(jid, boxOf(pts));
+                obbs.put(jid, obbOf(rig, jid, pts));
+                faceCounts.put(jid, fc);
+            }
+        }
+        var frame = solidCoreFrame(mesh, boxes.values(), allPts);
+        var parts = new ArrayList<TargetPart>();
+        int conflicts = 0;
+        for (String jid : rig.parentFirst()) {
+            if (subToOwner.containsKey(jid)) continue;
+            String par = rig.byId().get(jid).parentId().orElse("");
+            if (!boxes.containsKey(jid)) {
+                parts.add(new TargetPart(jid, par, PartKind.EMPTY, "", 0,
+                    Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, 0.0, ""));
+                continue;
+            }
+            var b = boxes.get(jid);
+            double vol = Math.max(b.volume(), EPS);
+            double maxRatio = 0.0;
+            String maxWith = "";
+            String host = "";
+            PartKind kind = PartKind.PRIMARY_SOLID;
+            for (var entry : boxes.entrySet()) {
+                String other = entry.getKey();
+                if (other.equals(jid)) continue;
+                var ob = entry.getValue();
+                double oVol = Math.max(ob.volume(), EPS);
+                double aabbOv = b.overlapVolume(ob);
+                if (aabbOv <= EPS) continue;
+                if (!obbIntersects(obbs.get(jid), obbs.get(other), 1e-4)) continue;
+                double ov = Math.min(aabbOv, obbOverlapVolume(obbs.get(jid), obbs.get(other)));
+                if (ov <= EPS) continue;
+                var oa = obbs.get(jid); var oob = obbs.get(other);
+                double oVolA = Math.max(8.0 * oa.half[0] * oa.half[1] * oa.half[2], EPS);
+                double oVolB = Math.max(8.0 * oob.half[0] * oob.half[1] * oob.half[2], EPS);
+                double ratioMin = ov / Math.min(oVolA, oVolB);
+                double ratioSelf = ov / oVolA;
+                if (ratioMin > maxRatio) { maxRatio = ratioMin; maxWith = other; }
+                boolean isChildOfOther = rig.byId().get(jid).parentId().map(other::equals).orElse(false);
+                boolean isParentOfOther = rig.byId().get(other).parentId().map(jid::equals).orElse(false);
+                if ((ob.encloses(b, 0.05) && oVol > vol * 1.05)
+                    || (b.encloses(ob, 0.05) && vol > oVol * 1.05 && !isChildOfOther && ratioMin >= NESTED_OVERLAP_MIN)) {
+                    if (b.encloses(ob, 0.05) && vol > oVol * 1.05) { kind = PartKind.NESTED_ACCESSORY; host = other; }
+                } else if (isChildOfOther && ratioSelf >= 0.35 && ratioSelf < NESTED_OVERLAP_MIN && vol < oVol * 0.5) {
+                    kind = PartKind.NESTED_ACCESSORY; host = other;
+                } else if ((isChildOfOther || isParentOfOther) && ratioMin < 0.35) {
+                    continue;
+                } else if (ratioMin < 0.20
+                    && Math.abs(oa.axes[0].dot(oob.axes[0])) < 0.96
+                    && rig.byId().get(jid).parentId().equals(rig.byId().get(other).parentId())) {
+                    continue;
+                } else if (ratioMin < 0.20 && endCapSeparation(b, ob) >= 0.65) {
+                    continue;
+                } else if (ratioMin > TOUCH_OVERLAP_MAX) {
+                    if (kind == PartKind.PRIMARY_SOLID) { kind = PartKind.CONFLICTING_VARIANT; host = other; }
+                }
+            }
+            if (kind == PartKind.CONFLICTING_VARIANT) conflicts++;
+            parts.add(new TargetPart(jid, par, kind, host, faceCounts.get(jid),
+                b.min(), b.max(), normPoint(b.center(), frame), normSize(b, frame), maxRatio, maxWith));
+        }
+        return new AggregatedView(subToOwner, parts, subToOwner.size(), conflicts);
+    }
+
+    /**
      * Read-only topological breakdown of overlapping CONFLICTING_VARIANT parts.
      * Never relaxes classification; enables callers to distinguish dense rigid child
      * sub-cubes from sibling visibility variants without joint-name heuristics.
