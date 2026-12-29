@@ -92,3 +92,7 @@ I1 S1–S6 `fbcb38db948472be787fcdabf0351b9160df2f74` / FULL 52340489743 全3成
 
 ### I1 S4 接続台帳補記（4b3f9899）
 - I1a/I1bおよびI2 mesh・I3/I4 clip・I5共通適格性の既存状態変更なし。独立Client診断のBranchRegionMotionが実source比較18件に到達、合成対象局所Rig/CPUのみ成立、実target仮想0/CPU0、未接続。3動作PENDING・Root/Provider契約未確認。本番実行/反映/実機確認の昇格なし。FULL 52419966972全3、Client 52419967126両成功。
+
+
+### I1 S4e/f 接続台帳補記（e06d2410）
+- I1a/I1b/I2 mesh・I3/I4 clip・I5共通適格性の本番接続状態変更なし。実source→対象の条件付き表面field診断18件、元source CPU/対象affine仮説のみ。近位確定0、実仮想0、実対象Pose/CPU0、分割未実装・設計案別承認。3動作PENDING、Root/Provider未解決。FULL 52424006920全3成功、Client 52424006746両成功。詳細INTEGRATION.1。

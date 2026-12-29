@@ -77,3 +77,8 @@
 ### I1 S4 分岐局所診断
 - 正式FULL CI [52419966972](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52419966972) 固定HEAD、Forge 853/853、NeoForge 828/828、SegmentGraphTest18/18両方、Windows bootstrap成功。正式CI/Clientとも全job成功。ローカルJava21 compiler -source/-target17と新規2 smoke checksは補助証拠（正式JUnitの代用でない）。
 - Client 52419967126両成功、実BRANCH_REGION18行完全一致。実source collapse/元weight参照と合成局所対象CPUの区別を保持。実target 0時刻につきBind等ログ0は未測定。元asset/target変形/実ゲーム接続/CE契約を同等視しない。旧分岐拒否・2carrier反証を維持。
+
+
+### I1 S4e/f 異種表面診断
+- 正式FULL [52424006920](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52424006920) 固定HEAD・全3ジョブ成功、Forge856/856・Neo831/831、SegmentGraphTest21/21両方、Windows bootstrap成功。
+- Client 52424006746両成功、追加18行完全一致。元表面投影field・上流affine除去・調整5/holdout4、両対角線と境界中点の任意角位置に対する下限、fit比較。最大下限.1770054 blocks、最大面内誤差.3540109。数値反証は当該field条件付き、意味的対応/視覚/実Rig/Pose/CPU/全時刻/共通3動作未認定。対象Bind未測定。局所分割未実装。詳細INTEGRATION.1。

@@ -142,3 +142,7 @@ rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETI
 ### I1 S4 分岐局所診断（4b3f9899）
 - C `animation/core/BranchRegionMotion.java`: skin支持木の役割、元weight ancestor-collapse比較、厳密な独立局所補完・元bind保持・CPU比較。既存F4/F5/F7本番契約改変なし、診断専用で公開bindingなし。
 - `integration-test/common/dev/nire9734/epicfightposture/integration/SegmentDiagnostic.java`: 最大4候補/clip内でBRANCH_REGION出力。`SegmentGraphTest` +2、NeoForge core glob、`tools/verify_foundation_core_tests.py` 18最低数。実18件全PENDING。結果はINTEGRATION.1最終節。
+
+
+### I1 S4e/f 異種表面診断（e06d2410）
+- C `animation/core/RegionSurfaceTransfer.java`: body/局所AABB、近位/方向/支持木証拠、元表面最近傍barycentric投影、上流除去field、主/補助affine carrierの転送/調整weight、両quad対角線の実面補間・任意角位置の誤差下限。診断のみ、rig/mesh生成なし。`SegmentDiagnostic` SURFACE_TRANSFER最大4候補/clip。`SegmentGraphTest` +3（21）、NeoForge core glob、検証script最低21。実18件全PENDING。S4g局所分割設計はINTEGRATION.1最終節（未実装）。

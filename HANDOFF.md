@@ -5,7 +5,12 @@
 - **4.0.0固定PREPARE HEAD `bcbf0d20327cc420111f95ce4437087b95e5b7d8`**。比較元からahead 2/behind 0、両loader gradle.propertiesのmod_versionだけ4.0.0へ更新。本番Java・テスト・依存変更なし。[CI 52070439294](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52070439294) head_sha一致、全3成功、両build/test・release jar verification・互換report比較・両JAR artifact upload成功。実機未検証。
 - 3.4.1継承基準 `1dc486f53a14292dfb1801abdad904df3c7ceab1`、採用MIN.3 `15a9f8be003c771b04b3f313ca55d44d0a8be91d`、CLEANUP.2 `4656e0f62d7af62a3693d8f84ee987a25260f4e8`。旧実機/CI/詳細は[旧固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §1–4。7c認証修正 `cc8b4b3e1c113f9aedbd47f99f0d99afb27f8f3b` Forge実機限定確認あり。NeoForge/新規異骨格対応は未認定。7dのrenderer入口制限・Endersent stretch拒否を解決済みにしない。
 
-### 最新 分岐対応限定検証（2026-12-29 JST、旧記録に優先）
+### 最新 S4e–S4g 異種表面診断（2026-12-29 JST、旧記録に優先）
+- `e06d2410b8ad267e0d3aa54108ae2ea73aecb92c`（4b3f9899→1 commit/5 files）。正式13/41・I1保留。FULL [52424006920](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52424006920) 全3成功、Forge856/856、Neo831/831、Client [52424006746](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52424006746) 両成功・追加18行完全一致（148.55/96.04s）。
+- S4e/f: RegionSurfaceTransfer独立Client診断。Zombie左右腕×9実Clip、元216 entries/40 unique、対象24/8、50評価点、軸内積ほぼ1、近位AABB内・対象terminal独立18/18、双方近位/parent確定0。正規化表面投影距離最大1.13533e-7、曖昧0。全18は条件付きfield診断でPENDING。主/補助×weight転送/偶数時刻fit、奇数時刻評価。対象quadの両対角を比較、境界中点から任意vertex位置の表現誤差下限 .0808673–.1770054 block、fit後corner差最大4.91e-8に対し面内差最大.3540109 blocks。既存面のfield完全再現不能の有限反証（意味的対応/品質未認定）。実virtual/weight mesh/Pose/CPU0、Root/3動作/Provider未成立。
+- S4g設計のみ: 独立近位・隣接対応を確定→誤差位置と必要密度を評価→局所断面追加を必要時のみ別承認。1断面の例は固有8→12点・quad6→10、UV/法線/material/color seam・Bind/所有権・上限を維持。分割処理未実装。詳細[INTEGRATION.1](docs/ai/INTEGRATION.1.md) 最終節。旧厳密経路/3.5.0/公開repo/本番経路変更なし。
+
+### 前回 分岐対応限定検証（2026-12-29 JST、旧記録に優先）
 - `4b3f9899c5c2c0dd17da9d1f5a2dd2dc3d42b2e3`（固定開始 fbcb38db、1 commit/5 files）。正式13/41・I1完了保留。FULL [52419966972](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52419966972) 全3成功、Forge853/853・Neo828/828、Client [52419967126](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52419967126) 両成功・新規18行完全一致。
 - S4a/b有限結果：実Zombie左右腕×9 Clip、元216/対象24 vertex entries、補助24/Tool0、元主2関節へのweight移替えguard holdout位置差L.100417/R.074440 blocks、面積差.013180/.009770 block²。skin支持木の元weight reference差0は再計算一致のみ。旧2carrier反証維持。局所分岐補完の合成2関節/5時刻のCPU成立、実入力はproximal確定0/18・点照合0・軸内部対象点0・全18 PENDING。実仮想/対象Pose/CPU0、Bind等未測定、3動作適格性未成立。詳細[INTEGRATION.1](docs/ai/INTEGRATION.1.md) 最終節。
 - 次：独立近位/軸/断面/左右の対応根拠確定、面内サンプルで既存頂点LBS表現限界検査、必要なら局所分割とUV/法線/材質保存設計を提出。広範囲mesh再設計/本番接続は別承認。旧分岐拒否、Root UNKNOWN、CE契約、頭/帽子と未評価候補、既存所有権維持。3.5.0/公開repo変更なし。
