@@ -1,23 +1,26 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`9ef5c0d`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
-  - `32587c3`：5×6 異種基準骨格交差検証・Ref/Target/Clip切替付き60fpsプレビュー。
-  - `9ef5c0d`：**肩・上腕異常（非皮膚化親関節バインド）の修正＋`unskinnedBoundJoints` 診断追加＋無次元比率ハブ判定による `vex → zombie/skeleton` 偽陽性排除**。
+- 現行コードHEAD **`88812b4`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+  - `9ef5c0d`：肩・上腕異常（非皮膚化親バインド）修正＋`unskinnedBoundJoints` 診断＋無次元比率ハブ判定。
+  - `88812b4`：**非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋`Vex` 身体領域分類解消（6/6 `PRIMARY_SOLID`）＋live `PartPose` キャプチャ＋15軸SAT OBB＆放射肢ソケット判定**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
-## 今回特定した原因と修正（`9ef5c0d`）
-- **肩・上腕異常の確定原因（`Enderman` / `Vex → Zombie/Skeleton` 共通原因）**：2関節分割で皮膚なし中継関節 `Shoulder_L/R (v=0)` が `sProx` としてメッシュに割当されていた（正常10組はすべて `v>0`）。
-  - **汎用修正**：`ReferenceRigFitter` で `srcJointVertPts.containsKey(sPar)` を必須化し、`Result` に `unskinnedBoundJoints` 診断を追加。`enderman → zombie/skeleton` が `[Arm_L/R (v=54), Hand_L/R (v=42)]` となり、`gap` が `0.051/0.026 → 0.004` へ改善。
-- **`Vex → Zombie/Skeleton` 偽陽性の確定原因（独立した不具合）**：`Arm_R/L` 配下の補助関節 `Elbow_R/L (12–13v)` を1枝と数えたため `Arm` が胴体ハブと誤認され、`chainSplit` 禁止を回避していた。
-  - **汎用修正**：`BodyRegionMatcher` の主枝カウントを無次元比率 `bCount * 3 >= maxBranchSize` へ変更。`vex → zombie` (5/6)・`vex → skeleton` (4/6) が `PARTIAL_BODY_DIAGNOSTIC_PENDING` として安全保留。
-- **`Vex → Vex` / `Spider → Spider` 保留原因の確定**：`ModelLayers.VEX` は未回転 rest pose で腕が胴体と `21.3%` 重複、`ModelLayers.SPIDER` は未回転 rest pose で8脚が X 軸上に並んで `50.0%` 重複（`Illusioner: 68.4–70.8%`、`Silverfish: 25.0–100%`）。閾値緩和はせず安全保留を維持。
-- **再検証結果（`core-lab` 177/177 passed・30組 `FIT_OK=12`, 保留/拒否=18）**：全12組で `unskinnedBoundJoints=0`, `bind=2.2–8.9e-16`, `conn=5.0e-16–1.2e-15`, `pair=0.0000`, `inv=0`, `build=6.8–33.0ms`。
-- **更新済みプレビュー**：`.efpi-local/preview/index.html`（27.25 MB、30組、`ok=12`/`held=18`、12,548 frames、生成15.66s、Consoleエラー0件）。`enderman→zombie` (`draw 9.5ms`) / `enderman→skeleton` (`8.4ms`) の肩・上腕追従改善、および `vex→zombie` (`5.3ms`) の保留バナーを実ブラウザ確認済。
+## 今回実施した非人型対応（`88812b4`）
+- **採用した姿勢取得・領域解析方式（Mob ID・関節名・閾値緩和なし）**：
+  1. `ModelPartSnapshotAdapter.captureCurrentPose`（opt-in）：既存 `capture()` を変更せず、`setupAnim(null, 0, 0, 0, 0, 0)` 後の live `PartPose`（`storePose()`）から中立姿勢を取得。
+  2. `BodyRegionMatcher` に **15軸SAT OBB交差判定**＋**`Math.min(aabbOv, 8×8×8 OBB交差体積)`** を追加（`Spider` の回転した8脚のAABB膨張重複を `65.2% → 11.1%` へ削減、`Enderman` の面接触誤検出も防止）。
+  3. 親子ソケット重複（`ratioMin < 0.35`）の対称処理（`Vex` の腕と胴体）および同一親の放射状分岐肢（`ratioMin < 0.20` かつ `|dot(axisX)| < 0.96`、`Spider` の脚付け根）を追加。`Illusioner` / `Silverfish` の安全保留は完全維持。
+- **30組再検証結果（`core-lab` 177/177 passed・`MATCH_OK=13`, `FIT_OK=13`, `HELD=17`）**：
+  - **`Spider → Spider` 成立**：11/11、`j=11/11`, `f=66`, `uv=66/66`, `bind=3.4e-16`, `conn=2.8e-16`, `gap=0.000`, `pair=0.0000`, `inv=0`, `build=6.5ms`。
+  - **既存12組**（`biped`/`enderman`/`iron_golem` × `zombie`/`skeleton`/`enderman`/`iron_golem`）完全維持（`unskinnedBoundJoints=0`）。
+  - **`Vex → Zombie/Skeleton`** 偽陽性再発なし（`PARTIAL` 5/6・4/6）、**`Spider ↔ 人型`** 8組すべて安全拒否。
+  - **`Vex → Vex` の残存阻害要因**：領域分類は **6/6 `PRIMARY_SOLID`** に解消済みだが、ゼロ Entity 診断では `VexModel.setupAnim(null, ...)` が `entity.isCharging()` で NPE となるため羽が `+Z` に閉じたままとなり、`EF Vex`（羽を `±X` 展開）と X/Z 比率が反転して `NON_HOMOLOGOUS_PENDING (2/6)`。
+- **更新済みプレビュー**：`.efpi-local/preview/index.html`（27.38 MB、30組、`ok=13`/`held=17`、12,688 frames、生成15.29s、Consoleエラー0件）。`spider→spider`（Bind Pose `draw 10.5ms` / `f=46/140` `draw 8.4ms`）および `vex→vex` 保留バナー（`5.3ms`）を実ブラウザ確認済。
 
 ## 残存課題・次の作業
-1. ユーザーによる `.efpi-local/preview/index.html` の再確認（`enderman → zombie/skeleton`、`vex → zombie` 保留表示）。
-2. `vex` / `spider` の未回転 rest pose 重複への対応（実姿勢 `setupAnim` 後の幾何取得、または可視状態/実メッシュ交差による分類）。
+1. ユーザーによる `.efpi-local/preview/index.html` の `spider → spider` 確認。
+2. `Vex → Vex` 成立に向けた実 Entity または安全な羽展開 neutral pose 取得経路の検討。
 3. 最新HEADでの **Forge/NeoForge関連テスト・NeoForge実Client診断・正式FULL/Client CI・heap/GPU実測**、および **`INTEGRATION.1` 最小本番接続**（別承認）。
 4. 身体構造に応じた関節自由度・運動伝達量の適応、連続メッシュ変形、接地/IK等は `QUALITY` 工程へ移管。

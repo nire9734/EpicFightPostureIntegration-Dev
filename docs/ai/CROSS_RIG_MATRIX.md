@@ -1,8 +1,8 @@
 # EFPI 4.0.0 — 5×6 異種基準骨格・身体構造 交差検証マトリクス
 
-- 検証コードHEAD: `9ef5c0d`（`origin/4.0.0`）
+- 検証コードHEAD: `88812b4`（`origin/4.0.0`）
 - 正式進捗: **13/41**（`INTEGRATION.1` 承認済・正式完了保留、本番経路未接続）
-- 検証方式: 方式B（`ReferenceRigFitter`）＋元メッシュポリゴン/UV保持（`79a4d38`）＋非皮膚化親関節バインド禁止・無次元比率ハブ判定（`9ef5c0d`）
+- 検証方式: 方式B（`ReferenceRigFitter`）＋元メッシュ/UV保持（`79a4d38`）＋非皮膚化親バインド禁止・無次元比率ハブ判定（`9ef5c0d`）＋15軸SAT OBB・`8×8×8` OBB交差体積・放射肢ソケット分離・live `PartPose` 取得（`88812b4`）
 
 ## 1. 実登録基準資産インベントリ（Forge 1.20.1 実Client取得）
 
@@ -16,7 +16,7 @@
 
 ※ `dragon/neutralized` (38t)・`wither/neutralized` (6t) も登録済みだが本マトリクス対象外。3動作すべてが揃っている基準骨格は **`biped` のみ**。技術的適用成立とEFPI本番対応資格は区別する。
 
-## 2. 5×6 交差検証マトリクス（30組：`MATCH_OK=12`, `FIT_OK=12`, `HELD/REJECTED=18`）
+## 2. 5×6 交差検証マトリクス（30組：`MATCH_OK=13`, `FIT_OK=13`, `HELD/REJECTED=17`）
 
 | 対象Mob | `biped` | `enderman` | `iron_golem` | `vex` | `spider` |
 |---|---|---|---|---|---|
@@ -24,10 +24,12 @@
 | `skeleton` | ✅ `FIT_OK` 20j `uv=62/62` `conn=5.0e-16` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=7.8e-16` `gap=0.004` | ✅ `FIT_OK` 15j `uv=58/58` `conn=6.7e-16` `gap=0.009` | ⛔ `PARTIAL` (4/6) | ⛔ `PARTIAL` (5/6) |
 | `enderman` | ✅ `FIT_OK` 20j `uv=62/62` `conn=1.1e-15` `gap=0.046` | ✅ `FIT_OK` 21j `uv=66/66` `conn=1.1e-15` `gap=0.004` | ✅ `FIT_OK` 15j `uv=58/58` `conn=8.9e-16` `gap=0.009` | ⛔ `PARTIAL` (3/6) | ⛔ `PARTIAL` (5/6) |
 | `iron_golem` | ✅ `FIT_OK` 20j `uv=74/74` `conn=8.9e-16` `gap=0.094` | ✅ `FIT_OK` 21j `uv=83/83` `conn=1.2e-15` `gap=0.017` | ✅ `FIT_OK` 15j `uv=64/64` `conn=1.1e-15` `gap=0.021` | ⛔ `PARTIAL` (3/6) | ⛔ `PARTIAL` (4/6) |
-| `vex` | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (3/3) | ⛔ `VARIANT_CONFLICT` (0/3) |
-| `spider` | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (0/3) | ⛔ `VARIANT_CONFLICT` (0/3) | ⛔ `VARIANT_CONFLICT` (1/3) | ⛔ `VARIANT_CONFLICT` (3/3) |
+| `vex` | ⛔ `PARTIAL` (3/6) | ⛔ `PARTIAL` (5/6) | ⛔ `NON_HOMOLOGOUS` (2/6) | ⛔ `NON_HOMOLOGOUS` (2/6)※ | ⛔ `NON_HOMOLOGOUS` (2/6) |
+| `spider` (posed) | ⛔ `NON_HOMOLOGOUS` (3/11) | ⛔ `NON_HOMOLOGOUS` (5/11) | ⛔ `NON_HOMOLOGOUS` (2/11) | ⛔ `NON_HOMOLOGOUS` (3/11) | ✅ `FIT_OK` 11j `uv=66/66` `conn=2.8e-16` `gap=0.000` |
 
-全 `FIT_OK` 12組で `unskinnedBoundJoints=0`, `bind=2.2–8.9e-16`, `pair=0.0000`, `inv=0`, `build=6.8–33.0ms`。
+全 `FIT_OK` 13組で `unskinnedBoundJoints=0`, `bind=2.2–8.9e-16`, `pair=0.0000`, `inv=0`, `build=6.4–31.8ms`。
+
+※ **`Vex → Vex` の残存阻害要因**：`BodyRegionMatcher` の分類は **6/6 `PRIMARY_SOLID`（`CONFLICTING_VARIANT=0`）に解消済み**。ただしタイトル画面のゼロ Entity 診断では `VexModel.setupAnim(null, ...)` が `entity.isCharging()` で NPE となるため、羽が `+Z` に閉じたまま（`0.36×0.69×0.72`）になり、羽を `±X` に広げた `EF Vex`（`0.86×0.70×0.36`）と X/Z 比率が反転して `NON_HOMOLOGOUS_PENDING (2/6)` となる。実 Entity または安全な羽展開 neutral pose 入力が必要。
 
 ## 3. 発見された構造的課題と今回の汎用修正
 
