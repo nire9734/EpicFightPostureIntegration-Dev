@@ -1,7 +1,7 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`bfd128f`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`f30fc2f`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合・ヒンジピボット保持・退化面と法線反転の診断分離。
@@ -15,7 +15,8 @@
   - `84b20f2`：`ReferenceRigFitter` null `partBoxes` ガード・`Cataclysm` 3体×`EF BIPED` 9クリップ完走。
   - `0b11d1c`：`Dragon` 頭部/下顎回復（`32/36, nested=0, conf=0`）・7×11テクスチャ付きプレビュー拡張（19組再生可能）。
   - `c49efd4`：3.4.0読取専用参照比較・`localTransScale` 高さ比クランプ・有向 `chainSplit`（Pass 1/2）＋`Wither` 維持（`j=7/6, uv=54/54`）。
-  - `bfd128f`：**3.4.0 A/B/C 分離検証・コア領域正規化＆空ホルダ元Pivot保持（`Maledictus` Test B 頂点離隔 `+5.570 → +0.211`）・対称祖先整合＆AP順整合（`Dragon` `30/36`・4脚整合、`Spider` `11/11` 維持）**。
+  - `bfd128f`：3.4.0 A/B/C 分離検証・コア領域正規化＆空ホルダ元Pivot保持（`Maledictus` Test B 頂点離隔 `+5.570 → +0.211`）・対称祖先整合＆AP順整合（`Dragon` `30/36`・4脚整合、`Spider` `11/11` 維持）。
+  - `f30fc2f`：**Cataclysm 3体 Test B（3.4.0由来）vs Test C（4.0.0自動）60fps比較プレビュー＋パーツ対応表エクスポータ追加（`Ignis` リフレクション名復元で 3/3 すべて Test B 成立）**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
@@ -69,7 +70,18 @@
   - `core-lab`：**180/180 pass**（`py -3 tools/dev.py core --offline --daemon`）。
   - `.efpi-local/preview/index.html`（7×11 テクスチャ付き60fps）：**90.41 MB, `okPairs=14`, `held=58`, 19組ライブ再生, `21,934` frames, `47.33s`**。`Spider → Spider`（`11/11`, `jB=11 uv=66/66`）・`Vex → Vex`（`jB=17 uv=59/59`）・`Wither → Wither`（`jB=7 uv=54/54`）完全維持。
 
+## 今回追加した Cataclysm 3体 Test B vs Test C 比較プレビュー（`f30fc2f`）
+- **ツール**: `tools/preview/CataclysmABPreviewExporter.java`（ローカル限定・診断専用。`BodyRegionMatcher` / `ReferenceRigFitter` / 本番経路は未変更）。
+- **`Ignis` の 3.4.0 取得経路確認**:
+  - 3.4.0 の `LionfishSourceRigAdapter.reflectedPartNames(model)` は `boxName` が空の場合に `AdvancedModelBox` フィールド名をリフレクションで補完していた一方、4.0.0 の `LionfishSnapshotAdapter` は `p.boxName` のみを記録していたため `cataclysm_ignis.efpireplay` の全53関節名が空になっていた。
+  - ローカル診断時のみ `Ignis_Model` の53フィールド名（`upperbody`/`head`/`left_arm`/`right_arm`/`left_hand`/`right_hand`/`right_thighplate`/`left_thighplate` 等）を復元し、**`Ignis` も Test B（`matches=6`）が成立**。
+- **生成物（すべて `.efpi-local/preview/`・gitignore対象）**:
+  - 比較プレビュー: `.efpi-local/preview/cataclysm_test_b_vs_c.html`（**124.95 MB**, `EF Source | Test B | Test C`, 全9 EF BIPED クリップ・60fps・テクスチャ・Bind Pose・Armature・Wire・Y=0地面）。
+  - パーツ対応表: `.efpi-local/preview/cataclysm_340_vs_400_mapping.json` / `.efpi-local/preview/cataclysm_340_vs_400_mapping.md`。
+  - 既存プレビュー `.efpi-local/preview/index.html` は未変更で維持。
+- **Test B / C 成立状況**: `Ignis`（`B=OK 6`, `C=OK 6, j=64, uv=589/589`）・`Maledictus`（`B=OK 6`, `C=OK 10, j=58, uv=494/494`）・`Scylla`（`B=OK 6`, `C=OK 10, j=122, uv=810/810`）。
+
 ## 残存課題・次の作業
-1. ユーザーによる更新済み `.efpi-local/preview/index.html`（`Dragon` 4脚・`Cataclysm` 3体・`Wither` 対照）の目視確認。
+1. ユーザーによる `.efpi-local/preview/cataclysm_test_b_vs_c.html`（Test B vs Test C）および `.efpi-local/preview/index.html`（`Dragon` 4脚・`Wither` 対照）の目視確認。
 2. `Cataclysm` 3体の Test C（4.0.0 自動解析）残存誤対応（`Maledictus` `bow/bow_string/string2`・`Chest↔head`、`Scylla` `Chest↔l_armor`、`Ignis` 脚非存在の区別）のさらなる改善（`srcHub` 分岐次数整合）。
 3. **`INTEGRATION.1` 正式検証・最小本番接続**（未承認の間は未接続維持）。
