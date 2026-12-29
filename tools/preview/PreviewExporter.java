@@ -24,6 +24,14 @@ public final class PreviewExporter {
         return false;
     }
 
+    private static boolean subtreeHasAny(Rig rig, String root, Set<String> targets) {
+        if (targets.contains(root)) return true;
+        for (String ch : rig.children().get(root)) {
+            if (subtreeHasAny(rig, ch, targets)) return true;
+        }
+        return false;
+    }
+
     private static String esc(String s) {
         return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
     }
@@ -375,15 +383,36 @@ public final class PreviewExporter {
                     var uT = new HashSet<String>(); var uS = new HashSet<String>();
                     var ms = new ArrayList<BodyRegionMatcher.MatchPair>();
                     var tgtRig = target.rig();
+                    var nonEmptyTgt = new HashSet<String>();
+                    for (var tp : cands) nonEmptyTgt.add(tp.jointId());
+                    var tgtHubs = new HashSet<String>();
+                    for (String tj : tgtRig.parentFirst()) {
+                        int br = 0;
+                        for (String ch : tgtRig.children().get(tj)) {
+                            if (subtreeHasAny(tgtRig, ch, nonEmptyTgt)) br++;
+                        }
+                        if (br >= 3) tgtHubs.add(tj);
+                    }
                     for (var e : edges) {
                         if (uT.contains(e.t.jointId()) || uS.contains(e.s.rootJoint())) continue;
                         boolean split = false;
                         for (var pv : ms) {
                             boolean a1 = isAnc(sr, e.s.rootJoint(), pv.sourceRoot()), a2 = isAnc(sr, pv.sourceRoot(), e.s.rootJoint());
-                            if (!a1 && !a2) continue;
-                            String anc = a1 ? e.s.rootJoint() : pv.sourceRoot();
-                            if (hubs.contains(anc)) continue;
-                            if (!isAnc(tgtRig, e.t.jointId(), pv.targetJoint()) && !isAnc(tgtRig, pv.targetJoint(), e.t.jointId())) { split = true; break; }
+                            if (a1 || a2) {
+                                String anc = a1 ? e.s.rootJoint() : pv.sourceRoot();
+                                if (!hubs.contains(anc)) {
+                                    boolean ta = a1 ? isAnc(tgtRig, e.t.jointId(), pv.targetJoint()) : isAnc(tgtRig, pv.targetJoint(), e.t.jointId());
+                                    if (!ta) { split = true; break; }
+                                }
+                            }
+                            boolean t1 = isAnc(tgtRig, e.t.jointId(), pv.targetJoint()), t2 = isAnc(tgtRig, pv.targetJoint(), e.t.jointId());
+                            if (t1 || t2) {
+                                String tAnc = t1 ? e.t.jointId() : pv.targetJoint();
+                                if (!tgtHubs.contains(tAnc)) {
+                                    boolean sa = t1 ? isAnc(sr, e.s.rootJoint(), pv.sourceRoot()) : isAnc(sr, pv.sourceRoot(), e.s.rootJoint());
+                                    if (!sa) { split = true; break; }
+                                }
+                            }
                         }
                         if (split) continue;
                         uT.add(e.t.jointId()); uS.add(e.s.rootJoint());

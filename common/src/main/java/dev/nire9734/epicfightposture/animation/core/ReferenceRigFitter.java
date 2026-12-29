@@ -513,18 +513,9 @@ public final class ReferenceRigFitter {
             var ev = new Evidence(Evidence.Origin.VIRTUAL, "efpi:reference-rig-fit",
                 "fitted reference skeleton preserving exact source hierarchy and DOFs; not admitted");
 
-            // Full-body bounding boxes for generic fallback fitting of unmapped/root/helper joints.
-            // Clamp X/Z local translation scales relative to height ratio so huge protruding
-            // weapons/wings/tails can never amplify small authored joint deltas by 10x and rip
-            // limbs off the torso during animation.
+            // Full-body bounding boxes (used only as fallback when fewer than 2 matched core regions exist).
             var srcAllBox = aabb(refMesh.vertices().stream().map(Mesh.Vertex::position).toList());
             var tgtAllBox = aabb(tm.vertices().stream().map(Mesh.Vertex::position).toList());
-            double rSy = (srcAllBox[4] - srcAllBox[1]) > EPS ? (tgtAllBox[4] - tgtAllBox[1]) / (srcAllBox[4] - srcAllBox[1]) : 1.0;
-            double rSxRaw = (srcAllBox[3] - srcAllBox[0]) > EPS ? (tgtAllBox[3] - tgtAllBox[0]) / (srcAllBox[3] - srcAllBox[0]) : rSy;
-            double rSzRaw = (srcAllBox[5] - srcAllBox[2]) > EPS ? (tgtAllBox[5] - tgtAllBox[2]) / (srcAllBox[5] - srcAllBox[2]) : rSy;
-            double rSx = Math.max(0.5 * rSy, Math.min(1.5 * rSy, rSxRaw));
-            double rSz = Math.max(0.5 * rSy, Math.min(1.5 * rSy, rSzRaw));
-            Vec3 localTransScale = new Vec3(rSx, rSy, rSz);
 
             // Collect target part boxes and nested accessory hosts.
             var partBoxes = new LinkedHashMap<String, double[]>();
@@ -647,6 +638,39 @@ public final class ReferenceRigFitter {
                 }
             }
 
+            // Core-body bounding boxes built strictly from matched regions (immune to unmapped
+            // protruding weapons, shields, wings, tails, anchors, and ornaments). Works for
+            // both humanoids and non-humanoids without artificial height-ratio clamping.
+            var srcCorePts = new ArrayList<Vec3>();
+            var tgtCorePts = new ArrayList<Vec3>();
+            for (var m : matchResult.matches()) {
+                String tPart = m.targetJoint();
+                double[] sb = targetToSrcBox.get(tPart);
+                if (sb != null) {
+                    srcCorePts.add(new Vec3(sb[0], sb[1], sb[2]));
+                    srcCorePts.add(new Vec3(sb[3], sb[4], sb[5]));
+                }
+                double[] tb = partBoxes.get(tPart);
+                if (tb != null) {
+                    tgtCorePts.add(new Vec3(tb[0], tb[1], tb[2]));
+                    tgtCorePts.add(new Vec3(tb[3], tb[4], tb[5]));
+                } else if (tm.rig().byId().containsKey(tPart)) {
+                    tgtCorePts.add(tm.rig().modelBind().get(tPart).translation());
+                }
+            }
+            double[] srcCoreBox = srcCorePts.size() >= 4 ? aabb(srcCorePts) : srcAllBox;
+            double[] tgtCoreBox = tgtCorePts.size() >= 4 ? aabb(tgtCorePts) : tgtAllBox;
+            // Guard degenerate single-axis core boxes (e.g. strictly flat/1D synthetic rigs).
+            if ((srcCoreBox[3] - srcCoreBox[0]) <= 1e-3 || (srcCoreBox[4] - srcCoreBox[1]) <= 1e-3 || (srcCoreBox[5] - srcCoreBox[2]) <= 1e-3
+                || (tgtCoreBox[3] - tgtCoreBox[0]) <= 1e-3 || (tgtCoreBox[4] - tgtCoreBox[1]) <= 1e-3 || (tgtCoreBox[5] - tgtCoreBox[2]) <= 1e-3) {
+                srcCoreBox = srcAllBox;
+                tgtCoreBox = tgtAllBox;
+            }
+            double rSy = (srcCoreBox[4] - srcCoreBox[1]) > EPS ? (tgtCoreBox[4] - tgtCoreBox[1]) / (srcCoreBox[4] - srcCoreBox[1]) : 1.0;
+            double rSx = (srcCoreBox[3] - srcCoreBox[0]) > EPS ? (tgtCoreBox[3] - tgtCoreBox[0]) / (srcCoreBox[3] - srcCoreBox[0]) : rSy;
+            double rSz = (srcCoreBox[5] - srcCoreBox[2]) > EPS ? (tgtCoreBox[5] - tgtCoreBox[2]) / (srcCoreBox[5] - srcCoreBox[2]) : rSy;
+            Vec3 localTransScale = new Vec3(rSx, rSy, rSz);
+
             // Fit EVERY joint of the reference skeleton onto the target's proportions (preserving 100% of source tree!).
             var fittedGlobal = new LinkedHashMap<String, AffineTransform>();
             int mappedCount = 0;
@@ -661,14 +685,18 @@ public final class ReferenceRigFitter {
                     double[] tb = partBoxes.get(mappedPart);
                     double[] sb = targetToSrcBox.get(mappedPart);
                     if (tb == null) {
-                        fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                        // Empty holder node (no direct faces; geometry lives on children): use its exact
+                        // authored bind pivot rather than extrapolating through the full-body AABB.
+                        fitP = tm.rig().byId().containsKey(mappedPart)
+                            ? tm.rig().modelBind().get(mappedPart).translation()
+                            : mapPoint(sBind.translation(), srcCoreBox, tgtCoreBox);
                     } else if (planarTgtPartOfSrc.containsKey(jid)) {
                         // Preserve the target planar appendage's own hinge pivot when rest orientations differ.
                         fitP = tm.rig().modelBind().get(mappedPart).translation();
                     } else if (sb != null) {
                         fitP = mapPoint(sBind.translation(), sb, tb);
                     } else {
-                        fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                        fitP = mapPoint(sBind.translation(), srcCoreBox, tgtCoreBox);
                     }
                     if (tb != null) {
                         fitP = new Vec3(
@@ -678,8 +706,8 @@ public final class ReferenceRigFitter {
                     }
                     mappedCount++;
                 } else {
-                    // Unmapped/helper/root joint: fit proportionally within full-body box.
-                    fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                    // Unmapped/helper/root joint: fit proportionally within matched core-body box.
+                    fitP = mapPoint(sBind.translation(), srcCoreBox, tgtCoreBox);
                 }
                 fittedGlobal.put(jid, AffineTransform.fromColumns(rMat.columnX(), rMat.columnY(), rMat.columnZ(), fitP));
             }

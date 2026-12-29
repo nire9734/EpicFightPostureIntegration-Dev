@@ -213,6 +213,14 @@ public final class BodyRegionMatcher {
         return false;
     }
 
+    private static boolean subtreeHasAny(Rig rig, String root, Set<String> targets) {
+        if (targets.contains(root)) return true;
+        for (String ch : rig.children().get(root)) {
+            if (subtreeHasAny(rig, ch, targets)) return true;
+        }
+        return false;
+    }
+
     private static Set<String> subtree(Rig rig, String root) {
         var out = new LinkedHashSet<String>();
         var q = new ArrayDeque<String>();
@@ -734,6 +742,63 @@ public final class BodyRegionMatcher {
             }
             edges.sort(Comparator.comparingDouble(Edge::cost));
 
+            // Multi-branch structural hubs: a target joint with >= 3 distinct non-empty child
+            // subtrees (e.g. torso/pelvis holding head + left/right limbs) may host multiple
+            // unrelated source branches; non-hub limb joints may not.
+            var nonEmptyTgtSet = new HashSet<String>();
+            for (var tp : tParts) if (tp.kind() != PartKind.EMPTY) nonEmptyTgtSet.add(tp.jointId());
+            var tgtHubs = new HashSet<String>();
+            for (String tj : tgtRig.parentFirst()) {
+                int branches = 0;
+                for (String ch : tgtRig.children().get(tj)) {
+                    if (subtreeHasAny(tgtRig, ch, nonEmptyTgtSet)) branches++;
+                }
+                if (branches >= 3) tgtHubs.add(tj);
+            }
+            var tgtPartById = new HashMap<String, TargetPart>();
+            for (var tp : tParts) tgtPartById.put(tp.jointId(), tp);
+            var srcRegById = new HashMap<String, SourceRegion>();
+            for (var sr : sRegs) srcRegById.put(sr.rootJoint(), sr);
+
+            // For any lateral side hosting multiple anterior/posterior sibling branches at similar height,
+            // compute the side's anteroposterior Z midpoint so front/hind limbs prefer in-order pairing
+            // instead of letting a slightly cheaper cross-pair lock out the complementary limb chain.
+            double[] srcSideZMid = new double[2]; boolean[] srcSideHasAP = new boolean[2];
+            double[] tgtSideZMid = new double[2]; boolean[] tgtSideHasAP = new boolean[2];
+            for (int side = 0; side < 2; side++) {
+                double sgn = side == 0 ? -1.0 : 1.0;
+                double sMin = 1e9, sMax = -1e9, tMin = 1e9, tMax = -1e9;
+                int sCnt = 0, tCnt = 0;
+                for (var sr : sRegs) {
+                    if (isFlatPlane(new Box(sr.min(), sr.max()))) continue;
+                    if (sr.normCenter().x() * sgn > 0.05 && Math.abs(sr.normCenter().y()) < 0.45) {
+                        double z = sr.normCenter().z(); sMin = Math.min(sMin, z); sMax = Math.max(sMax, z); sCnt++;
+                    }
+                }
+                for (var tp : primary) {
+                    if (isFlatPlane(new Box(tp.min(), tp.max()))) continue;
+                    if (tp.normCenter().x() * sgn > 0.04 && Math.abs(tp.normCenter().y()) < 0.55) {
+                        double z = tp.normCenter().z(); tMin = Math.min(tMin, z); tMax = Math.max(tMax, z); tCnt++;
+                    }
+                }
+                if (sCnt >= 2 && (sMax - sMin) > 0.15) { srcSideHasAP[side] = true; srcSideZMid[side] = 0.5 * (sMin + sMax); }
+                if (tCnt >= 2 && (tMax - tMin) > 0.12) { tgtSideHasAP[side] = true; tgtSideZMid[side] = 0.5 * (tMin + tMax); }
+            }
+            edges.sort(Comparator.comparingDouble(e -> {
+                double p = 0.0;
+                int apSide = (!isFlatPlane(new Box(e.t.min(), e.t.max())) && !isFlatPlane(new Box(e.s.min(), e.s.max())))
+                    ? ((e.s.normCenter().x() < -0.05 && e.t.normCenter().x() < -0.04) ? 0
+                        : (e.s.normCenter().x() > 0.05 && e.t.normCenter().x() > 0.04) ? 1 : -1)
+                    : -1;
+                if (apSide >= 0 && srcSideHasAP[apSide] && tgtSideHasAP[apSide]
+                    && Math.abs(e.s.normCenter().y()) < 0.45 && Math.abs(e.t.normCenter().y()) < 0.55) {
+                    double sd = e.s.normCenter().z() - srcSideZMid[apSide];
+                    double td = e.t.normCenter().z() - tgtSideZMid[apSide];
+                    if (Math.abs(sd) > 0.03 && Math.abs(td) > 0.03 && sd * td < 0.0) p = 0.25;
+                }
+                return e.cost + p;
+            }));
+
             var hubJoints = new HashSet<String>();
             for (var sr : sRegs) {
                 if (sr.subtreeJoints().size() == 1) hubJoints.add(sr.rootJoint());
@@ -743,20 +808,35 @@ public final class BodyRegionMatcher {
             var matches = new ArrayList<MatchPair>();
             for (var e : edges) {
                 if (usedT.contains(e.t.jointId()) || usedS.contains(e.s.rootJoint())) continue;
-                // Graph-theoretic invariant: prevent splitting a single non-hub limb chain
-                // (ancestor/descendant where the ancestor is NOT a multi-branch hub like chest/pelvis)
-                // across two unrelated target parts (e.g. forearm mapped to a leg).
+                // Graph-theoretic symmetric ancestry invariant:
+                // 1) srcAnc => tgtAnc: do not split one non-hub source chain across unrelated target branches.
+                // 2) tgtAnc => srcAnc: do not split one non-hub target chain across unrelated source branches
+                //    (prevents e.g. Dragon front-leg distal joints stealing hind-leg distal segments).
+                // 3) src order == tgt order along Z for distinct same-side sibling limbs (prevents front/hind swap).
                 boolean chainSplit = false;
                 for (var prev : matches) {
-                    boolean curIsAnc = isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot());
-                    boolean prevIsAnc = isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
-                    if (!curIsAnc && !prevIsAnc) continue;
-                    String anc = curIsAnc ? e.s.rootJoint() : prev.sourceRoot();
-                    if (hubJoints.contains(anc)) continue;
-                    boolean tgtAnc = curIsAnc
-                        ? isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
-                        : isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
-                    if (!tgtAnc) { chainSplit = true; break; }
+                    boolean curIsSrcAnc = isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot());
+                    boolean prevIsSrcAnc = isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
+                    if (curIsSrcAnc || prevIsSrcAnc) {
+                        String anc = curIsSrcAnc ? e.s.rootJoint() : prev.sourceRoot();
+                        if (!hubJoints.contains(anc)) {
+                            boolean tgtAnc = curIsSrcAnc
+                                ? isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
+                                : isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                            if (!tgtAnc) { chainSplit = true; break; }
+                        }
+                    }
+                    boolean curIsTgtAnc = isAncestor(tgtRig, e.t.jointId(), prev.targetJoint());
+                    boolean prevIsTgtAnc = isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                    if (curIsTgtAnc || prevIsTgtAnc) {
+                        String tAnc = curIsTgtAnc ? e.t.jointId() : prev.targetJoint();
+                        if (!tgtHubs.contains(tAnc)) {
+                            boolean srcAnc = curIsTgtAnc
+                                ? isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot())
+                                : isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
+                            if (!srcAnc) { chainSplit = true; break; }
+                        }
+                    }
                 }
                 if (chainSplit) continue;
                 usedT.add(e.t.jointId());
@@ -824,18 +904,31 @@ public final class BodyRegionMatcher {
                     for (var prev : matches) {
                         boolean curIsAnc = isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot());
                         boolean prevIsAnc = isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
-                        if (!curIsAnc && !prevIsAnc) continue;
-                        String anc = curIsAnc ? e.s.rootJoint() : prev.sourceRoot();
-                        if (hubJoints.contains(anc)) continue;
-                        boolean tgtAnc = curIsAnc
-                            ? isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
-                            : isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
-                        // Allow flattened vanilla siblings sharing an unskinned root (e.g. Wither ribcage & tail).
-                        boolean flatRootSib = tgtRig.byId().get(e.t.jointId()).parentId()
-                            .map(p -> tgtRig.byId().get(p).parentId().isEmpty()
-                                && tgtRig.byId().get(prev.targetJoint()).parentId().map(p::equals).orElse(false))
-                            .orElse(false);
-                        if (!tgtAnc && !flatRootSib) { chainSplit = true; break; }
+                        if (curIsAnc || prevIsAnc) {
+                            String anc = curIsAnc ? e.s.rootJoint() : prev.sourceRoot();
+                            if (!hubJoints.contains(anc)) {
+                                boolean tgtAnc = curIsAnc
+                                    ? isAncestor(tgtRig, e.t.jointId(), prev.targetJoint())
+                                    : isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                                // Allow flattened vanilla siblings sharing an unskinned root (e.g. Wither ribcage & tail).
+                                boolean flatRootSib = tgtRig.byId().get(e.t.jointId()).parentId()
+                                    .map(p -> tgtRig.byId().get(p).parentId().isEmpty()
+                                        && tgtRig.byId().get(prev.targetJoint()).parentId().map(p::equals).orElse(false))
+                                    .orElse(false);
+                                if (!tgtAnc && !flatRootSib) { chainSplit = true; break; }
+                            }
+                        }
+                        boolean curIsTgtAnc = isAncestor(tgtRig, e.t.jointId(), prev.targetJoint());
+                        boolean prevIsTgtAnc = isAncestor(tgtRig, prev.targetJoint(), e.t.jointId());
+                        if (curIsTgtAnc || prevIsTgtAnc) {
+                            String tAnc = curIsTgtAnc ? e.t.jointId() : prev.targetJoint();
+                            if (!tgtHubs.contains(tAnc)) {
+                                boolean srcAnc = curIsTgtAnc
+                                    ? isAncestor(srcRig, e.s.rootJoint(), prev.sourceRoot())
+                                    : isAncestor(srcRig, prev.sourceRoot(), e.s.rootJoint());
+                                if (!srcAnc) { chainSplit = true; break; }
+                            }
+                        }
                     }
                     if (chainSplit) continue;
                     usedT.add(e.t.jointId());
