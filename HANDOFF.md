@@ -1,7 +1,8 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`488f2aa3450c7caf379d70027a6456ce7333be8f`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`1666bee67dc80237b3dbc4d2e43588030a599a46`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+  - `1666bee`：[R1–R5 身体構造再研究・結果と再現手順](docs/ai/I1_STRUCTURE_RESEARCH.md)。tools/preview限定、全Javaファイルをまとめてコンパイル。7×11で14成立・58保留・19再生・21934フレーム、HTML SHA一致、既存負例4保留。新4候補は既存89対応のうち最大74一致、名称・運動量・離隔単独の選択は不十分。本番採用なし。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合・ヒンジピボット保持・退化面と法線反転の診断分離。
@@ -90,6 +91,6 @@
 - **Test B / C 成立状況**: `Ignis`（`B=OK 6`, `C=OK 6, j=64, uv=589/589`）・`Maledictus`（`B=OK 6`, `C=OK 10, j=58, uv=494/494`）・`Scylla`（`B=OK 6`, `C=OK 10, j=122, uv=810/810`）。
 
 ## 残存課題・次の作業
-1. 元の可動・可視性の証拠を使い、主骨格と従属領域を分ける。Ignisの不存在領域と不足関節を区別し、Scyllaの蛇・鎖、Maledictusの武器を腕の仮説から分離する。利用可能な部品名は補助証拠として検討する。
-2. Dragon後脚の共有メッシュ分割と局所軸を独立に試験する。Vexは元の翼ヒンジ方向と位相の証拠を取得し、Bind変位と開閉方向を分離する。既存2つのHTMLは開発者による確認に再利用できる。
-3. 動的評価は現状ログのピークと合成プローブまで。正規化軌跡の比較・動的貫通・実クリップでの閾値検証を追加する。正式進捗は13/41、I1正式完了は保留。本番Patch/Renderer接続は別判断。
+1. 上記研究記録を先に読む。ClientAssetsProbe、ModelPartSnapshotAdapter、LionfishSnapshotAdapterで取得可能な対象側の状態別局所運動・可視性を有限観測する研究を優先。未観測は未知。名称・祖先・形状の独立仮説と面所有を検証し、追加器官と不存在を分ける。
+2. DragonはPivot・共有重み・元局所軸の単独変更を比較済み。一律補正は不採用。次は後脚の面分割と運動欠落、Vexは共通ID不足と翼の位相を調べる。
+3. 正規化軌跡比較は実装済み。動的貫通と既知実クリップの自動判定は未確定。正式進捗13/41、I1正式完了保留、本番Patch/Renderer未承認。
