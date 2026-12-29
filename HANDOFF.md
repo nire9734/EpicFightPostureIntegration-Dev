@@ -1,7 +1,8 @@
 # HANDOFF — EFPI 4.0.0（2026-12-30 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`c4e38221c4c165c97b51ed9b81ad5f87ac08e5e4`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`fd343a1903989f56739efd39444c16684f4eeaa2`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+  - `fd343a1`：[Pivot自動選定・共有面再構築・主肢保護](docs/ai/I1_PIVOT_REBUILD.md)。Scylla独立時の選定外6本で最大離隔.813→.259。共有時の固定点比較で63件悪化。合成主肢の誤除外8→0、実5体の割当は不変。14成立維持、診断限定。
   - `c4e3822`：[部分構造対応・共有部位・観測窓](docs/ai/I1_ORDERED_SURFACES.md)。Scylla主要6一致、別部位割当で左腕遠位Pivotのみ変更し全身最大離隔.813→.259。共有時は逆効果。観測窓依存・反復主肢誤除外あり。14成立維持、診断限定。
   - `28c560f`：[反復運動と枝の識別](docs/ai/I1_BRANCH_RESEARCH.md)。5体観測再利用、Scyllaの蛇3本18節を検出。名称ありHOLDで主要6一致を保ち蛇4→0、離隔.259→.490。診断限定。14成立・負例4保留・HTML SHA維持。
   - `e06fc4c`：[対象モデル状態別観測と比較](docs/ai/I1_TARGET_OBSERVATION.md)。Forge隔離Client 2回、5体の元setupAnim。対象名称なしのCataclysm粗対応一致4→13/18、名称あり12→12。離隔は一部悪化、単純加算不採用。14成立と負例4保留、行列HTML SHA維持。
@@ -94,6 +95,6 @@
 - **Test B / C 成立状況**: `Ignis`（`B=OK 6`, `C=OK 6, j=64, uv=589/589`）・`Maledictus`（`B=OK 6`, `C=OK 10, j=58, uv=494/494`）・`Scylla`（`B=OK 6`, `C=OK 10, j=122, uv=810/810`）。
 
 ## 残存課題・次の作業
-1. I1_ORDERED_SURFACESを先に読む。非共有時のPivot自動比較と共有時の切断境界・重み分布を分離。複数窓と基準主肢の構造で反復主肢を保護し、可動マウント分岐の負例、Vex・Spiderで検証。
+1. I1_PIVOT_REBUILDを先に読む。共有面の固定点悪化を部位別に分解し、局所的な重み最適化と無変更を比較。独立Pivotの軌跡悪化と、基準分岐に似た追加器官の誤保護を独立評価。
 2. DragonはPivot・共有重み・元局所軸の単独変更を比較済み。一律補正は不採用。次は後脚の面分割と運動欠落、Vexは共通ID不足と翼の位相を調べる。
 3. 正規化軌跡比較は実装済み。動的貫通と既知実クリップの自動判定は未確定。正式進捗13/41、I1正式完了保留、本番Patch/Renderer未承認。
