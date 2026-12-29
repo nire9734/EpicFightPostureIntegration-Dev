@@ -619,4 +619,37 @@ class SegmentGraphTest {
         assertEquals(0.0,p1.model().get("ext:extra_tail").translation().subtract(expectedTail.translation()).length(),1e-12);
         assertEquals(0.0,p1.model().get("ext:extra_tail_tip").translation().subtract(expectedTip.translation()).length(),1e-12);
     }
+
+    @Test void rotatedArticulatedLimbsUnderEmptyRootAreNotAggregated(){
+        var yaw=new Quaternion(0,Math.sin(0.35),0,Math.cos(0.35)).rotationMatrix();
+        var root=new Rig.Joint("r","",Optional.empty(),Rig.Role.JOINT,AffineTransform.IDENTITY,Evidence.Observation.present(Vec3.ZERO,E),E);
+        var limbR=new Rig.Joint("leg_r","leg_r",Optional.of("r"),Rig.Role.JOINT,
+            AffineTransform.fromColumns(yaw.columnX(),yaw.columnY(),yaw.columnZ(),new Vec3(0.4,0.5,0)),
+            Evidence.Observation.present(new Vec3(0.4,0.5,0),E),E);
+        var limbL=new Rig.Joint("leg_l","leg_l",Optional.of("r"),Rig.Role.JOINT,
+            AffineTransform.fromColumns(yaw.columnX(),yaw.columnY(),yaw.columnZ(),new Vec3(-0.4,0.5,0)),
+            Evidence.Observation.present(new Vec3(-0.4,0.5,0),E),E);
+        var rig=new Rig(List.of(root,limbR,limbL));
+        var vs=new ArrayList<Mesh.Vertex>();var fs=new ArrayList<Mesh.Face>();
+        int[][] qidx={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
+        Vec3[] qn={new Vec3(0,0,-1),new Vec3(0,0,1),new Vec3(0,-1,0),new Vec3(0,1,0),new Vec3(-1,0,0),new Vec3(1,0,0)};
+        double[][] boxes={{0.35,0.2,-0.1,0.95,0.6,0.1},{-0.95,0.2,-0.1,-0.35,0.6,0.1}};
+        String[] owners={"leg_r","leg_l"};
+        for(int bi=0;bi<2;bi++){
+            double[] b=boxes[bi];
+            var sk=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence(owners[bi],1.0)),E);
+            Vec3[] c={new Vec3(b[0],b[1],b[2]),new Vec3(b[3],b[1],b[2]),new Vec3(b[3],b[4],b[2]),new Vec3(b[0],b[4],b[2]),
+                      new Vec3(b[0],b[1],b[5]),new Vec3(b[3],b[1],b[5]),new Vec3(b[3],b[4],b[5]),new Vec3(b[0],b[4],b[5])};
+            for(int qi=0;qi<qidx.length;qi++){
+                var idx=new ArrayList<Integer>();
+                for(int k:qidx[qi]){idx.add(vs.size());vs.add(new Mesh.Vertex(c[k],Evidence.Observation.present(qn[qi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),sk,E));}
+                fs.add(new Mesh.Face(idx,Evidence.Observation.present(owners[bi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+            }
+        }
+        var snap=new ModelSnapshot("test","posed_limbs",Evidence.Observation.absent(E),0,Evidence.Observation.absent(E),rig,Evidence.Observation.present(new Mesh(rig,vs,fs,E),E),E);
+        var agg=BodyRegionMatcher.analyzeAggregated(snap);
+        assertEquals(0,agg.aggregatedLeafCount(),"independently movable rotated limbs under empty root must not aggregate");
+        assertEquals(0,agg.remainingConflicts());
+        assertEquals(2L,agg.parts().stream().filter(p->p.kind()==BodyRegionMatcher.PartKind.PRIMARY_SOLID).count());
+    }
 }
