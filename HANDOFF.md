@@ -1,12 +1,13 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`57b6060`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+- 現行コードHEAD **`1e475c5`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
   - `88812b4`：非人型 `Spider → Spider` 成立（11/11, `FIT_OK`）＋15軸SAT OBB＆live `PartPose` キャプチャ。
   - `ee6e654`：`Vex → Vex` 成立（6/6, `FIT_OK`）・`solidCoreFrame` 正規化＆2D平面部位の回転不変対応。
   - `c44aeca`：2D平面部位のBind Pose方向整合（`computePlanarBindAlign`）・ヒンジピボット保持・退化面と法線反転の診断分離。
   - `93d0708`：`Dragon`/`Wither` 実資産取得＆評価・`fitPreservingUnmatched`・Lionfish API再利用監査。
-  - `57b6060`：**`Cataclysm` 3体（`Ignis`/`Maledictus`/`Scylla`）実モデル検証・`fitPreservingUnmatched` の複数部位階層保持**。
+  - `57b6060`：`Cataclysm` 3体（`Ignis`/`Maledictus`/`Scylla`）実モデル検証・`fitPreservingUnmatched` の複数部位階層保持。
+  - `1e475c5`：**外れ値耐性 `solidCoreFrame`・読取専用 `ConflictTopology`・`LionfishSnapshotAdapter` 未初期化部位診断改善**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
 - 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
@@ -30,8 +31,15 @@
   - 未対応部位を `tm.rig().parentFirst()` 順に処理し、`ext:<child>` を `ext:<parent>` 配下に接続して内部階層を完全保持（`body -> ext:extra_tail -> ext:extra_tail_tip`）。`core-lab` **179/179 pass**（`bind=0`, `drift=0`, `inv=0`）。
 - **回帰検証**：30組 `PreviewExporter` **`okPairs=14, held=16`** 完全維持。
 
+## 今回実施した汎用身体構造解析の改善（`1e475c5`）
+- **1. 外れ値耐性 `solidCoreFrame`**：4個以上の3D立体部位が存在する場合、中央値から `>3×` 中央値距離または `>3×` 中央値寸法の突出部位（長い尾・長柄武器等）をコア正規化から除外。既存14組・30組回帰（`okPairs=14, held=16`）は完全維持。
+- **2. 読取専用 `BodyRegionMatcher.ConflictTopology`**：分類閾値を一切緩めず、`CONFLICTING_VARIANT` を `parentChild` / `sibling` / `crossBranch` / `rotatedLeafChildren` に分解して報告（`Illusioner` `1/6/2/rotLeaf=0`, `Silverfish` `0/1/0/rotLeaf=0`, `Wither` `0/5/0/rotLeaf=0`, `Dragon` `0/6/0/rotLeaf=0`, `Maledictus` `13/4/4/rotLeaf=4`, `Scylla` `9/29/19/rotLeaf=3`）。
+- **3. `LionfishSnapshotAdapter` 診断改善**：推測補完を一切行わず厳格拒否を維持したまま、未初期化のパーツID・名称と `getAllParts()` 漏れの可能性を例外メッセージへ明示。
+- **4. `I1` 正式検証・最小本番接続への移行可否評価**：
+  - **移行可能（推奨）**：方式B（`ReferenceRigFitter`）は `biped`/`enderman`/`iron_golem`×人型4体（12組）＋`Spider → Spider`＋`Vex → Vex` の **14組 `FIT_OK`**、元メッシュ/UV保持、2D平面運動方向整合、退化面/法線反転分離、多節未対応部位の階層受動保持、厳格安全保留（`Illusioner`/`Silverfish`/`Dragon`/`Wither`/`Cataclysm` 3体）が `core-lab` **179/179 pass** で成立済み。
+  - **後続課題（I1外または別承認）**：`Ignis`（`getAllParts()` 漏れ）・`Maledictus`/`Scylla`（高密度装飾の可視状態/所有関係証拠）・`Wither`（平坦兄弟階層）・`Dragon`（手続き描画）は **安全な `PENDING` 保留として正しく遮断**されるため、I1の最小本番接続と並行または後続の拡張として扱うのが妥当。
+
 ## 残存課題・次の作業
-1. `Maledictus`/`Scylla` 型の高密度装飾（`cube_r*`）と真の排他バリアント（`Illusioner`/`Silverfish`）を分離する**可視状態・剛体装飾グルーピング設計**、および `Wither` 型平坦階層（兄弟間小重複 `0.117–0.172`）・長い3D追加部位に強いコア正規化の検討。
-2. `LionfishSnapshotAdapter` における `getAllParts()` 漏れ子パーツの安全な扱い（実Provider契約）。
-3. `Dragon`（手続き的描画）の専用対応は一旦保留。
-4. 最新HEADでの **Forge/NeoForge関連テスト・NeoForge実Client診断・正式FULL/Client CI・heap/GPU実測**、および **`INTEGRATION.1` 最小本番接続**（別承認）。
+1. 最新HEAD **`1e475c5`** での **Forge/NeoForge関連テスト・NeoForge実Client診断・正式FULL/Client CI・heap/GPU実測**。
+2. **`INTEGRATION.1` 最小本番接続**（別承認、未承認の間は未接続維持）。
+3. 継続研究課題：`Maledictus`/`Scylla` の可視状態・剛体装飾グルーピング、`Lionfish` Providerの `childModels` 全体走査契約、`Wither` 型平坦階層、`Dragon`（保留）。
