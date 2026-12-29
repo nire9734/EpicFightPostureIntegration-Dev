@@ -37,6 +37,7 @@ final class ClientAssetsProbe {
             // mathematical fixture treats this baked layer as unknown.
             var zombieOwner=GenericModelPreparation.entries().get("minecraft:zombie");
             log("BASIC_OWNER minecraft:zombie staticOwner="+(zombieOwner==null?"UNKNOWN":zombieOwner.owner())+" liveOwnership=UNKNOWN publication=FORBIDDEN");
+            captureMultiMobSnapshots(mc,capture);
             try{
                 var basic=ModelPartSnapshotAdapter.capture(mc.getEntityModels().bakeLayer(ModelLayers.ZOMBIE),
                     "diagnostic:basic",GenericModelPreparation.staticVariant("isolated baked vanilla layer; renderer variant unverified"),1);
@@ -133,6 +134,62 @@ final class ClientAssetsProbe {
             log("ADMISSION "+target.modelId()+" status="+result.status()+" composition="+result.composition().isPresent()+" failures="+result.failures());
         if(result.composition().isPresent())throw new IllegalStateException("unexpected admission");
         return result;
+    }
+    /** Opt-in multi-mob baked layer capture for local ReferenceRigFitter research;
+     * active only when efpi.densePreviewDir is explicitly passed. */
+    private static void captureMultiMobSnapshots(Minecraft mc, RegisteredActionReader.PreparationEvidence capture) {
+        String denseDir = System.getProperty("efpi.densePreviewDir");
+        if (denseDir == null || denseDir.isBlank()) return;
+        try {
+            var mobDir = java.nio.file.Path.of(denseDir).resolve("mobs");
+            java.nio.file.Files.createDirectories(mobDir);
+            var refSource = capture.sources().values().stream().findFirst().orElse(null);
+            if (refSource == null) { log("MULTIMOB SKIP no capture source available"); return; }
+            // Also list any registered EF/CE neutralized/execution/assassination clips for our targets.
+            for (var action : RigAugmenter.Action.values()) {
+                for (var choice : capture.index().choices(action)) {
+                    String vid = choice.victim().id();
+                    if (vid.contains("iron_golem") || vid.contains("enderman") || vid.contains("skeleton")
+                            || vid.contains("spider") || vid.contains("vex")) {
+                        log("MULTIMOB_ACTION " + action + " key=" + choice.key().stable() + " victim=" + vid
+                                + " sourcePresent=" + capture.sources().containsKey(choice.victim()));
+                    }
+                }
+            }
+            var targets = java.util.List.of(
+                java.util.Map.entry("minecraft:skeleton", ModelLayers.SKELETON),
+                java.util.Map.entry("minecraft:enderman", ModelLayers.ENDERMAN),
+                java.util.Map.entry("minecraft:iron_golem", ModelLayers.IRON_GOLEM),
+                java.util.Map.entry("minecraft:vex", ModelLayers.VEX),
+                java.util.Map.entry("minecraft:spider", ModelLayers.SPIDER)
+            );
+            for (var entry : targets) {
+                String id = entry.getKey();
+                var layer = entry.getValue();
+                var owner = GenericModelPreparation.entries().get(id);
+                log("MULTIMOB_OWNER " + id + " staticOwner=" + (owner == null ? "UNKNOWN" : owner.owner())
+                        + " state=" + (owner == null ? "UNKNOWN" : owner.state()));
+                try {
+                    var snap = ModelPartSnapshotAdapter.capture(
+                        mc.getEntityModels().bakeLayer(layer),
+                        "diagnostic:" + id.substring(id.indexOf(':') + 1),
+                        GenericModelPreparation.staticVariant("isolated baked vanilla layer; renderer variant unverified"),
+                        1
+                    );
+                    var safeName = id.replace(':', '_') + ".efpireplay";
+                    var outPath = mobDir.resolve(safeName);
+                    java.nio.file.Files.deleteIfExists(outPath);
+                    LocalReplay.write(outPath, new LocalReplay.Input(id, refSource.model(), snap, java.util.List.of()));
+                    var m = snap.mesh().value().orElseThrow();
+                    log("MULTIMOB_CAPTURED " + safeName + " joints=" + snap.rig().joints().size()
+                            + " verts=" + m.vertices().size() + " faces=" + m.faces().size());
+                } catch (Exception | LinkageError ex) {
+                    log("MULTIMOB_PENDING " + id + " " + ex);
+                }
+            }
+        } catch (Exception | LinkageError ex) {
+            log("MULTIMOB_ERROR " + ex);
+        }
     }
 }
 

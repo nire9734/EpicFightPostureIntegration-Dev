@@ -274,9 +274,29 @@ public final class ReferenceRigFitter {
                 }
             }
 
-            // Collect initial source->target mapping and check which source parents sit inside the same solid.
+            // Collect source region AABBs keyed by source root joint (and vertex bounds per joint)
+            // for anatomy-free per-region joint fitting.
+            var srcPartBoxes = new LinkedHashMap<String, double[]>();
+            for (var sr : matchResult.sourceRegions()) {
+                srcPartBoxes.put(sr.rootJoint(), new double[]{
+                    sr.min().x(), sr.min().y(), sr.min().z(),
+                    sr.max().x(), sr.max().y(), sr.max().z()
+                });
+            }
+            var srcJointVertPts = new HashMap<String, List<Vec3>>();
+            for (var v : refMesh.vertices()) {
+                String domJ = "";
+                double bw = -1.0;
+                for (var inf : v.skin().influences()) {
+                    if (inf.weight() > bw) { bw = inf.weight(); domJ = inf.jointId(); }
+                }
+                if (!domJ.isEmpty()) srcJointVertPts.computeIfAbsent(domJ, k -> new ArrayList<>()).add(v.position());
+            }
+
+            // Collect initial source->target mapping and check which source parents/children sit inside the same solid.
             var srcToTargetPart = new LinkedHashMap<String, String>();
             var targetToSrcJoints = new LinkedHashMap<String, List<String>>();
+            var targetToSrcBox = new LinkedHashMap<String, double[]>();
             var initialSrcMap = new HashMap<String, String>();
             for (var m : matchResult.matches()) {
                 initialSrcMap.put(m.sourceRoot(), m.targetJoint());
@@ -299,7 +319,34 @@ public final class ReferenceRigFitter {
                 }
                 list.add(sChild);
                 srcToTargetPart.put(sChild, tPart);
+                // If no parent was added and the matched joint has a dominant unmapped mesh-bearing child
+                // (e.g. when a tall target limb matched the proximal thigh instead of the distal shin while
+                // ignoring minor cap/helper joints with fewer vertices), include that dominant child.
+                if (list.size() == 1) {
+                    var meshKids = refRig.children().get(sChild).stream()
+                        .filter(k -> !initialSrcMap.containsKey(k) && srcJointVertPts.containsKey(k))
+                        .sorted((a, b) -> Integer.compare(srcJointVertPts.get(b).size(), srcJointVertPts.get(a).size()))
+                        .toList();
+                    if (meshKids.size() == 1
+                        || (meshKids.size() >= 2
+                            && srcJointVertPts.get(meshKids.get(0)).size() >= 2 * srcJointVertPts.get(meshKids.get(1)).size())) {
+                        String domChild = meshKids.get(0);
+                        list.add(domChild);
+                        srcToTargetPart.put(domChild, tPart);
+                    }
+                }
                 targetToSrcJoints.put(tPart, list);
+                // Compute union source box covering the mapped source joint(s).
+                var regionPts = new ArrayList<Vec3>();
+                for (String sj : list) {
+                    var pts = srcJointVertPts.get(sj);
+                    if (pts != null) regionPts.addAll(pts);
+                }
+                if (!regionPts.isEmpty()) {
+                    targetToSrcBox.put(tPart, aabb(regionPts));
+                } else if (srcPartBoxes.containsKey(sChild)) {
+                    targetToSrcBox.put(tPart, srcPartBoxes.get(sChild));
+                }
             }
 
             // Fit EVERY joint of the reference skeleton onto the target's proportions (preserving 100% of source tree!).
@@ -311,9 +358,15 @@ public final class ReferenceRigFitter {
                 Vec3 fitP;
                 String mappedPart = srcToTargetPart.get(jid);
                 if (mappedPart != null) {
-                    // Fit mapped joint strictly inside its target solid box relative to full-body span.
+                    // Per-region normalized fitting: preserves internal joint placement (e.g. waist vs chest,
+                    // hip vs knee, centered shoulders/hips) even under extreme limb-to-torso proportion ratios.
                     double[] tb = partBoxes.get(mappedPart);
-                    fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                    double[] sb = targetToSrcBox.get(mappedPart);
+                    if (sb != null) {
+                        fitP = mapPoint(sBind.translation(), sb, tb);
+                    } else {
+                        fitP = mapPoint(sBind.translation(), srcAllBox, tgtAllBox);
+                    }
                     fitP = new Vec3(
                         Math.max(tb[0], Math.min(tb[3], fitP.x())),
                         Math.max(tb[1], Math.min(tb[4], fitP.y())),
@@ -447,17 +500,34 @@ public final class ReferenceRigFitter {
                         maxLen = Math.max(maxLen, drift);
                     }
 
-                    // Independent sibling-pair spacing check (e.g. hip/shoulder/leg spacing matches proportionally).
+                    // Independent sibling-pair spacing delta check in parent-local frame: verifies
+                    // animated spacing change matches proportionally scaled source spacing change
+                    // (rotation-invariant; bind pose has 0 error even when per-region fitting preserves
+                    // non-uniform shoulder/hip widths like Iron Golem or Skeleton).
                     for (var parentEntry : refRig.children().entrySet()) {
+                        String pid = parentEntry.getKey();
                         var ch = parentEntry.getValue();
                         if (ch.size() < 2) continue;
+                        var sParInv = s.pose().model().get(pid).inverse();
+                        var fParInv = model.get(pid).inverse();
+                        var sParBindInv = refRig.inverseModelBind().get(pid);
+                        var fParBindInv = fittedRig.inverseModelBind().get(pid);
                         for (int i = 0; i < ch.size(); i++) {
                             for (int k = i + 1; k < ch.size(); k++) {
                                 String a = ch.get(i), b = ch.get(k);
-                                Vec3 sd = s.pose().model().get(a).translation().subtract(s.pose().model().get(b).translation());
-                                Vec3 expSd = new Vec3(sd.x() * localTransScale.x(), sd.y() * localTransScale.y(), sd.z() * localTransScale.z());
-                                double fd = model.get(a).translation().subtract(model.get(b).translation()).length();
-                                maxPairErr = Math.max(maxPairErr, Math.abs(fd - expSd.length()));
+                                Vec3 sBindA = sParBindInv.transformPoint(refRig.modelBind().get(a).translation());
+                                Vec3 sBindB = sParBindInv.transformPoint(refRig.modelBind().get(b).translation());
+                                Vec3 sCurA = sParInv.transformPoint(s.pose().model().get(a).translation());
+                                Vec3 sCurB = sParInv.transformPoint(s.pose().model().get(b).translation());
+                                Vec3 sChange = sCurA.subtract(sCurB).subtract(sBindA.subtract(sBindB));
+                                Vec3 fBindA = fParBindInv.transformPoint(fittedRig.modelBind().get(a).translation());
+                                Vec3 fBindB = fParBindInv.transformPoint(fittedRig.modelBind().get(b).translation());
+                                Vec3 fCurA = fParInv.transformPoint(model.get(a).translation());
+                                Vec3 fCurB = fParInv.transformPoint(model.get(b).translation());
+                                Vec3 scaledChange = new Vec3(sChange.x() * localTransScale.x(), sChange.y() * localTransScale.y(), sChange.z() * localTransScale.z());
+                                double expDist = fBindA.subtract(fBindB).add(scaledChange).length();
+                                double curDist = fCurA.subtract(fCurB).length();
+                                maxPairErr = Math.max(maxPairErr, Math.abs(curDist - expDist));
                             }
                         }
                     }

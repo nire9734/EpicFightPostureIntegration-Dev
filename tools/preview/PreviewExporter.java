@@ -164,129 +164,179 @@ public final class PreviewExporter {
         }
         if (target == null || inputs.isEmpty()) throw new IllegalStateException("No compatible biped->diagnostic:basic fixtures");
 
-        var bm = BodyRegionMatcher.match(refSource, target);
-        var actions = inputs.stream().map(in -> new CommonBodyRigBuilder.ActionInput(in.label(), in.source(), in.samples())).toList();
-        var artA = CommonBodyRigBuilder.buildArtifact(target, bm, actions,
-            CommonBodyRigBuilder.MeshRebuildStrategy.SOCKETED_RIGID_HINGE,
-            CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
-        var artB = ReferenceRigFitter.fit(target, bm, actions,
-            CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
-        if (!"COMMON_3ACTION_BODY_DIAGNOSTIC_PENDING".equals(artA.result().state())
-            || !"REF_FIT_3ACTION_DIAGNOSTIC_PENDING".equals(artB.result().state())) {
-            throw new IllegalStateException("Build failed: A=" + artA.result().state() + " B=" + artB.result().state());
+        var mobTargets = new LinkedHashMap<String, ModelSnapshot>();
+        mobTargets.put("zombie", target);
+        Path mobsDir = denseDir.resolve("mobs");
+        if (Files.isDirectory(mobsDir)) {
+            for (var entry : List.of(
+                Map.entry("skeleton", "minecraft_skeleton.efpireplay"),
+                Map.entry("enderman", "minecraft_enderman.efpireplay"),
+                Map.entry("iron_golem", "minecraft_iron_golem.efpireplay")
+            )) {
+                Path mp = mobsDir.resolve(entry.getValue());
+                if (Files.isRegularFile(mp)) {
+                    mobTargets.put(entry.getKey(), LocalReplay.read(mp).target());
+                }
+            }
         }
 
         var srcRig = refSource.rig();
         var srcMesh = refSource.mesh().value().orElseThrow();
-        var virtA = new HashSet<>(artA.virtualDistId().values());
-
-        var json = new StringBuilder(2 * 1024 * 1024);
-        json.append("{\"meta\":{")
-            .append("\"jA\":\"").append(artA.result().originalJoints()).append("+").append(artA.result().virtualJoints()).append("v\",")
-            .append("\"jB\":").append(artB.result().fittedJoints()).append(",")
-            .append("\"uvA\":\"").append(artA.result().facesWithUv()).append("/").append(artA.result().totalFaces()).append("\",")
-            .append("\"uvB\":\"").append(artB.result().facesWithUv()).append("/").append(artB.result().totalFaces()).append("\",")
-            .append("\"buildBms\":").append(String.format(Locale.ROOT, "%.2f", artB.result().buildNanos() / 1e6))
-            .append("},\"models\":{\"src\":");
-        appendCompactModel(json, srcRig, srcMesh, Set.of(), artB.sourceMotionRoot());
-        json.append(",\"mA\":");
-        appendCompactModel(json, artA.commonRig(), artA.commonMesh(), virtA, CommonBodyRigBuilder.MOTION_ROOT_ID);
-        json.append(",\"mB\":");
-        appendCompactModel(json, artB.fittedRig(), artB.fittedMesh(), Set.of(), artB.sourceMotionRoot());
-        json.append("},\"clips\":[");
-
-        int totalFrames = 0, clipCount = 0;
+        var clipDataList = new ArrayList<LocalReplay.Input>();
         for (var in : inputs) {
-            var dc = denseByLabel.get(in.label());
-            if (dc == null) continue;
-            if (clipCount > 0) json.append(',');
-            clipCount++;
-            String shortLabel = in.label().replace("9:epicfightepicfight:", "").replace("16:combat_evolutioncombat_evolution:", "");
+            if (denseByLabel.containsKey(in.label())) clipDataList.add(in);
+        }
 
-            double maxConnA = 0, maxConnB = 0, maxLenA = 0, maxLenB = 0;
-            int invA = 0, invB = 0;
+        var json = new StringBuilder(4 * 1024 * 1024);
+        json.append("{\"srcModel\":");
+        appendCompactModel(json, srcRig, srcMesh, Set.of(), refRigRoot(srcRig));
+        json.append(",\"srcClips\":[");
+        int clipIdxOut = 0;
+        for (var in : clipDataList) {
+            var dc = denseByLabel.get(in.label());
+            if (clipIdxOut++ > 0) json.append(',');
+            String shortLabel = in.label().replace("9:epicfightepicfight:", "").replace("16:combat_evolutioncombat_evolution:", "");
+            json.append("{\"name\":\"").append(esc(shortLabel)).append("\",")
+                .append("\"dur\":").append(f4(dc.duration())).append(",")
+                .append("\"hz\":").append(dc.hz()).append(",")
+                .append("\"t\":[");
+            for (int fi = 0; fi < dc.times().size(); fi++) {
+                if (fi > 0) json.append(',');
+                json.append(f4(dc.times().get(fi)[0]));
+            }
+            json.append("],\"s\":[");
+            var sj = srcRig.joints();
+            for (int fi = 0; fi < dc.times().size(); fi++) {
+                if (fi > 0) json.append(',');
+                json.append('[');
+                var rawList = dc.models().get(fi);
+                var sMap = new HashMap<String, AffineTransform>();
+                for (int j = 0; j < dc.jointOrder().size(); j++) sMap.put(dc.jointOrder().get(j), rawList.get(j));
+                for (int j = 0; j < sj.size(); j++) { if (j > 0) json.append(','); appendMat12(json, sMap.get(sj.get(j).id())); }
+                json.append(']');
+            }
+            json.append("]}");
+        }
+        json.append("],\"mobs\":[");
+
+        int totalFrames = 0, mobCount = 0;
+        for (var mobEntry : mobTargets.entrySet()) {
+            String mobName = mobEntry.getKey();
+            ModelSnapshot mTarget = mobEntry.getValue();
+            var bm = BodyRegionMatcher.match(refSource, mTarget);
+            var actions = inputs.stream().map(in -> new CommonBodyRigBuilder.ActionInput(in.label(), in.source(), in.samples())).toList();
+            var artA = CommonBodyRigBuilder.buildArtifact(mTarget, bm, actions,
+                CommonBodyRigBuilder.MeshRebuildStrategy.SOCKETED_RIGID_HINGE,
+                CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+            var artB = ReferenceRigFitter.fit(mTarget, bm, actions,
+                CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+            if (!"COMMON_3ACTION_BODY_DIAGNOSTIC_PENDING".equals(artA.result().state())
+                || !"REF_FIT_3ACTION_DIAGNOSTIC_PENDING".equals(artB.result().state())) {
+                System.out.printf("Skipping %s: A=%s B=%s%n", mobName, artA.result().state(), artB.result().state());
+                continue;
+            }
+            if (mobCount++ > 0) json.append(',');
+            var virtA = new HashSet<>(artA.virtualDistId().values());
+
+            // Compute target height/width for auto camera framing.
+            double minY = 1e9, maxY = -1e9, minX = 1e9, maxX = -1e9;
+            for (var v : mTarget.mesh().value().orElseThrow().vertices()) {
+                minY = Math.min(minY, v.position().y()); maxY = Math.max(maxY, v.position().y());
+                minX = Math.min(minX, v.position().x()); maxX = Math.max(maxX, v.position().x());
+            }
+            double mobCenterY = 0.5 * (minY + maxY);
+            double mobSpan = Math.max(maxY - minY, (maxX - minX) * 1.4);
+            double spacing = Math.max(2.25, (maxX - minX) * 1.55 + 0.75);
+
+            json.append("{\"name\":\"").append(esc(mobName)).append("\",")
+                .append("\"cy\":").append(f4(mobCenterY)).append(",")
+                .append("\"span\":").append(f4(mobSpan)).append(",")
+                .append("\"ox\":").append(f4(spacing)).append(",")
+                .append("\"meta\":{")
+                .append("\"jA\":\"").append(artA.result().originalJoints()).append("+").append(artA.result().virtualJoints()).append("v\",")
+                .append("\"jB\":").append(artB.result().fittedJoints()).append(",")
+                .append("\"uvA\":\"").append(artA.result().facesWithUv()).append("/").append(artA.result().totalFaces()).append("\",")
+                .append("\"uvB\":\"").append(artB.result().facesWithUv()).append("/").append(artB.result().totalFaces()).append("\",")
+                .append("\"buildBms\":").append(String.format(Locale.ROOT, "%.2f", artB.result().buildNanos() / 1e6))
+                .append("},\"mA\":");
+            appendCompactModel(json, artA.commonRig(), artA.commonMesh(), virtA, CommonBodyRigBuilder.MOTION_ROOT_ID);
+            json.append(",\"mB\":");
+            appendCompactModel(json, artB.fittedRig(), artB.fittedMesh(), Set.of(), artB.sourceMotionRoot());
+            json.append(",\"clips\":[");
+
             var bindEdgeA = new HashMap<String, Double>();
             for (var j : artA.commonRig().joints()) {
                 if (j.parentId().isEmpty() || (j.id().equals(CommonBodyRigBuilder.MOTION_ROOT_ID) && j.parentId().get().equals(artA.managementRoot()))) continue;
                 bindEdgeA.put(j.id(), artA.commonRig().modelBind().get(j.id()).translation().subtract(artA.commonRig().modelBind().get(j.parentId().get()).translation()).length());
             }
-            var bindEdgeB = new HashMap<String, Double>();
-            for (var j : artB.fittedRig().joints()) {
-                if (j.parentId().isEmpty()) continue;
-                bindEdgeB.put(j.id(), artB.fittedRig().modelBind().get(j.id()).translation().subtract(artB.fittedRig().modelBind().get(j.parentId().get()).translation()).length());
-            }
 
-            var framesJson = new StringBuilder(dc.times().size() * 1600);
-            for (int fi = 0; fi < dc.times().size(); fi++) {
-                totalFrames++;
-                if (fi > 0) framesJson.append(',');
-                double t = dc.times().get(fi)[0];
-                var sModel = new LinkedHashMap<String, AffineTransform>();
-                var rawList = dc.models().get(fi);
-                for (int j = 0; j < dc.jointOrder().size(); j++) sModel.put(dc.jointOrder().get(j), rawList.get(j));
-                var sp = Pose.fromModel(srcRig, sModel);
-                var pA = CommonBodyRigBuilder.retargetPose(artA.commonRig(), srcRig, sp,
-                    artA.sourceMotionRoot(), artA.managementRoot(),
-                    artA.targetToProx(), artA.targetToDist(), artA.virtualDistId(),
-                    CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
-                var pB = ReferenceRigFitter.applySourcePose(artB.fittedRig(), srcRig, sp,
-                    artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
-                    artB.localTransScale());
-
-                for (var e : bindEdgeA.entrySet()) {
-                    var j = artA.commonRig().byId().get(e.getKey());
-                    double cur = pA.model().get(j.id()).translation().subtract(pA.model().get(j.parentId().get()).translation()).length();
-                    double d = Math.abs(cur - e.getValue());
-                    maxConnA = Math.max(maxConnA, d);
-                    if (virtA.contains(j.id())) maxLenA = Math.max(maxLenA, d);
+            System.out.printf("=== Mob: %s (span=%.2f, ox=%.2f, buildB=%.2fms) ===%n", mobName, mobSpan, spacing, artB.result().buildNanos() / 1e6);
+            int cIdx = 0;
+            for (var in : clipDataList) {
+                var dc = denseByLabel.get(in.label());
+                if (cIdx++ > 0) json.append(',');
+                String shortLabel = in.label().replace("9:epicfightepicfight:", "").replace("16:combat_evolutioncombat_evolution:", "");
+                double maxConnA = 0, maxConnB = 0;
+                int invA = 0, invB = 0;
+                var framesJson = new StringBuilder(dc.times().size() * 900);
+                for (int fi = 0; fi < dc.times().size(); fi++) {
+                    totalFrames++;
+                    if (fi > 0) framesJson.append(',');
+                    var sModel = new LinkedHashMap<String, AffineTransform>();
+                    var rawList = dc.models().get(fi);
+                    for (int j = 0; j < dc.jointOrder().size(); j++) sModel.put(dc.jointOrder().get(j), rawList.get(j));
+                    var sp = Pose.fromModel(srcRig, sModel);
+                    var pA = CommonBodyRigBuilder.retargetPose(artA.commonRig(), srcRig, sp,
+                        artA.sourceMotionRoot(), artA.managementRoot(),
+                        artA.targetToProx(), artA.targetToDist(), artA.virtualDistId(),
+                        CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
+                    var pB = ReferenceRigFitter.applySourcePose(artB.fittedRig(), srcRig, sp,
+                        artB.sourceMotionRoot(), CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
+                        artB.localTransScale());
+                    for (var e : bindEdgeA.entrySet()) {
+                        var j = artA.commonRig().byId().get(e.getKey());
+                        double cur = pA.model().get(j.id()).translation().subtract(pA.model().get(j.parentId().get()).translation()).length();
+                        maxConnA = Math.max(maxConnA, Math.abs(cur - e.getValue()));
+                    }
+                    for (var j : artB.fittedRig().joints()) {
+                        if (j.parentId().isEmpty()) continue;
+                        String par = j.parentId().get();
+                        Vec3 sLocalCur = sp.model().get(par).inverse().multiply(sp.model().get(j.id())).translation();
+                        Vec3 sLocalDelta = sLocalCur.subtract(srcRig.byId().get(j.id()).localBind().translation());
+                        Vec3 sc = artB.localTransScale();
+                        Vec3 scaledDelta = new Vec3(sLocalDelta.x() * sc.x(), sLocalDelta.y() * sc.y(), sLocalDelta.z() * sc.z());
+                        double expLen = artB.fittedRig().byId().get(j.id()).localBind().translation().add(scaledDelta).length();
+                        double cur = pB.model().get(j.id()).translation().subtract(pB.model().get(par).translation()).length();
+                        maxConnB = Math.max(maxConnB, Math.abs(cur - expLen));
+                    }
+                    framesJson.append("{\"a\":[");
+                    var aj = artA.commonRig().joints();
+                    for (int j = 0; j < aj.size(); j++) { if (j > 0) framesJson.append(','); appendMat12(framesJson, pA.model().get(aj.get(j).id())); }
+                    framesJson.append("],\"b\":[");
+                    var bj = artB.fittedRig().joints();
+                    for (int j = 0; j < bj.size(); j++) { if (j > 0) framesJson.append(','); appendMat12(framesJson, pB.model().get(bj.get(j).id())); }
+                    framesJson.append("]}");
                 }
-                for (var j : artB.fittedRig().joints()) {
-                    if (j.parentId().isEmpty()) continue;
-                    String par = j.parentId().get();
-                    Vec3 sLocalCur = sp.model().get(par).inverse().multiply(sp.model().get(j.id())).translation();
-                    Vec3 sLocalDelta = sLocalCur.subtract(srcRig.byId().get(j.id()).localBind().translation());
-                    Vec3 sc = artB.localTransScale();
-                    Vec3 scaledDelta = new Vec3(sLocalDelta.x() * sc.x(), sLocalDelta.y() * sc.y(), sLocalDelta.z() * sc.z());
-                    double expLen = artB.fittedRig().byId().get(j.id()).localBind().translation().add(scaledDelta).length();
-                    double cur = pB.model().get(j.id()).translation().subtract(pB.model().get(par).translation()).length();
-                    double d = Math.abs(cur - expLen);
-                    maxConnB = Math.max(maxConnB, d);
-                    maxLenB = Math.max(maxLenB, d);
-                }
-
-                framesJson.append("{\"t\":").append(f4(t)).append(",\"s\":[");
-                var sj = srcRig.joints();
-                for (int j = 0; j < sj.size(); j++) { if (j > 0) framesJson.append(','); appendMat12(framesJson, sp.model().get(sj.get(j).id())); }
-                framesJson.append("],\"a\":[");
-                var aj = artA.commonRig().joints();
-                for (int j = 0; j < aj.size(); j++) { if (j > 0) framesJson.append(','); appendMat12(framesJson, pA.model().get(aj.get(j).id())); }
-                framesJson.append("],\"b\":[");
-                var bj = artB.fittedRig().joints();
-                for (int j = 0; j < bj.size(); j++) { if (j > 0) framesJson.append(','); appendMat12(framesJson, pB.model().get(bj.get(j).id())); }
-                framesJson.append("]}");
+                System.out.printf("  %-44s frames=%3d | A conn=%.1e | B conn=%.1e%n", shortLabel, dc.times().size(), maxConnA, maxConnB);
+                json.append("{\"connA\":\"").append(String.format(Locale.ROOT, "%.1e", maxConnA)).append("\",")
+                    .append("\"connB\":\"").append(String.format(Locale.ROOT, "%.1e", maxConnB)).append("\",")
+                    .append("\"invA\":").append(invA).append(",")
+                    .append("\"invB\":").append(invB).append(",")
+                    .append("\"frames\":[").append(framesJson).append("]}");
             }
-
-            System.out.printf("  %-44s frames=%3d dur=%.3fs | A: conn=%.1e len=%.1e inv=%d | B: conn=%.1e len=%.1e inv=%d%n",
-                shortLabel, dc.times().size(), dc.duration(), maxConnA, maxLenA, invA, maxConnB, maxLenB, invB);
-
-            json.append("{\"name\":\"").append(esc(shortLabel)).append("\",")
-                .append("\"dur\":").append(f4(dc.duration())).append(",")
-                .append("\"hz\":").append(dc.hz()).append(",")
-                .append("\"connA\":\"").append(String.format(Locale.ROOT, "%.1e", maxConnA)).append("\",")
-                .append("\"connB\":\"").append(String.format(Locale.ROOT, "%.1e", maxConnB)).append("\",")
-                .append("\"lenA\":\"").append(String.format(Locale.ROOT, "%.1e", maxLenA)).append("\",")
-                .append("\"lenB\":\"").append(String.format(Locale.ROOT, "%.1e", maxLenB)).append("\",")
-                .append("\"invA\":").append(invA).append(",")
-                .append("\"invB\":").append(invB).append(",")
-                .append("\"frames\":[").append(framesJson).append("]}");
+            json.append("]}");
         }
         json.append("]}");
 
         String html = TEMPLATE.replace("__EFPI_DATA__", json.toString());
         Files.createDirectories(outPath.getParent());
         Files.writeString(outPath, html, StandardCharsets.UTF_8);
-        System.out.printf("Wrote compact 60fps A/B preview: %s (%.2f MB, %d clips, %d frames, %.2fs)%n",
-            outPath, html.length() / (1024.0 * 1024.0), clipCount, totalFrames, (System.nanoTime() - tStart) / 1e9);
+        System.out.printf("Wrote multi-mob 60fps A/B preview: %s (%.2f MB, %d mobs, %d clips, %d mob-frames, %.2fs)%n",
+            outPath, html.length() / (1024.0 * 1024.0), mobCount, clipDataList.size(), totalFrames, (System.nanoTime() - tStart) / 1e9);
+    }
+
+    private static String refRigRoot(Rig rig) {
+        return rig.parentFirst().get(0);
     }
 
     private static final String TEMPLATE = """
@@ -312,6 +362,7 @@ public final class PreviewExporter {
 <body>
 <header>
   <strong>EFPI 60fps A/B</strong>
+  <select id="mobSel"></select>
   <select id="clipSel"></select>
   <button id="prevBtn" title="←">◀</button>
   <button id="playBtn" title="Space">Pause</button>
@@ -354,6 +405,7 @@ public final class PreviewExporter {
 const DATA = __EFPI_DATA__;
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
+const mobSel = document.getElementById('mobSel');
 const clipSel = document.getElementById('clipSel');
 const playBtn = document.getElementById('playBtn');
 const frameRange = document.getElementById('frameRange');
@@ -362,18 +414,23 @@ const speedSel = document.getElementById('speedSel');
 const shadeSel = document.getElementById('shadeSel');
 const hud = document.getElementById('hud');
 
-DATA.clips.forEach((c, i) => {
+DATA.mobs.forEach((m, i) => {
   const o = document.createElement('option');
-  o.value = i; o.textContent = `${c.name} (${c.frames.length}f/${c.dur.toFixed(2)}s)`;
+  o.value = i; o.textContent = m.name;
+  mobSel.appendChild(o);
+});
+DATA.srcClips.forEach((c, i) => {
+  const o = document.createElement('option');
+  o.value = i; o.textContent = `${c.name} (${c.t.length}f/${c.dur.toFixed(2)}s)`;
   clipSel.appendChild(o);
 });
 
-let yaw = 0.55, pitch = 0.25, zoom = 160, playing = true, clipIdx = 0, playT = 0, lastNow = performance.now();
+let yaw = 0.55, pitch = 0.25, zoom = 160, playing = true, mobIdx = 0, clipIdx = 0, playT = 0, lastNow = performance.now();
 let dragging = false, lx = 0, ly = 0, renderMs = 0;
 
 function curStep() { return +fpsSel.value === 30 ? 2 : 1; }
 function syncSlider() {
-  const n = DATA.clips[clipIdx].frames.length;
+  const n = DATA.srcClips[clipIdx].t.length;
   frameRange.max = Math.max(0, n - 1);
   frameRange.step = curStep();
 }
@@ -392,7 +449,7 @@ cv.onwheel = e => { e.preventDefault(); zoom = Math.max(50, Math.min(500, zoom *
 function pause() { playing = false; playBtn.textContent = 'Play'; }
 function stepBy(d) {
   pause();
-  const n = DATA.clips[clipIdx].frames.length;
+  const n = DATA.srcClips[clipIdx].t.length;
   playT = (Math.floor(playT) + d * curStep() + n) % n;
   frameRange.value = Math.floor(playT);
 }
@@ -403,6 +460,7 @@ document.getElementById('camSide').onclick = () => { yaw = Math.PI/2; pitch = 0.
 document.getElementById('camTop').onclick = () => { yaw = 0; pitch = 1.35; };
 document.getElementById('camReset').onclick = () => { yaw = 0.55; pitch = 0.25; zoom = 160; };
 playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play'; };
+mobSel.onchange = () => { mobIdx = +mobSel.value; };
 clipSel.onchange = () => { clipIdx = +clipSel.value; playT = 0; syncSlider(); frameRange.value = 0; };
 fpsSel.onchange = () => syncSlider();
 frameRange.oninput = () => { pause(); playT = +frameRange.value; };
@@ -436,12 +494,12 @@ function skinModel(modelDef, mats) {
   return out;
 }
 
-function project(p, ox, W, H, zScale) {
-  const x = p[0] + ox, y = p[1] - 0.85, z = p[2];
+function project(p, ox, cyCenter, W, H, zScale) {
+  const x = p[0] + ox, y = p[1] - cyCenter, z = p[2];
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
-  const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp + 8.0;
+  const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp + 8.5;
   const f = zScale * (7.0 / Math.max(0.8, z2));
   return [W * 0.5 + x1 * f, H * 0.54 - y2 * f, z2];
 }
@@ -480,28 +538,33 @@ function tick(now) {
   const t0 = performance.now();
   try {
     const dt = Math.max(0, Math.min(0.1, (now - lastNow) / 1000)); lastNow = now;
-    const clip = DATA.clips[clipIdx];
-    const nFrames = clip.frames.length;
+    const mob = DATA.mobs[mobIdx];
+    const srcClip = DATA.srcClips[clipIdx];
+    const clip = mob.clips[clipIdx];
+    const nFrames = srcClip.t.length;
     if (!nFrames) return;
     const step = curStep();
     if (playing) {
-      playT = ((playT + dt * (+speedSel.value) * clip.hz) % nFrames + nFrames) % nFrames;
+      playT = ((playT + dt * (+speedSel.value) * srcClip.hz) % nFrames + nFrames) % nFrames;
       frameRange.value = Math.floor(playT / step) * step;
     }
     const fi = Math.max(0, Math.min(nFrames - 1, Math.floor(playT / step) * step));
     const fr = clip.frames[fi];
-    if (!fr) return;
+    const sMats = srcClip.s[fi];
+    if (!fr || !sMats) return;
 
     const W = Math.max(1, Math.floor(cv.clientWidth)), H = Math.max(1, Math.floor(cv.clientHeight));
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; zBuf = new Float32Array(W * H); imgData = ctx.createImageData(W, H); }
-    const zScale = zoom * Math.min(1.0, W / 1020);
+    const fitScale = Math.min(1.0, 2.15 / Math.max(1.0, mob.span));
+    const zScale = zoom * fitScale * Math.min(1.0, W / 1020);
+    const cyCenter = mob.cy * 0.88;
     const shade = shadeSel.value, useZBuf = document.getElementById('zbufChk').checked;
     const wire = document.getElementById('wireChk').checked, showBone = document.getElementById('boneChk').checked;
     const light = norm([0.45, 0.85, 0.65]);
     const active = [];
-    if (document.getElementById('srcChk').checked) active.push({def: DATA.models.src, mats: fr.s, ox: -2.25, label: 'EF Source (20)', tint: [120, 175, 220]});
-    if (document.getElementById('aChk').checked) active.push({def: DATA.models.mA, mats: fr.a, ox: 0.0, label: 'A: Target Augment (14)', tint: [220, 170, 120]});
-    if (document.getElementById('bChk').checked) active.push({def: DATA.models.mB, mats: fr.b, ox: 2.25, label: 'B: Reference Fit (20)', tint: [145, 210, 160]});
+    if (document.getElementById('srcChk').checked) active.push({def: DATA.srcModel, mats: sMats, ox: -mob.ox, label: 'EF Source (20)', tint: [120, 175, 220]});
+    if (document.getElementById('aChk').checked) active.push({def: mob.mA, mats: fr.a, ox: 0.0, label: `A: ${mob.name} (${mob.meta.jA})`, tint: [220, 170, 120]});
+    if (document.getElementById('bChk').checked) active.push({def: mob.mB, mats: fr.b, ox: mob.ox, label: `B: ${mob.name} (${mob.meta.jB})`, tint: [145, 210, 160]});
 
     const skinned = active.map(it => ({...it, verts: skinModel(it.def, it.mats)}));
     if (useZBuf) {
@@ -514,7 +577,7 @@ function tick(now) {
           const n = norm(cross(sub(p1, p0), sub(p2, p0)));
           const nl = Math.max(0.20, Math.min(1.0, 0.25 + 0.75 * Math.abs(dot(n, light))));
           const [r, g, b] = faceColor(f, shade, tint, n, nl);
-          const pts = ix.map(vi => project(verts[vi], ox, W, H, zScale));
+          const pts = ix.map(vi => project(verts[vi], ox, cyCenter, W, H, zScale));
           for (let k = 1; k + 1 < pts.length; k++) rasterTri(data, W, H, pts[0], pts[k], pts[k+1], r, g, b);
         }
       }
@@ -528,7 +591,7 @@ function tick(now) {
           const p0 = verts[ix[0]], p1 = verts[ix[1]], p2 = verts[ix[2]];
           const n = norm(cross(sub(p1, p0), sub(p2, p0)));
           const nl = Math.max(0.20, Math.min(1.0, 0.25 + 0.75 * Math.abs(dot(n, light))));
-          const pts = ix.map(vi => project(verts[vi], ox, W, H, zScale));
+          const pts = ix.map(vi => project(verts[vi], ox, cyCenter, W, H, zScale));
           const zAvg = pts.reduce((s, p) => s + p[2], 0) / pts.length;
           drawFaces.push({pts, zAvg, rgb: faceColor(f, shade, tint, n, nl)});
         }
@@ -544,7 +607,7 @@ function tick(now) {
       if (wire) {
         ctx.strokeStyle = 'rgba(0,0,0,0.40)'; ctx.lineWidth = 0.7;
         for (const f of def.faces) {
-          const pts = f[0].map(vi => project(verts[vi], ox, W, H, zScale));
+          const pts = f[0].map(vi => project(verts[vi], ox, cyCenter, W, H, zScale));
           ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
           for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
           ctx.closePath(); ctx.stroke();
@@ -554,11 +617,11 @@ function tick(now) {
         for (let i = 0; i < def.bones.length; i++) {
           const [p, kind] = def.bones[i];
           const m = mats[i];
-          const e = project([m[3], m[7], m[11]], ox, W, H, zScale);
+          const e = project([m[3], m[7], m[11]], ox, cyCenter, W, H, zScale);
           const col = kind === 2 ? '#22c55e' : (kind === 1 ? '#f59e0b' : '#38bdf8');
           if (p >= 0) {
             const pm = mats[p];
-            const a = project([pm[3], pm[7], pm[11]], ox, W, H, zScale);
+            const a = project([pm[3], pm[7], pm[11]], ox, cyCenter, W, H, zScale);
             ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(e[0], e[1]);
             ctx.strokeStyle = col; ctx.lineWidth = kind ? 2.2 : 1.5; ctx.stroke();
           }
@@ -566,17 +629,18 @@ function tick(now) {
           ctx.fillStyle = col; ctx.fill();
         }
       }
-      const lp = project([0, -0.35, 0], ox, W, H, zScale);
+      const lp = project([0, -0.35, 0], ox, cyCenter, W, H, zScale);
       ctx.fillStyle = '#e6edf3'; ctx.font = 'bold 12px system-ui, sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(label, lp[0], Math.min(H - 36, lp[1] + 18));
     }
     renderMs = performance.now() - t0;
-    const m = DATA.meta;
+    const m = mob.meta;
     hud.innerHTML =
-      `<span><b>${clip.name}</b></span>` +
-      `<span>f: <b>${fi+1}/${nFrames}</b> (${fr.t.toFixed(3)}/${clip.dur.toFixed(2)}s @${fpsSel.value}fps)</span>` +
-      `<span>A: <b>${m.jA}</b> conn=<b class="ok">${clip.connA}</b> inv=<b class="ok">${clip.invA}</b></span>` +
-      `<span>B: <b>${m.jB}j</b> conn=<b class="ok">${clip.connB}</b> inv=<b class="ok">${clip.invB}</b></span>` +
+      `<span><b>${mob.name}</b></span>` +
+      `<span><b>${srcClip.name}</b></span>` +
+      `<span>f: <b>${fi+1}/${nFrames}</b> (${srcClip.t[fi].toFixed(3)}/${srcClip.dur.toFixed(2)}s @${fpsSel.value}fps)</span>` +
+      `<span>A: <b>${m.jA}</b> conn=<b class="ok">${clip.connA}</b></span>` +
+      `<span>B: <b>${m.jB}j</b> conn=<b class="ok">${clip.connB}</b> uv=${m.uvB}</span>` +
       `<span>draw: <b>${renderMs.toFixed(1)}ms</b></span>`;
   } catch (err) {
     hud.innerHTML = `<span style="color:#f85149">Render error: ${err && err.message ? err.message : err}</span>`;
