@@ -366,6 +366,7 @@ public final class PreviewExporter {
                 String key = rb.name + "|" + te.getKey();
                 var target = te.getValue();
                 var bm = BodyRegionMatcher.match(rb.source, target);
+                if (Boolean.getBoolean("efpi.structureExperiment")) StructureExperiment.matrix(key, rb.source, target, bm);
                 int primCount = (int) bm.targetParts().stream().filter(tp -> tp.kind() == BodyRegionMatcher.PartKind.PRIMARY_SOLID).count();
                 String mapStr = bm.matches().size() + "/" + primCount;
                 json.append('"').append(esc(key)).append("\":{\"matchState\":\"").append(esc(bm.state()))
@@ -476,6 +477,12 @@ public final class PreviewExporter {
                 var pivotQuality = pivotTrial == null ? null
                     : new MotionQualityReport(qualityOutput, key + "|authoredPivot", pivotTrial);
                 var baselineFit = artB;
+                boolean isolate = pivotTrial != null && Boolean.getBoolean("efpi.structureExperiment");
+                var shared = isolate ? new MotionQualityReport(qualityOutput,key+"|rigidShared",
+                    AuthoredPivotExperiment.rigidShared(artB)) : null;
+                var axes = isolate ? new MotionQualityReport(qualityOutput,key+"|authoredAxes",artB.fittedMesh()) : null;
+                var audit = isolate ? new TransferAudit(sr,artB) : null;
+                if (isolate) System.out.println("ALIGN "+artB.bindAlignRotations().keySet());
                 if (pivotQuality != null) {
                     pivotQuality.probe(sr, target, artB.sourceToTargetPart(),
                         pose -> AuthoredPivotExperiment.transfer(pivotTrial, baselineFit, pose));
@@ -493,6 +500,8 @@ public final class PreviewExporter {
                     var dc = rb.denseClips.get(ci);
                     var qualityClip = quality == null ? null : quality.clip(dc.label());
                     var pivotClip = pivotQuality == null ? null : pivotQuality.clip(dc.label());
+                    var sharedClip = isolate ? shared.clip(dc.label()) : null;
+                    var axisClip = isolate ? axes.clip(dc.label()) : null;
                     double maxConn = 0;
                     var fSb = new StringBuilder(dc.times().size() * 480);
                     for (int fi = 0; fi < dc.times().size(); fi++) {
@@ -500,6 +509,12 @@ public final class PreviewExporter {
                         if (fi > 0) fSb.append(',');
                         var sp = sourcePose(sr, dc, fi);
                         var pB = MotionQualityReport.transfer(artB, sp);
+                        if (isolate) {
+                            audit.sample(sp,pB);
+                            sharedClip.sample(fi,dc.times().get(fi)[0],pB);
+                            var plain = AuthoredPivotExperiment.authoredAxes(pB,target.rig(),artB.sourceToTargetPart());
+                            axisClip.sample(fi,dc.times().get(fi)[0],plain);
+                        }
                         if (qualityClip != null) qualityClip.sample(fi, dc.times().get(fi)[0], pB);
                         if (pivotClip != null) {
                             pivotClip.sample(fi, dc.times().get(fi)[0], AuthoredPivotExperiment.transfer(pivotTrial, artB, sp));
@@ -522,9 +537,11 @@ public final class PreviewExporter {
                     }
                     if (qualityClip != null) qualityClip.finish();
                     if (pivotClip != null) pivotClip.finish();
+                    if (isolate) { sharedClip.finish(); axisClip.finish(); }
                     json.append("{\"connB\":\"").append(String.format(Locale.ROOT, "%.1e", maxConn))
                         .append("\",\"b\":[").append(fSb).append("]}");
                 }
+                if (isolate) audit.print(key);
                 json.append("]}");
                 System.out.printf("  OK %-22s jB=%2d uv=%d/%d%n", key, artB.result().fittedJoints(), artB.result().facesWithUv(), artB.result().totalFaces());
             }

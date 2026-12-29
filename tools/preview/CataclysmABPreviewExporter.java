@@ -552,6 +552,24 @@ public final class CataclysmABPreviewExporter {
                 analyzeGraph(qualityOutput, boss, tgt, bipedRig, sRegs, actions, denseClips);
             }
 
+            if (qualityOutput != null && Boolean.getBoolean("efpi.structureExperiment")) {
+                StructureExperiment.log(boss,"B",testBMatches,bipedRig,tgt.rig(),nameMap,0);
+                StructureExperiment.log(boss,"C",testCMatches,bipedRig,tgt.rig(),nameMap,0);
+                var parts = BodyRegionMatcher.analyzeAggregated(tgt).parts();
+                var graph = RegionGraphExperiment.search(bipedRig,tgt.rig(),sRegs,parts).get(0);
+                StructureExperiment.log(boss,"graph",graph.matches(),bipedRig,tgt.rig(),nameMap,0);
+                for (var mode : StructureExperiment.Mode.values()) {
+                    long start = System.nanoTime();
+                    var pairs = StructureExperiment.solve(bipedRig,tgt.rig(),sRegs,parts,nameMap,mode);
+                    StructureExperiment.log(boss,mode.name(),pairs,bipedRig,tgt.rig(),nameMap,System.nanoTime()-start);
+                    if (pairs.size() < 2) continue;
+                    var fit = buildArt(tgt,actions,pairs,sRegs);
+                    if (fit.fittedMesh() != null)
+                        trial(qualityOutput,boss+"|"+mode,tgt,bipedRig,fit,denseClips);
+                    else System.out.println("HELD "+boss+" "+mode+" "+fit.result().state());
+                }
+            }
+
             // Write HTML boss payload
             htmlData.append('"').append(boss).append("\":{\"tex\":\"").append(encodeTexture(texDir.resolve(boss + ".png")))
                     .append("\",\"testBStatus\":\"").append(artB != null ? "OK_DIAG" : "HELD")
@@ -614,7 +632,13 @@ public final class CataclysmABPreviewExporter {
         System.out.printf(Locale.ROOT, "GRAPH %s %s matches=%d cost=%.4f next=%.4f%n",
             boss, fit.result().state(), best.matches().size(), best.cost(), hypotheses.get(1).cost());
         if (fit.fittedMesh() == null) return;
-        var report = new MotionQualityReport(output, boss + "|graph", fit.fittedMesh());
+        trial(output,boss+"|graph",target,source,fit,clips);
+    }
+
+    private static void trial(Writer output, String key, ModelSnapshot target, Rig source,
+                              ReferenceRigFitter.FittedArtifact fit, List<DenseClip> clips) throws IOException {
+        var audit = new TransferAudit(source,fit);
+        var report = new MotionQualityReport(output,key,fit.fittedMesh());
         report.probe(source, target, fit);
         for (var dc : clips) {
             var qualityClip = report.clip(dc.label());
@@ -623,11 +647,14 @@ public final class CataclysmABPreviewExporter {
                 for (int j = 0; j < dc.jointOrder().size(); j++) {
                     model.put(dc.jointOrder().get(j), dc.models().get(frame).get(j));
                 }
-                qualityClip.sample(frame, dc.times().get(frame)[0],
-                    MotionQualityReport.transfer(fit, Pose.fromModel(source, model)));
+                var pose = Pose.fromModel(source,model);
+                var transferred = MotionQualityReport.transfer(fit,pose);
+                audit.sample(pose,transferred);
+                qualityClip.sample(frame, dc.times().get(frame)[0], transferred);
             }
             qualityClip.finish();
         }
+        audit.print(key);
     }
 
     private static String buildHtml(String dataJson) {
