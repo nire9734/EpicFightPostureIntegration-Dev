@@ -146,3 +146,7 @@ rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETI
 
 ### I1 S4e/f 異種表面診断（e06d2410）
 - C `animation/core/RegionSurfaceTransfer.java`: body/局所AABB、近位/方向/支持木証拠、元表面最近傍barycentric投影、上流除去field、主/補助affine carrierの転送/調整weight、両quad対角線の実面補間・任意角位置の誤差下限。診断のみ、rig/mesh生成なし。`SegmentDiagnostic` SURFACE_TRANSFER最大4候補/clip。`SegmentGraphTest` +3（21）、NeoForge core glob、検証script最低21。実18件全PENDING。S4g局所分割設計はINTEGRATION.1最終節（未実装）。
+
+### I1 統合研究・局所分割（a9bb73dc）
+- C `animation/core/LocalMeshSubdivision.java`: 独立terminal witness、最大8区間等分/feature cut、元面seam属性保持・頂点共有拒否・Bind面積検査。派生Meshのみ。
+- C `RegionSurfaceTransfer.java#refine`: 局所source支持tree、仮想Rig、固定weight fit、affine/isolated回転FK、CpuSkinner、両対角の面評価・派生fingerprint・work/時間、PENDINGのみ。旧strict/本番経路は不変。SegmentGraphTest +4（25）、NeoForge core glob・CI最低25。Client既存SURFACE_TRANSFER経路（診断）。

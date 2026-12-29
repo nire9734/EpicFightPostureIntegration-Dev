@@ -82,3 +82,7 @@
 ### I1 S4e/f 異種表面診断
 - 正式FULL [52424006920](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52424006920) 固定HEAD・全3ジョブ成功、Forge856/856・Neo831/831、SegmentGraphTest21/21両方、Windows bootstrap成功。
 - Client 52424006746両成功、追加18行完全一致。元表面投影field・上流affine除去・調整5/holdout4、両対角線と境界中点の任意角位置に対する下限、fit比較。最大下限.1770054 blocks、最大面内誤差.3540109。数値反証は当該field条件付き、意味的対応/視覚/実Rig/Pose/CPU/全時刻/共通3動作未認定。対象Bind未測定。局所分割未実装。詳細INTEGRATION.1。
+
+### I1 統合研究・局所分割
+- 最終FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 固定HEAD、Forge860/860・Neo835/835、SegmentGraphTest25/25、failure/error/skip0、Windows bootstrap成功・全3ジョブ成功。
+- Client 52429320389両成功・18行elapsed除き一致（132.18/118.25秒）。実入力180構成/loader、affine90 CPU、rotation10 CPU（guard左右×5）、900 finite sample評価、CE80 PENDING。2区間guard Bind/length最大4.44e-16、outside0、holdout面内最大.0849313 block。affine長さ変動.1056293、feature8反証、意味対応/全身/視覚/実再生/3動作未認定。詳細INTEGRATION.1。旧全身安全予算維持。

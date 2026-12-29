@@ -96,3 +96,6 @@ I1 S1–S6 `fbcb38db948472be787fcdabf0351b9160df2f74` / FULL 52340489743 全3成
 
 ### I1 S4e/f 接続台帳補記（e06d2410）
 - I1a/I1b/I2 mesh・I3/I4 clip・I5共通適格性の本番接続状態変更なし。実source→対象の条件付き表面field診断18件、元source CPU/対象affine仮説のみ。近位確定0、実仮想0、実対象Pose/CPU0、分割未実装・設計案別承認。3動作PENDING、Root/Provider未解決。FULL 52424006920全3成功、Client 52424006746両成功。詳細INTEGRATION.1。
+
+### I1 統合研究・局所分割接続台帳（a9bb73dc）
+- I1a/I1b/I2/I3/I4/I5本番接続状態変更なし。実モデル由来の診断派生Rig（2 virtual/局所）+分割Mesh+weight+局所Pose+CPU成立100構成/900 sample、うち長さ保持回転FK10（guard左右×5）、近位確定0、3動作共通/完全Clip0、CE/Root/Tool契約PENDING。派生generation/fingerprint保持、公開・キャッシュなし。Client 52429320389両成功。最終FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 固定HEAD、Forge860/860・Neo835/835、SegmentGraphTest25/25、failure/error/skip0、Windows bootstrap成功・全3ジョブ成功。 詳細INTEGRATION.1。
