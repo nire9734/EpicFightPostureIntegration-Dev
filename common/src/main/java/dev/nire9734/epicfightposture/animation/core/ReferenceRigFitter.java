@@ -694,22 +694,28 @@ public final class ReferenceRigFitter {
                     var sList = entry.getValue();
                     prelimHost.put(entry.getKey(), sList.get(sList.size() - 1));
                 }
-                for (String u : matchResult.unmatchedTargets()) {
-                    if (!partBoxes.containsKey(u)) continue;
+                var allGlobals = new HashMap<String, AffineTransform>(fittedGlobal);
+                var unmatchedSet = new HashSet<String>(matchResult.unmatchedTargets());
+                // Walk in target parent-first order so multi-part unmatched chains preserve their
+                // exact internal parent-child hierarchy (e.g. body -> ext:tail1 -> ext:tail2).
+                for (String u : tm.rig().parentFirst()) {
+                    if (!unmatchedSet.contains(u) || !partBoxes.containsKey(u)) continue;
                     String host = sourceMotionRoot;
                     var cur = tm.rig().byId().get(u).parentId();
                     while (cur.isPresent()) {
                         String anc = cur.get();
+                        if (extraJointIds.containsKey(anc)) { host = extraJointIds.get(anc); break; }
                         if (prelimHost.containsKey(anc)) { host = prelimHost.get(anc); break; }
                         cur = tm.rig().byId().get(anc).parentId();
                     }
                     String extId = "ext:" + u;
                     var tGlobal = tm.rig().modelBind().get(u);
-                    var local = fittedGlobal.get(host).inverse().multiply(tGlobal);
+                    var local = allGlobals.get(host).inverse().multiply(tGlobal);
                     fittedJoints.add(new Rig.Joint(extId, "ext:" + tm.rig().byId().get(u).name(),
                         Optional.of(host), Rig.Role.JOINT, local,
                         Evidence.Observation.present(local.translation(), ev), ev));
                     extraJointIds.put(u, extId);
+                    allGlobals.put(extId, tGlobal);
                 }
             }
             var fittedRig = new Rig(fittedJoints);

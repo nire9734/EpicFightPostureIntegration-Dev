@@ -552,31 +552,40 @@ class SegmentGraphTest {
     @Test void extraUnmatchedAppendageIsPreservedPassivelyWithoutForcing(){
         var srcFrame=AffineTransform.IDENTITY;
         var src=synthPlanarModel("src_base",true,srcFrame);
-        // Build target with the same body + 2 wings, PLUS an extra unmatched tail extending along +Z behind body.
+        // Build target with the same body + 2 wings, PLUS a 2-segment hierarchical unmatched tail chain
+        // (extra_tail -> extra_tail_tip) to verify multi-part hierarchy preservation without flattening.
         var tr=src.rig();
         var tJoints=new ArrayList<>(tr.joints());
         var tailPos=new Vec3(0.0,0.2,0.20);
+        var tipLocal=new Vec3(0.0,0.0,0.08);
         tJoints.add(new Rig.Joint("extra_tail","extra_tail",Optional.of("body"),Rig.Role.JOINT,
             AffineTransform.translation(tailPos),Evidence.Observation.present(tailPos,E),E));
+        tJoints.add(new Rig.Joint("extra_tail_tip","extra_tail_tip",Optional.of("extra_tail"),Rig.Role.JOINT,
+            AffineTransform.translation(tipLocal),Evidence.Observation.present(tipLocal,E),E));
         var tRig=new Rig(tJoints);
         var sm=src.mesh().value().orElseThrow();
         var tVs=new ArrayList<>(sm.vertices());
         var tFs=new ArrayList<>(sm.faces());
-        var tailS=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence("extra_tail",1.0)),E);
-        Vec3[] tc={new Vec3(-0.05,0.15,0.20),new Vec3(0.05,0.15,0.20),new Vec3(0.05,0.31,0.20),new Vec3(-0.05,0.31,0.20),
-                   new Vec3(-0.05,0.15,0.32),new Vec3(0.05,0.15,0.32),new Vec3(0.05,0.31,0.32),new Vec3(-0.05,0.31,0.32)};
         int[][] qidx={{0,3,2,1},{4,5,6,7},{0,1,5,4},{3,7,6,2},{0,4,7,3},{1,2,6,5}};
         Vec3[] qn={new Vec3(0,0,-1),new Vec3(0,0,1),new Vec3(0,-1,0),new Vec3(0,1,0),new Vec3(-1,0,0),new Vec3(1,0,0)};
-        for(int qi=0;qi<qidx.length;qi++){
-            var idx=new ArrayList<Integer>();
-            for(int k:qidx[qi]){idx.add(tVs.size());tVs.add(new Mesh.Vertex(tc[k],Evidence.Observation.present(qn[qi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),tailS,E));}
-            tFs.add(new Mesh.Face(idx,Evidence.Observation.present("extra_tail",E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+        double[][] eboxes={{-0.05,0.15,0.20,0.05,0.27,0.28},{-0.04,0.17,0.28,0.04,0.25,0.34}};
+        String[] enames={"extra_tail","extra_tail_tip"};
+        for(int bi=0;bi<2;bi++){
+            double[] eb=eboxes[bi];
+            var es=new Mesh.Skin(Mesh.Skin.Kind.WEIGHTED,List.of(new Mesh.Influence(enames[bi],1.0)),E);
+            Vec3[] tc={new Vec3(eb[0],eb[1],eb[2]),new Vec3(eb[3],eb[1],eb[2]),new Vec3(eb[3],eb[4],eb[2]),new Vec3(eb[0],eb[4],eb[2]),
+                       new Vec3(eb[0],eb[1],eb[5]),new Vec3(eb[3],eb[1],eb[5]),new Vec3(eb[3],eb[4],eb[5]),new Vec3(eb[0],eb[4],eb[5])};
+            for(int qi=0;qi<qidx.length;qi++){
+                var idx=new ArrayList<Integer>();
+                for(int k:qidx[qi]){idx.add(tVs.size());tVs.add(new Mesh.Vertex(tc[k],Evidence.Observation.present(qn[qi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),es,E));}
+                tFs.add(new Mesh.Face(idx,Evidence.Observation.present(enames[bi],E),Evidence.Observation.absent(E),Evidence.Observation.absent(E),E));
+            }
         }
         var tgt=new ModelSnapshot("test","tgt_with_tail",Evidence.Observation.absent(E),0,Evidence.Observation.absent(E),tRig,Evidence.Observation.present(new Mesh(tRig,tVs,tFs,E),E),E);
 
         var bm=BodyRegionMatcher.match(src,tgt);
         assertEquals("PARTIAL_BODY_DIAGNOSTIC_PENDING",bm.state(),bm.reason());
-        assertEquals(List.of("extra_tail"),bm.unmatchedTargets());
+        assertEquals(List.of("extra_tail","extra_tail_tip"),bm.unmatchedTargets());
 
         var sr=src.rig();
         var bodyYaw=new Quaternion(0,Math.sin(0.25),0,Math.cos(0.25)).rotationMatrix();
@@ -588,22 +597,26 @@ class SegmentGraphTest {
         // Strict default fit must still refuse unmatched regions.
         assertEquals("PENDING",ReferenceRigFitter.fit(tgt,bm,actions,CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET).result().state());
 
-        // Explicit preservation mode attaches extra_tail passively under its matched torso ancestor.
+        // Explicit preservation mode keeps full hierarchy: body -> ext:extra_tail -> ext:extra_tail_tip.
         var art=ReferenceRigFitter.fitPreservingUnmatched(tgt,bm,actions,CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET);
         assertEquals("REF_FIT_WITH_PRESERVED_EXTRA_PENDING",art.result().state(),art.result().reason());
-        assertEquals(1,art.result().preservedExtraParts());
+        assertEquals(2,art.result().preservedExtraParts());
         assertTrue(art.fittedRig().byId().containsKey("ext:extra_tail"));
+        assertTrue(art.fittedRig().byId().containsKey("ext:extra_tail_tip"));
         assertEquals(Optional.of("body"),art.fittedRig().byId().get("ext:extra_tail").parentId());
+        assertEquals(Optional.of("ext:extra_tail"),art.fittedRig().byId().get("ext:extra_tail_tip").parentId());
         assertEquals(0.0,art.result().bindPositionError(),1e-12);
         var ar=art.result().actionReports().get(0);
         assertEquals(0.0,ar.maxJointLengthDrift(),1e-12);
         assertEquals(0,ar.invertedNormals());
 
-        // Verify extra_tail rigidly follows the rotated torso while holding its exact local bind transform.
+        // Verify both segments rigidly follow the rotated torso while holding exact hierarchical local bind transforms.
         var p1=ReferenceRigFitter.applySourcePose(art.fittedRig(),sr,samples.get(1).pose(),
             art.sourceMotionRoot(),CommonBodyRigBuilder.RootTransferMode.ROTATION_AND_VISUAL_OFFSET,
             art.localTransScale(),art.bindAlignRotations());
         var expectedTail=p1.model().get("body").multiply(art.fittedRig().byId().get("ext:extra_tail").localBind());
+        var expectedTip=expectedTail.multiply(art.fittedRig().byId().get("ext:extra_tail_tip").localBind());
         assertEquals(0.0,p1.model().get("ext:extra_tail").translation().subtract(expectedTail.translation()).length(),1e-12);
+        assertEquals(0.0,p1.model().get("ext:extra_tail_tip").translation().subtract(expectedTip.translation()).length(),1e-12);
     }
 }

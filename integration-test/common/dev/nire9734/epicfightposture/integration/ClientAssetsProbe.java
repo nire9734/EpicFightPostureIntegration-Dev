@@ -191,6 +191,7 @@ final class ClientAssetsProbe {
             }
             captureReferenceSources(capture, java.nio.file.Path.of(denseDir).resolve("sources"));
             capturePosedNonHumanoids(mc, refSource.model(), mobDir);
+            captureCataclysmLocalModels(refSource.model(), mobDir);
         } catch (Exception | LinkageError ex) {
             log("MULTIMOB_ERROR " + ex);
         }
@@ -225,6 +226,64 @@ final class ClientAssetsProbe {
             log("POSED_CAPTURED vex posed=" + vexPosed + " joints=" + vexSnap.rig().joints().size()
                 + " faces=" + vexSnap.mesh().value().orElseThrow().faces().size());
         } catch (Exception | LinkageError ex) { log("POSED_ERROR vex " + ex); }
+    }
+    /** Opt-in reflective capture of local-only Cataclysm bosses (Ignis via LionfishSnapshotAdapter;
+     * Maledictus & Scylla via ModelPartSnapshotAdapter). Zero compile dependency on Cataclysm. */
+    private static void captureCataclysmLocalModels(ModelSnapshot refSource, java.nio.file.Path mobDir) {
+        String pkg = "com.github.L_Ender.cataclysm.client.model.entity.";
+        // 1. Ignis (Lionfish AdvancedEntityModel)
+        try {
+            Class<?> cls = Class.forName(pkg + "Ignis_Model");
+            var model = (com.github.L_Ender.lionfishapi.client.model.tools.AdvancedEntityModel<?>) cls.getDeclaredConstructor().newInstance();
+            // Diagnostic: check which part(s) lacked default scale before/after updateDefaultPose().
+            int zeroBefore = 0;
+            String firstZero = "";
+            for (var p : model.getAllParts()) {
+                if (p != null && p.defaultscaleX == 0 && p.defaultscaleY == 0 && p.defaultscaleZ == 0) {
+                    if (firstZero.isEmpty()) firstZero = String.valueOf(p.boxName);
+                    zeroBefore++;
+                }
+            }
+            if (zeroBefore > 0) log("CATACLYSM_DIAG ignis zeroDefaultScaleBefore=" + zeroBefore + " first=" + firstZero);
+            model.updateDefaultPose();
+            var snap = dev.nire9734.epicfightposture.compat.humanoid.client.LionfishSnapshotAdapter.capture(
+                model, "diagnostic:cataclysm_ignis",
+                GenericModelPreparation.staticVariant("local-only Cataclysm Ignis_Model via LionfishSnapshotAdapter"), 1);
+            var out = mobDir.resolve("cataclysm_ignis.efpireplay");
+            java.nio.file.Files.deleteIfExists(out);
+            LocalReplay.write(out, new LocalReplay.Input("cataclysm:ignis", refSource, snap, java.util.List.of()));
+            var m = snap.mesh().value().orElseThrow();
+            log("CATACLYSM_CAPTURED ignis adapter=lionfish joints=" + snap.rig().joints().size()
+                + " verts=" + m.vertices().size() + " faces=" + m.faces().size());
+        } catch (ClassNotFoundException e) {
+            log("CATACLYSM_SKIP ignis (Cataclysm jar not on runtime classpath)");
+        } catch (Throwable t) {
+            log("CATACLYSM_PENDING ignis " + t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+        // 2. Maledictus & Scylla (vanilla HierarchicalModel via createBodyLayer().bakeRoot())
+        for (String[] entry : java.util.List.of(
+            new String[]{"maledictus", "Maledictus_Model"},
+            new String[]{"scylla", "Scylla_Model"}
+        )) {
+            String shortName = entry[0], simpleCls = entry[1];
+            try {
+                Class<?> cls = Class.forName(pkg + simpleCls);
+                var layerDef = (net.minecraft.client.model.geom.builders.LayerDefinition) cls.getMethod("createBodyLayer").invoke(null);
+                var root = layerDef.bakeRoot();
+                var snap = ModelPartSnapshotAdapter.capture(root, "diagnostic:cataclysm_" + shortName,
+                    GenericModelPreparation.staticVariant("local-only Cataclysm " + simpleCls + " via ModelPartSnapshotAdapter"), 1);
+                var out = mobDir.resolve("cataclysm_" + shortName + ".efpireplay");
+                java.nio.file.Files.deleteIfExists(out);
+                LocalReplay.write(out, new LocalReplay.Input("cataclysm:" + shortName, refSource, snap, java.util.List.of()));
+                var m = snap.mesh().value().orElseThrow();
+                log("CATACLYSM_CAPTURED " + shortName + " adapter=modelpart joints=" + snap.rig().joints().size()
+                    + " verts=" + m.vertices().size() + " faces=" + m.faces().size());
+            } catch (ClassNotFoundException e) {
+                log("CATACLYSM_SKIP " + shortName + " (Cataclysm jar not on runtime classpath)");
+            } catch (Throwable t) {
+                log("CATACLYSM_PENDING " + shortName + " " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            }
+        }
     }
     /** Opt-in capture of registered non-Biped EF reference rig+mesh+clip pairs for
      * cross-rig research; active only when efpi.densePreviewDir is set. */
