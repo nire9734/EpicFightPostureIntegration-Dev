@@ -2,6 +2,7 @@ package dev.nire9734.epicfightposture.compat.golem;
 
 import dev.nire9734.epicfightposture.animation.GolemAnimations;
 import dev.nire9734.epicfightposture.ExecutionRange;
+import dev.nire9734.epicfightposture.ExecutionInputAuthority;
 import net.minecraft.world.entity.LivingEntity;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 import net.minecraft.world.entity.EntityType;
@@ -111,18 +112,30 @@ public final class GolemExecutionSupport {
     }
 
     /**
-     * Called only after CE's ordinary resolver actually selected its category
+     * Called only after CE's ordinary resolver actually selected its category or item
      * candidate and the native custom-type hook declined it. All higher-priority
      * entity/API/datapack paths have already been bypassed by CE itself.
      * Reuse the complete canonical golem pair, including its placement/timing.
      *
-     * Do not transform an item/entity/explicit force/assassination type here.
+     * Do not transform entity/explicit force/assassination types here.
+     * Item results are checked as actual pairs before considering corroborated category evidence.
      * Only a valid humanoid victim on a noncanonical category result is a
      * known mismatch; unknown rigs and invalid assets remain rejected.
      */
     public static ExecutionTypeManager.Type categoryCandidate(WeaponCategory category,
             LivingEntityPatch<?> executor, LivingEntityPatch<?> target,
             ExecutionTypeManager.Type selected) {
+        return declinedCandidate(category, executor, target, selected, false);
+    }
+
+    public static ExecutionTypeManager.Type itemCandidate(WeaponCategory category, LivingEntityPatch<?> executor,
+            LivingEntityPatch<?> target, ExecutionTypeManager.Type selected) {
+        return declinedCandidate(category, executor, target, selected, true);
+    }
+
+    private static ExecutionTypeManager.Type declinedCandidate(WeaponCategory category,
+            LivingEntityPatch<?> executor, LivingEntityPatch<?> target,
+            ExecutionTypeManager.Type selected, boolean itemSpecific) {
         if (selected == null || target == null || target.getClass() != IronGolemPatch.class) {
             GolemExecutionDiagnostics.resolution(executor, target, "PATCH_OR_TYPE", category, selected);
             return selected;
@@ -159,23 +172,63 @@ public final class GolemExecutionSupport {
                 return selected;
             }
 
-            // CE defaults verified for the deterministic categories. Do not call
-            // the category resolver again (including its random GREATSWORD
-            // branch), or substitute for an unknown mod-defined category.
-            GolemCategoryFallbackPolicy.Pair pair = standardPair(category);
+            // Existing standard categories keep their proven fallback.
+            // For other categories, first resolve an actual native clip pair
+            // alias, then an audited external pair family. Do not call CE's
+            // category resolver again, or infer from an item's name.
+            GolemCategoryFallbackPolicy.Pair pair = itemSpecific ? null : standardPair(category);
             if (pair == null) {
-                GolemExecutionDiagnostics.resolution(executor, target, "CATEGORY_UNSUPPORTED", category, selected);
+                var originalAttack = selected.executionAnimation();
+                if (available(originalAttack)
+                        && ExecutionInputAuthority.isNativeExecutorAnimation(originalAttack.get())
+                        && originalVictim.get().getClass() == ExecutionHitAnimation.class
+                        && originalAttack.get().getArmature().get() instanceof HumanoidArmature) {
+                    String attackId = originalAttack.registryName().toString();
+                    String victimId = originalVictim.registryName().toString();
+                    pair = nativeAlias(selected);
+                    if (pair == null) pair = GolemCategoryFallbackPolicy.observedPair(attackId, victimId);
+                    if (pair == null) {
+                        var offset = selected.offset();
+                        if (GolemCategoryFallbackPolicy.validInferenceMetadata(offset.x, offset.y, offset.z,
+                                selected.rotationOffset(), selected.totalTick())) {
+                            var standard = standardPair(category);
+                            if (category == CapabilityItem.WeaponCategories.GREATSWORD)
+                                standard = GolemCategoryFallbackPolicy.Pair.GREATSWORD;
+                            String categoryName = category == null ? null : category.toString();
+                            var categoryEvidence = standard != null ? standard
+                                    : GolemCategoryFallbackPolicy.semanticFamily(categoryName);
+                            if (GolemCategoryFallbackPolicy.hasKnownVictim(victimId)) {
+                                // Known victim, but different attack: compare actual registered
+                                // Type metadata rather than guessing from distance or clip names.
+                                var sources = registeredSamePlacementAttacks(selected, originalVictim);
+                                pair = GolemCategoryFallbackPolicy.sharedVictimPair(attackId, victimId,
+                                        categoryEvidence, sources::contains);
+                                if (pair != null)
+                                    GolemExecutionDiagnostics.resolution(executor, target,
+                                            "INFERRED_SHARED_VICTIM_" + pair, category, selected);
+                            } else {
+                                pair = GolemCategoryFallbackPolicy.semanticPair(categoryName, standard, attackId, victimId);
+                                if (pair != null)
+                                    GolemExecutionDiagnostics.resolution(executor, target,
+                                            "INFERRED_CATEGORY_CLIPS_" + pair, category, selected);
+                            }
+                        }
+                    }
+                    // CE's built-in GREATSWORD category has two native
+                    // alternatives. When a declined addon pair cannot be
+                    // mapped more precisely, use its deterministic native family.
+                    if (!itemSpecific && pair == null && category == CapabilityItem.WeaponCategories.GREATSWORD)
+                        pair = GolemCategoryFallbackPolicy.Pair.GREATSWORD;
+                    if (pair != null)
+                        GolemExecutionDiagnostics.resolution(executor, target, "OBSERVED_PAIR_" + pair, category, selected);
+                }
+            }
+            if (pair == null) {
+                GolemExecutionDiagnostics.resolution(executor, target, itemSpecific ? "ITEM_PAIR_UNSUPPORTED" : "CATEGORY_UNSUPPORTED", category, selected);
                 return selected;
             }
             var result = GolemCategoryFallbackPolicy.choose(selected, pair, standard -> {
-                ExecutionTypeManager.Type canonical = switch (standard) {
-                    case SWORD -> ExecutionTypeManager.SWORD_TYPE;
-                    case TACHI -> ExecutionTypeManager.TACHI_TYPE;
-                    case DAGGER -> ExecutionTypeManager.DAGGER_TYPE;
-                    case SPEAR -> ExecutionTypeManager.SPEAR_TYPE;
-                    case COLOSSALSWORD -> ExecutionTypeManager.COLOSSALSWORD_TYPE;
-                    case GREATSWORD -> ExecutionTypeManager.GREATSWORD_TYPE;
-                };
+                ExecutionTypeManager.Type canonical = canonicalType(standard);
                 var attack = canonical.executionAnimation();
                 var golemVictim = victim(canonical);
                 // Use the existing conversion of the whole canonical type,
@@ -207,6 +260,49 @@ public final class GolemExecutionSupport {
                     "FALLBACK_EXCEPTION_" + failure.getClass().getSimpleName(), category, selected);
             return selected;
         }
+    }
+
+    /** Read only the live CE Type registry on the rare shared-victim path;
+     * never call a category/item resolver again or retain reload-stale data. */
+    private static java.util.Set<String> registeredSamePlacementAttacks(ExecutionTypeManager.Type selected,
+            AnimationAccessor<? extends StaticAnimation> victim) {
+        java.util.Set<String> attacks = new java.util.HashSet<>();
+        for (var key : ExecutionTypeManager.getExecutionTypeKeys()) {
+            var source = ExecutionTypeManager.getExecutionType(key);
+            if (source == null || !same(source.executedAnimation(), victim)
+                    || !selected.offset().equals(source.offset())
+                    || Float.compare(selected.rotationOffset(), source.rotationOffset()) != 0
+                    || selected.totalTick() != source.totalTick()) continue;
+            var attack = source.executionAnimation();
+            if (available(attack) && ExecutionInputAuthority.isNativeExecutorAnimation(attack.get())
+                    && attack.get().getArmature().get() instanceof HumanoidArmature)
+                attacks.add(attack.registryName().toString());
+        }
+        return attacks;
+    }
+
+    private static ExecutionTypeManager.Type canonicalType(GolemCategoryFallbackPolicy.Pair pair) {
+        return switch (pair) {
+            case SWORD -> ExecutionTypeManager.SWORD_TYPE;
+            case TACHI -> ExecutionTypeManager.TACHI_TYPE;
+            case DAGGER -> ExecutionTypeManager.DAGGER_TYPE;
+            case SPEAR -> ExecutionTypeManager.SPEAR_TYPE;
+            case COLOSSALSWORD -> ExecutionTypeManager.COLOSSALSWORD_TYPE;
+            case GREATSWORD -> ExecutionTypeManager.GREATSWORD_TYPE;
+        };
+    }
+
+    private static GolemCategoryFallbackPolicy.Pair nativeAlias(ExecutionTypeManager.Type selected) {
+        return GolemCategoryFallbackPolicy.uniqueCanonicalPair(pair -> {
+            var nativeType = canonicalType(pair);
+            return nativeType != null && same(selected.executionAnimation(), nativeType.executionAnimation())
+                    && same(selected.executedAnimation(), nativeType.executedAnimation());
+        }, pair -> {
+            var nativeType = canonicalType(pair);
+            return selected.offset().equals(nativeType.offset())
+                    && Float.compare(selected.rotationOffset(), nativeType.rotationOffset()) == 0
+                    && selected.totalTick() == nativeType.totalTick();
+        });
     }
 
     private static GolemCategoryFallbackPolicy.Pair standardPair(WeaponCategory category) {

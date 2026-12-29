@@ -11,7 +11,13 @@ Each release lists **Added**, **Changed**, **Fixed** and **Removed** items. A **
 - Operator command `/efpi posture break` (permission level 2+) triggers a supported visible mob's regular guard-break path within 32 blocks, without HP damage.
 - Shared, opt-in execution diagnostics for animation, damage, control, effects and riding: `-Defpi.executionDiagnostics=true`.
 
+### Changed
+- Updated build dependencies to Epic Fight 20.15.5 and Combat Evolution 2.3.8.1 (Forge 1.20.1), and Epic Fight 21.18.0 and Combat Evolution 2.3.8 (NeoForge 1.21.1). NeoForge Epic Fight's allowed range now includes 21.18.0; the minimum versions are unchanged.
+
 ### Fixed
+- Corrected declined Iron Golem execution candidates from supported weapon-animation addons using existing complete native CE pairs; distinguish incompatible victim animations from blocked terrain.
+- Preserve a newly confirmed EFPI mob guard break during native parry repel on NeoForge 21.18.0 as well as Forge. Ordinary parries and knockback remain native.
+- Improved execution input arbitration when the execution and ordinary Epic Fight action share the right mouse button. Preserve native CE-class execution heading when Epic Fight would release model rotation prematurely, including compatible addon clips.
 - Iron golem execution compatibility, including custom execution selection and native victim animation synchronization on both loaders.
 - Compatibility with Epic Fight 20.15.3+ parry behavior and Ignis posture eligibility, including More Hitboxes admission.
 - Prevented EFPI from repeatedly guard breaking a mob during an active execution or assassination.
