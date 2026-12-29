@@ -1,27 +1,26 @@
 # HANDOFF — EFPI 4.0.0（2026-12-29 JST）
 ## 現在地（最小読込）
 - Dev: `nire9734/EpicFightPostureIntegration-Dev`。mainは文書専用、コード `4.0.0`。**13/41（31.7%）：PREPARE.0–3・FOUNDATION.1–9正式完了。INTEGRATION.1承認済・完了保留、I2未着手。**
-- 現行コードHEAD **`79a4d38`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
-  - `7693a63`：複数Mob汎用性検証（Skeleton / Enderman / Iron Golem ＋ Vex / Spider）＋局所領域フィッティング＋優勢メッシュ子関節チェーン補完。
-  - `cdec6bc`：60fpsプレビュー表示構成変更（`EF Source` ／ `方式B` ／ `Target Original`）・Nearest-Neighbor実テクスチャ表示・`Bind Pose` 切替・同一倍率/座標基準化。
-  - `79a4d38`：**方式Bの元メッシュ形状・UV保持修正（AABB Box置換を廃止し、元ポリゴン保持＋分割対象のみ局所Y平面 Sutherland–Hodgman クリッピング・属性線形補間へ変更）**。
+- 現行コードHEAD **`32587c3`**（`origin/4.0.0` 一致、正式FULL/Client CI未実行）。
+  - `79a4d38`：方式Bの元メッシュ形状・UV保持修正（局所Y平面 Sutherland–Hodgman クリッピング＋属性線形補間）。
+  - `6ba2a1e`：簡易 `Y=0` 水平地面＋1 blockグリッド＋`Ground` ON/OFF切替。
+  - `32587c3`：**5×6 異種基準骨格交差検証（30組：`FIT_OK=14`, 保留/拒否=16）・`BodyRegionMatcher` 分岐ハブ検出＆非ハブ鎖分割禁止・Ref/Target/Clip切替付き60fpsプレビュー**。
 - 最終正式FULL/Client検証済HEAD `a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10`（FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 全3成功、Client [52429320389](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320389) 両成功・18行一致）。
-- 関連文書: [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
+- 関連文書: [5×6 交差検証マトリクス](docs/ai/CROSS_RIG_MATRIX.md) ／ [骨格方式 A/B 比較評価](docs/ai/RIG_STRATEGY_AB_COMPARISON.md) ／ [I1本番接続設計・QUALITY移管記録](docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)。3.5.0/公開repo/第三者資産/本番経路は未変更。
 
-## 今回特定した原因と修正（`79a4d38`）
-- **原因**：`ReferenceRigFitter.buildBoxFaces` が元ポリゴンを破棄して単一AABB Boxへ置換し、テンプレート面のUVを頂点インデックス順 `k=0..3` のままコピーしていたため、(1) `Iron Golem` の突出した3Dの鼻等の複数Cube・装飾形状が消失、(2) 全4 Mobで目・服・模様のUVが90°回転していた。
-- **汎用修正（Mob ID・関節名・部位個別処理なし）**：
-  - 非分割部位・`NESTED_ACCESSORY` は元ポリゴン・頂点順・UV・法線・色・材質・Texture Layerをそのまま複製（`emitPreservedPartFaces`）。
-  - 2関節に分割される部位のみ、関節カット面 `y = cutY ± delta` で元ポリゴンを Sutherland–Hodgman クリッピングし、新規頂点の座標・法線・全UVセット・色を線形補間（`emitSplitPartFaces`）。
-- **検証結果（`core-lab` 177/177 passed・`MeshUvFidelityProbe`・Biped 9 Clip）**：
-  - `zombie`：`42f/168v → 62f/248v`、`uv=62/62`、`boxErr=0.0e+00`、`exactOrig=168/168`、`maxUvErr=0.0e+00`、`interp=80`、`maxInterpUv=0.0e+00`、`orphan=0`、`bindPos=2.2e-16`、`conn=7.2e-16`、`gap=0.116`、`pair=0.0000`、`inv=0`、`build=40.25ms`
-  - `skeleton`：`42f/168v → 62f/248v`、`uv=62/62`、`boxErr=0.0e+00`、`exactOrig=168/168`、`maxUvErr=0.0e+00`、`interp=80`、`maxInterpUv=0.0e+00`、`orphan=0`、`bindPos=2.2e-16`、`conn=7.8e-16`、`gap=0.116`、`pair=0.0000`、`inv=0`、`build=13.64ms`
-  - `enderman`：`42f/168v → 62f/248v`、`uv=62/62`、`boxErr=0.0e+00`、`exactOrig=168/168`、`maxUvErr=0.0e+00`、`interp=80`、`maxInterpUv=0.0e+00`、`orphan=0`、`bindPos=4.4e-16`、`conn=1.1e-15`、`gap=0.116`、`pair=0.0000`、`inv=0`、`build=13.37ms`
-  - `iron_golem`：`48f/192v → 74f/296v`、`uv=74/74`、`boxErr=0.0e+00`、`exactOrig=192/192`、`maxUvErr=0.0e+00`、`interp=80`、`maxInterpUv=0.0e+00`、`orphan=0`、`bindPos=4.4e-16`、`conn=8.9e-16`、`gap=0.247`、`pair=0.0000`、`inv=0`、`build=17.59ms`
-  - **テクスチャ付き60fpsプレビュー**：`.efpi-local/preview/index.html`（24.89 MB、4 mobs × 9 clips = 11,580 mob-frames、生成15.29s、Consoleエラー0件、`draw 10.4–22.4ms`）。`zombie` / `skeleton` / `enderman` / `iron_golem` 全4体で `Bind Pose` の形状・UVが `Target Original` とピクセル単位で一致（`iron_golem` の3Dの鼻・横並び赤目・苔模様を実ブラウザ確認済）。
+## 今回実施した 5×6 交差検証要点（`32587c3`）
+- **実登録基準資産5種を Forge 実Client から取得**（ローカル専用 `.efpi-local/dense60/sources/`）：`biped` (20j, 3動作9本) / `enderman` (21j, `GUARD_BREAK` 1本) / `iron_golem` (15j, 1本) / `vex` (17j, 1本) / `spider` (11j, 1本)。
+- **汎用修正（Mob ID・関節名・閾値緩和なし）**：`BodyRegionMatcher` に (1) 子サブツリー皮膚有無による分岐ハブ判定（`enderman → enderman` が 6/6、`cost=0.053`、`gap=0.004` に改善）、(2) 非ハブ肢鎖の異部位分割禁止（`iron_golem → enderman` が `RA1/LA1→arms`, `RR1/LR1→legs` の正対応に改善）を追加。`core-lab` 177/177 passed。
+- **主な成立ペア（全組 `bind=2.2–8.9e-16`, `conn=5.0e-16–1.2e-15`, `pair=0.0000`, `inv=0`）**：
+  - `biped → zombie/skeleton/enderman/iron_golem` (回帰 4/4)
+  - `enderman → zombie/skeleton/enderman/iron_golem` (4/4)
+  - `iron_golem → zombie/skeleton/enderman/iron_golem` (4/4)
+  - **偽陽性として記録**：`vex → zombie/skeleton`（6/6だが `Tail→left_leg`, `Hand_R→right_leg` 誤対応。自動選択フェーズで対処要）
+- **安全保留（16/30）**：`vex`・`spider` 対象全10組は `VARIANT_CONFLICT_PENDING`（AABB重複ガード維持）、`spider` 基準→人型全4組は `PARTIAL_BODY_DIAGNOSTIC_PENDING`、`vex` 基準→`enderman/iron_golem` は `PARTIAL_BODY_DIAGNOSTIC_PENDING`。
+- **60fps交差検証プレビュー**：`.efpi-local/preview/index.html`（27.48 MB、30組、`ok=14`/`held=16`、12,706 frames、生成17.52s、JSON検証済、Consoleエラー0件）。`iron_golem→zombie` / `enderman→iron_golem` / `iron_golem→enderman` および `spider→spider` 保留バナーを実ブラウザ目視確認済。
 
 ## 残存課題・次の作業
-1. ユーザーによる `.efpi-local/preview/index.html` の修正確認（`Bind Pose`・アニメーション再生）。
-2. 第二段階：非Biped基準骨格（`spider/neutralized` 11t）の適用検証、および重複部（`vex` の腕・翼）の取扱い整理。
-3. 最新HEADでの **Forge/NeoForge関連テスト・NeoForge実Client診断・正式FULL/Client CI・heap/GPU実測**、および **`INTEGRATION.1` 最小本番接続**（別承認）へ進む。
-4. 連続メッシュ変形・`socketGap`高度補正は予定どおり `QUALITY.3` へ移管。
+1. ユーザーによる `.efpi-local/preview/index.html` の交差検証確認（`Ref` / `Target` / `Clip` 切替）。
+2. AABB重複判定に起因する `vex` / `spider` 保留の解消に向けた、実メッシュ/OBB交差＋関節可動構造に基づく身体領域分類の検討、および `vex → zombie/skeleton` 偽陽性の排除（自動適合性判定設計）。
+3. 最新HEADでの **Forge/NeoForge関連テスト・NeoForge実Client診断・正式FULL/Client CI・heap/GPU実測**、および **`INTEGRATION.1` 最小本番接続**（別承認）。
+4. 身体構造に応じた関節自由度・運動伝達量の適応、連続メッシュ変形、接地/IK等は `QUALITY` 工程へ移管。
