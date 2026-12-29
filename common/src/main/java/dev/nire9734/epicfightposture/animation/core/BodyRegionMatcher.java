@@ -101,6 +101,33 @@ public final class BodyRegionMatcher {
         }
     }
 
+    private static boolean isFlatPlane(Box b) {
+        var s = b.size();
+        return s.x() <= 1e-4 || s.y() <= 1e-4 || s.z() <= 1e-4;
+    }
+
+    /** Compute normalization frame from non-degenerate 3D solid parts so thin 2D planar
+     * appendages (wings/capes/fins) do not distort the core body aspect ratio or center.
+     * Falls back to all vertices if no 3D solid exists. */
+    private static Box solidCoreFrame(Mesh mesh, Collection<Box> partBoxes, List<Vec3> allPts) {
+        double x0 = Double.POSITIVE_INFINITY, y0 = Double.POSITIVE_INFINITY, z0 = Double.POSITIVE_INFINITY;
+        double x1 = Double.NEGATIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY, z1 = Double.NEGATIVE_INFINITY;
+        boolean any = false;
+        for (var b : partBoxes) {
+            if (isFlatPlane(b)) continue;
+            any = true;
+            x0 = Math.min(x0, b.min().x()); y0 = Math.min(y0, b.min().y()); z0 = Math.min(z0, b.min().z());
+            x1 = Math.max(x1, b.max().x()); y1 = Math.max(y1, b.max().y()); z1 = Math.max(z1, b.max().z());
+        }
+        return any ? new Box(new Vec3(x0, y0, z0), new Vec3(x1, y1, z1)) : boxOf(allPts);
+    }
+
+    private static Vec3 sortedVec(Vec3 v) {
+        double[] a = {v.x(), v.y(), v.z()};
+        Arrays.sort(a);
+        return new Vec3(a[0], a[1], a[2]);
+    }
+
     private static Box boxOf(Collection<Vec3> pts) {
         double x0 = Double.POSITIVE_INFINITY, y0 = Double.POSITIVE_INFINITY, z0 = Double.POSITIVE_INFINITY;
         double x1 = Double.NEGATIVE_INFINITY, y1 = Double.NEGATIVE_INFINITY, z1 = Double.NEGATIVE_INFINITY;
@@ -244,7 +271,6 @@ public final class BodyRegionMatcher {
         var mesh = target.mesh().value().orElseThrow();
         var rig = mesh.rig();
         var allPts = mesh.vertices().stream().map(Mesh.Vertex::position).toList();
-        var frame = boxOf(allPts);
 
         var boxes = new LinkedHashMap<String, Box>();
         var obbs = new LinkedHashMap<String, Obb>();
@@ -264,6 +290,7 @@ public final class BodyRegionMatcher {
                 faceCounts.put(jid, fc);
             }
         }
+        var frame = solidCoreFrame(mesh, boxes.values(), allPts);
 
         var parts = new ArrayList<TargetPart>();
         for (String jid : rig.parentFirst()) {
@@ -340,7 +367,17 @@ public final class BodyRegionMatcher {
         var mesh = source.mesh().value().orElseThrow();
         var rig = mesh.rig();
         var allPts = mesh.vertices().stream().map(Mesh.Vertex::position).toList();
-        var frame = boxOf(allPts);
+        var solidBoxes = new ArrayList<Box>();
+        for (String jid : rig.parentFirst()) {
+            var ownedPts = new ArrayList<Vec3>();
+            for (var f : mesh.faces()) {
+                if (f.ownerJoint().value().filter(jid::equals).isPresent()) {
+                    for (int vi : f.indices()) ownedPts.add(mesh.vertices().get(vi).position());
+                }
+            }
+            if (!ownedPts.isEmpty()) solidBoxes.add(boxOf(ownedPts));
+        }
+        var frame = solidCoreFrame(mesh, solidBoxes, allPts);
 
         // Identify maximal non-overlapping skinning regions rooted at joints with >=1 pure/direct child
         // or single-joint solid regions (strictly anatomy-free: topology + vertex ownership only).
@@ -402,10 +439,19 @@ public final class BodyRegionMatcher {
             for (int bCount : branchSizes) {
                 if (bCount * 3 >= maxBranchSize) skinnedBranches++;
             }
-            var box = skinnedBranches >= 2 ? boxOf(directPts) : boxOf(subPts);
+            var ownedDirectPts = new ArrayList<Vec3>();
+            for (var f : mesh.faces()) {
+                if (f.ownerJoint().value().filter(jid::equals).isPresent()) {
+                    for (int vi : f.indices()) ownedDirectPts.add(mesh.vertices().get(vi).position());
+                }
+            }
+            // Prefer rigid face-owned bounds for leaf parts so minor blended root-seam weights
+            // do not inflate a flat 2D planar appendage (e.g. wing/cape/fin) into a fake 3D volume.
+            var leafPts = (!ownedDirectPts.isEmpty() && skinnedBranches == 0) ? ownedDirectPts : subPts;
+            var box = skinnedBranches >= 2 ? boxOf(directPts) : boxOf(leafPts);
             var joints = skinnedBranches >= 2 ? List.of(jid) : new ArrayList<>(sub);
             regions.add(new SourceRegion(jid, skinnedBranches >= 2 ? "" : distal, joints,
-                skinnedBranches >= 2 ? directPts.size() : subPts.size(),
+                skinnedBranches >= 2 ? directPts.size() : leafPts.size(),
                 box.min(), box.max(), normPoint(box.center(), frame), normSize(box, frame)));
         }
         return regions;
@@ -435,9 +481,24 @@ public final class BodyRegionMatcher {
                     boolean midLatMismatch = (Math.abs(tp.normCenter().x()) < 0.05 && Math.abs(sr.normCenter().x()) > 0.15)
                         || (Math.abs(sr.normCenter().x()) < 0.05 && Math.abs(tp.normCenter().x()) > 0.15);
                     if (oppositeSide || midLatMismatch) continue;
-                    double cDist = tp.normCenter().subtract(sr.normCenter()).length();
-                    double sDist = tp.normSize().subtract(sr.normSize()).length();
-                    double cost = cDist + 0.5 * sDist;
+                    boolean tpFlat = isFlatPlane(new Box(tp.min(), tp.max()));
+                    boolean srFlat = isFlatPlane(new Box(sr.min(), sr.max()));
+                    if (tpFlat != srFlat) continue;
+                    double cDist, sDist, cost;
+                    if (tpFlat) {
+                        // Two 2D planar appendages (e.g. wings/fins/capes) may be captured at different
+                        // yaw fold angles (folded back vs spread open); compare Y height, lateral side sign,
+                        // and rotation-invariant sorted normalized extents.
+                        double dy = Math.abs(tp.normCenter().y() - sr.normCenter().y());
+                        double sidePenalty = (tp.normCenter().x() * sr.normCenter().x() < 0.0) ? 1.0 : 0.0;
+                        cDist = dy + sidePenalty;
+                        sDist = sortedVec(tp.normSize()).subtract(sortedVec(sr.normSize())).length();
+                        cost = cDist + 0.5 * sDist;
+                    } else {
+                        cDist = tp.normCenter().subtract(sr.normCenter()).length();
+                        sDist = tp.normSize().subtract(sr.normSize()).length();
+                        cost = cDist + 0.5 * sDist;
+                    }
                     if (cost <= MAX_MATCH_COST) {
                         edges.add(new Edge(sr, tp, cost, cDist, sDist, true));
                     }
