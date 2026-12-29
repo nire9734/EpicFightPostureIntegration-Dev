@@ -81,6 +81,12 @@ final class StructureExperiment {
 
     static List<MatchPair> solve(Rig source, Rig target, List<SourceRegion> regions,
                                  List<TargetPart> parts, Map<String,String> aliases, Mode mode) {
+        return solve(source,target,regions,parts,aliases,mode,(src,id) -> 0);
+    }
+
+    static List<MatchPair> solve(Rig source, Rig target, List<SourceRegion> regions,
+                                 List<TargetPart> parts, Map<String,String> aliases, Mode mode,
+                                 java.util.function.ToDoubleBiFunction<String,String> adjustment) {
         if (regions.isEmpty()) return List.of();
         boolean names = mode == Mode.NAME || mode == Mode.FUSION;
         var nodes = new ArrayList<TargetPart>();
@@ -108,7 +114,7 @@ final class StructureExperiment {
                 double d = s.normCenter().subtract(t.normCenter()).length();
                 double size = s.normSize().subtract(t.normSize()).length();
                 base[i][j] = d + .5*size + (nodes.get(j).faces() == 0 ? .08 : 0)
-                    + (names ? lexical(label,tokens.get(j)) : 0);
+                    + (names ? lexical(label,tokens.get(j)) : 0) + adjustment.applyAsDouble(s.rootJoint(),nodes.get(j).jointId());
             }
         }
         int[] match = assign(base);

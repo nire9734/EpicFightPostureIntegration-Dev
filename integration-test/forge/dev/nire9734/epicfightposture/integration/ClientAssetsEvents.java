@@ -8,6 +8,7 @@ import net.minecraftforge.fml.common.Mod;
 public final class ClientAssetsEvents {
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event){
         if(event.phase!=TickEvent.Phase.END)return;
+        TargetObservation.tick();
         ClientAssetsProbe.tick();
     }
 }

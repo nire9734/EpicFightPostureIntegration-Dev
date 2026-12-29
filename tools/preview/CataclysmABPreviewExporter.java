@@ -351,7 +351,9 @@ public final class CataclysmABPreviewExporter {
             export(args, null);
             return;
         }
-        Path report = Path.of(args[0]).toAbsolutePath().resolveSibling("cataclysm_motion_quality.jsonl");
+        String filename = System.getProperty("efpi.observations")==null
+            ? "cataclysm_motion_quality.jsonl" : "observation_motion_quality.jsonl";
+        Path report = Path.of(args[0]).toAbsolutePath().resolveSibling(filename);
         Files.createDirectories(report.getParent());
         try (var writer = Files.newBufferedWriter(report, StandardCharsets.UTF_8)) {
             export(args, writer);
@@ -411,6 +413,7 @@ public final class CataclysmABPreviewExporter {
             .map(in -> new CommonBodyRigBuilder.ActionInput(in.label(), in.source(), in.samples())).toList();
 
         // Build per-boss Test B & Test C + per-part mapping table JSON & Markdown.
+        String observations = System.getProperty("efpi.observations");
         var bossNames = List.of("ignis", "maledictus", "scylla");
         var md = new StringBuilder("# Cataclysm 3体: 3.4.0由来（Test B）vs 4.0.0自動（Test C）パーツ対応表\n\n");
         md.append("※診断専用（ローカル限定・本番未接続）。第三者資産を含まない。\n\n");
@@ -492,6 +495,21 @@ public final class CataclysmABPreviewExporter {
                         }
                     }
                 }
+            }
+            if (observations != null) {
+                var input = Path.of(observations,"observe-"+boss+".tsv");
+                var evidence = new ObservationExperiment(input,tgt.rig(),
+                    Set.of("neutral","look","walk","attack","variant"));
+                var alternatives = evidence.compare(bipedSrc,tgt,nameMap,testBMatches);
+                if (qualityOutput != null) {
+                    for (var e : alternatives.entrySet()) {
+                        if (!e.getKey().endsWith("_ALL") || e.getValue().size()<2) continue;
+                        var fit = buildArt(tgt,actions,e.getValue(),sRegs);
+                        if (fit.fittedMesh()!=null)
+                            trial(qualityOutput,boss+"|"+e.getKey(),tgt,bipedRig,fit,denseClips);
+                    }
+                }
+                continue;
             }
             ReferenceRigFitter.FittedArtifact artB = null;
             if (testBMatches.size() >= 2) {
@@ -608,6 +626,7 @@ public final class CataclysmABPreviewExporter {
         mapJson.append("}}");
         htmlData.append("}}");
 
+        if (observations != null) return;
         Path outJson = outDir.resolve("cataclysm_340_vs_400_mapping.json");
         Path outMd = outDir.resolve("cataclysm_340_vs_400_mapping.md");
         Files.writeString(outJson, mapJson.toString(), StandardCharsets.UTF_8);
