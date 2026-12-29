@@ -59,5 +59,33 @@ public final class LionfishSnapshotAdapter {
             }
         }
     }
+    /**
+     * Captures the complete reachable AdvancedModelBox tree starting from model.root()
+     * (plus any roots listed by getAllParts()), guarding against manual getAllParts()
+     * implementations that omit child boxes. Never guesses uninitialized default poses.
+     */
+    public static ModelSnapshot captureFullTree(AdvancedEntityModel<?> model,String id,Evidence.Observation<String> variant,long generation) {
+        Evidence e=RawCubeGeometry.evidence("lionfish","full reachable childModels tree; default bind pose and ModelBox quads; source pixels, canonical blocks");
+        SnapshotCapture out=new SnapshotCapture("lionfish",id,variant,generation,ModelPartSnapshotAdapter.FRAME,e);
+        Set<AdvancedModelBox> roots=Collections.newSetFromMap(new IdentityHashMap<>());
+        if(model.root() instanceof AdvancedModelBox rb) {
+            while(rb.getParent()!=null) rb=rb.getParent();
+            roots.add(rb);
+        }
+        for(AdvancedModelBox p:model.getAllParts()) {
+            if(p!=null && p.getParent()==null) roots.add(p);
+        }
+        if(roots.isEmpty()) throw new IllegalArgumentException("Lionfish model exposes no reachable root");
+        Set<AdvancedModelBox> visited=Collections.newSetFromMap(new IdentityHashMap<>());
+        try {
+            int ri=0;
+            for(AdvancedModelBox r:roots)
+                walk(r,"r"+ri++,null,new Matrix4f(),out,visited,e);
+            return out.finish();
+        } catch(ReflectiveOperationException ex) {
+            throw new IllegalArgumentException("Lionfish cube schema unavailable",ex);
+        }
+    }
+
     private LionfishSnapshotAdapter() {}
 }

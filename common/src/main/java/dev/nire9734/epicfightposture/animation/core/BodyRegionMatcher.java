@@ -626,6 +626,66 @@ public final class BodyRegionMatcher {
                 matches.add(new MatchPair(e.s.rootJoint(), e.s.distalJoint(), e.t.jointId(), e.cost, e.cDist, e.sDist, e.sameSide));
             }
             var unmatched = primary.stream().map(TargetPart::jointId).filter(id -> !usedT.contains(id)).toList();
+            // Pass 2 (residual direct-vertex match): if an unmatched source parent has at least one
+            // child already matched in Pass 1 (e.g. Torso whose child Tail matched tail), evaluate
+            // that parent using ONLY its own unconsumed direct vertices (never absorbing the child's
+            // box). Enables multi-part torso/proximal-limb retargeting (e.g. Wither ribcage -> Torso)
+            // without relaxing MAX_MATCH_COST or breaking existing 14 FIT_OK pairs.
+            if (!unmatched.isEmpty()) {
+                var srcMesh = source.mesh().value().orElseThrow();
+                var resFramePts = srcMesh.vertices().stream().map(Mesh.Vertex::position).toList();
+                var resSolidBoxes = new ArrayList<Box>();
+                for (String sj : srcRig.parentFirst()) {
+                    var op = new ArrayList<Vec3>();
+                    for (var f : srcMesh.faces()) {
+                        if (f.ownerJoint().value().filter(sj::equals).isPresent()) {
+                            for (int vi : f.indices()) op.add(srcMesh.vertices().get(vi).position());
+                        }
+                    }
+                    if (!op.isEmpty()) resSolidBoxes.add(boxOf(op));
+                }
+                var resFrame = solidCoreFrame(srcMesh, resSolidBoxes, resFramePts);
+                var unmatchedTargetParts = primary.stream().filter(tp -> !usedT.contains(tp.jointId())).toList();
+                var pass2Edges = new ArrayList<Edge>();
+                for (String sj : srcRig.parentFirst()) {
+                    if (usedS.contains(sj) || srcRig.byId().get(sj).parentId().isEmpty()) continue;
+                    boolean hasMatchedChild = false;
+                    for (String ch : srcRig.children().get(sj)) {
+                        if (usedS.contains(ch)) { hasMatchedChild = true; break; }
+                    }
+                    if (!hasMatchedChild) continue;
+                    var directPts = new ArrayList<Vec3>();
+                    for (var f : srcMesh.faces()) {
+                        if (f.ownerJoint().value().filter(sj::equals).isPresent()) {
+                            for (int vi : f.indices()) directPts.add(srcMesh.vertices().get(vi).position());
+                        }
+                    }
+                    if (directPts.isEmpty()) continue;
+                    var dBox = boxOf(directPts);
+                    var sr = new SourceRegion(sj, "", List.of(sj), directPts.size(),
+                        dBox.min(), dBox.max(), normPoint(dBox.center(), resFrame), normSize(dBox, resFrame));
+                    for (var tp : unmatchedTargetParts) {
+                        boolean oppositeSide = Math.abs(tp.normCenter().x()) > 0.12 && Math.abs(sr.normCenter().x()) > 0.12
+                            && tp.normCenter().x() * sr.normCenter().x() < 0.0;
+                        boolean midLatMismatch = (Math.abs(tp.normCenter().x()) < 0.05 && Math.abs(sr.normCenter().x()) > 0.15)
+                            || (Math.abs(sr.normCenter().x()) < 0.05 && Math.abs(tp.normCenter().x()) > 0.15);
+                        if (oppositeSide || midLatMismatch) continue;
+                        if (isFlatPlane(new Box(tp.min(), tp.max())) != isFlatPlane(dBox)) continue;
+                        double cDist = tp.normCenter().subtract(sr.normCenter()).length();
+                        double sDist = tp.normSize().subtract(sr.normSize()).length();
+                        double cost = cDist + 0.5 * sDist;
+                        if (cost <= MAX_MATCH_COST) pass2Edges.add(new Edge(sr, tp, cost, cDist, sDist, true));
+                    }
+                }
+                pass2Edges.sort(Comparator.comparingDouble(Edge::cost));
+                for (var e : pass2Edges) {
+                    if (usedT.contains(e.t.jointId()) || usedS.contains(e.s.rootJoint())) continue;
+                    usedT.add(e.t.jointId());
+                    usedS.add(e.s.rootJoint());
+                    matches.add(new MatchPair(e.s.rootJoint(), "", e.t.jointId(), e.cost, e.cDist, e.sDist, true));
+                }
+                unmatched = primary.stream().map(TargetPart::jointId).filter(id -> !usedT.contains(id)).toList();
+            }
             double coverage = primary.isEmpty() ? 0.0 : (double) matches.size() / primary.size();
 
             String state;

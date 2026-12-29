@@ -235,20 +235,42 @@ final class ClientAssetsProbe {
         try {
             Class<?> cls = Class.forName(pkg + "Ignis_Model");
             var model = (com.github.L_Ender.lionfishapi.client.model.tools.AdvancedEntityModel<?>) cls.getDeclaredConstructor().newInstance();
-            // Diagnostic: check which part(s) lacked default scale before/after updateDefaultPose().
-            int zeroBefore = 0;
-            String firstZero = "";
-            for (var p : model.getAllParts()) {
-                if (p != null && p.defaultscaleX == 0 && p.defaultscaleY == 0 && p.defaultscaleZ == 0) {
-                    if (firstZero.isEmpty()) firstZero = String.valueOf(p.boxName);
-                    zeroBefore++;
+            // Walk complete reachable childModels tree to detect boxes omitted from manual getAllParts().
+            // Only invoke Lionfish's own updateCurrentPose/setDefaultPose contract on boxes that already
+            // hold finite positive scales (never guessing uninitialized transforms).
+            var visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<com.github.L_Ender.lionfishapi.client.model.tools.BasicModelPart, Boolean>());
+            var allReachable = new java.util.ArrayList<com.github.L_Ender.lionfishapi.client.model.tools.AdvancedModelBox>();
+            var stack = new java.util.ArrayDeque<com.github.L_Ender.lionfishapi.client.model.tools.BasicModelPart>();
+            if (model.root() != null) stack.push(model.root());
+            for (var p : model.getAllParts()) if (p != null) stack.push(p);
+            while (!stack.isEmpty()) {
+                var cur = stack.pop();
+                if (!visited.add(cur)) continue;
+                if (cur instanceof com.github.L_Ender.lionfishapi.client.model.tools.AdvancedModelBox ab) {
+                    allReachable.add(ab);
+                    if (ab.childModels != null) for (var ch : ab.childModels) if (ch != null) stack.push(ch);
                 }
             }
-            if (zeroBefore > 0) log("CATACLYSM_DIAG ignis zeroDefaultScaleBefore=" + zeroBefore + " first=" + firstZero);
-            model.updateDefaultPose();
-            var snap = dev.nire9734.epicfightposture.compat.humanoid.client.LionfishSnapshotAdapter.capture(
+            int omitted = 0, initializedOmitted = 0;
+            var listed = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<com.github.L_Ender.lionfishapi.client.model.tools.AdvancedModelBox, Boolean>());
+            for (var p : model.getAllParts()) if (p != null) listed.add(p);
+            for (var ab : allReachable) {
+                if (ab.defaultscaleX == 0 && ab.defaultscaleY == 0 && ab.defaultscaleZ == 0) {
+                    if (!listed.contains(ab)) omitted++;
+                    if (Float.isFinite(ab.xScale) && Float.isFinite(ab.yScale) && Float.isFinite(ab.zScale)
+                        && ab.xScale > 0 && ab.yScale > 0 && ab.zScale > 0
+                        && Float.isFinite(ab.rotationPointX) && Float.isFinite(ab.rotationPointY) && Float.isFinite(ab.rotationPointZ)
+                        && Float.isFinite(ab.rotateAngleX) && Float.isFinite(ab.rotateAngleY) && Float.isFinite(ab.rotateAngleZ)) {
+                        ab.updateDefaultPose();
+                        initializedOmitted++;
+                    }
+                }
+            }
+            log("CATACLYSM_DIAG ignis reachable=" + allReachable.size() + " listed=" + listed.size()
+                + " omittedZeroDefault=" + omitted + " capturedViaFullTree=" + initializedOmitted);
+            var snap = dev.nire9734.epicfightposture.compat.humanoid.client.LionfishSnapshotAdapter.captureFullTree(
                 model, "diagnostic:cataclysm_ignis",
-                GenericModelPreparation.staticVariant("local-only Cataclysm Ignis_Model via LionfishSnapshotAdapter"), 1);
+                GenericModelPreparation.staticVariant("local-only Cataclysm Ignis_Model via LionfishSnapshotAdapter.captureFullTree"), 1);
             var out = mobDir.resolve("cataclysm_ignis.efpireplay");
             java.nio.file.Files.deleteIfExists(out);
             LocalReplay.write(out, new LocalReplay.Input("cataclysm:ignis", refSource, snap, java.util.List.of()));
