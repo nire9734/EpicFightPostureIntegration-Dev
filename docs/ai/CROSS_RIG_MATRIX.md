@@ -1,8 +1,8 @@
 # EFPI 4.0.0 — 5×6 異種基準骨格・身体構造 交差検証マトリクス
 
-- 検証コードHEAD: `ee6e654`（`origin/4.0.0`）
+- 検証コードHEAD: `c44aeca`（`origin/4.0.0`）
 - 正式進捗: **13/41**（`INTEGRATION.1` 承認済・正式完了保留、本番経路未接続）
-- 検証方式: 方式B（`ReferenceRigFitter`）＋元メッシュ/UV保持（`79a4d38`）＋非皮膚化親バインド禁止・無次元比率ハブ判定（`9ef5c0d`）＋15軸SAT OBB・live `PartPose`（`88812b4`）＋`solidCoreFrame` 正規化・2D平面部位の回転不変対応（`ee6e654`）
+- 検証方式: 方式B（`ReferenceRigFitter`）＋元メッシュ/UV保持（`79a4d38`）＋非皮膚化親バインド禁止・無次元比率ハブ判定（`9ef5c0d`）＋15軸SAT OBB・live `PartPose`（`88812b4`）＋`solidCoreFrame` 正規化・2D平面部位の回転不変対応（`ee6e654`）＋2D平面部位のBind Pose方向整合・ヒンジピボット保持・退化面/法線反転分離（`c44aeca`）
 
 ## 1. 実登録基準資産インベントリ（Forge 1.20.1 実Client取得）
 
@@ -29,7 +29,7 @@
 
 全 `FIT_OK` 14組で `unskinnedBoundJoints=0`, `bind=1.1–8.9e-16`, `pair=0.0000`, `build=3.4–34.5ms`。
 
-※ **`Vex → Vex` の補足**：6/6全対応（`Head 0.115` / `Chest 0.115` / `Wing_L 0.191` / `Wing_R 0.191` / `Arm_L 0.199` / `Arm_R 0.199`）、胴体・頭部・両腕のモーションは `EF Source` と一致。ゼロ Entity 診断で `VexModel.setupAnim` が呼べないため、羽の基準姿勢のみ `EF Vex`（`±X` 水平展開）に対し `+Z` 後方折畳みのままとなり、再生時の羽角度オフセットが残る（実Entityでの `setupAnim` 取得または基準姿勢の向き整合が今後の改善対象）。また `inv=64` は厚さ0の羽平面の側面縮退quad（8面×8サンプル）による計数であり、面反転ではない。
+※ **`Vex → Vex` の補足**：6/6全対応（`Head 0.115` / `Chest 0.115` / `Wing_L 0.191` / `Wing_R 0.191` / `Arm_L 0.199` / `Arm_R 0.199`）。`c44aeca` の汎用 `computePlanarBindAlign` により、再生時の羽の開閉方向・タイミングが `EF Source` と一致（`Wing_R`: `s=0` 閉 `+Z` → `s=5` 開 `+X`）、`Bind Pose` は `Target Original` を保持（`bind=1.1e-16`）。診断上も `inv=0` / `degen=64`（厚さ0の羽平面の側面縮退quad 8面×8サンプル）に分離済み。
 
 ## 3. 発見された構造的課題と今回の汎用修正
 
