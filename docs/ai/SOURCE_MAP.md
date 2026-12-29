@@ -150,3 +150,10 @@ rig/model extraction → RIG、matching/retarget/augmentation/clip → RETARGETI
 ### I1 統合研究・局所分割（a9bb73dc）
 - C `animation/core/LocalMeshSubdivision.java`: 独立terminal witness、最大8区間等分/feature cut、元面seam属性保持・頂点共有拒否・Bind面積検査。派生Meshのみ。
 - C `RegionSurfaceTransfer.java#refine`: 局所source支持tree、仮想Rig、固定weight fit、affine/isolated回転FK、CpuSkinner、両対角の面評価・派生fingerprint・work/時間、PENDINGのみ。旧strict/本番経路は不変。SegmentGraphTest +4（25）、NeoForge core glob・CI最低25。Client既存SURFACE_TRANSFER経路（診断）。
+
+
+### 開発支援基盤（1da570de、正式工程加算なし）
+- `tools/dev.py` + `tools/test_dev.py`: doctor、standalone core/test、native desktop client、local replay、run manifest。Python stdlib。既存Linux bounded runner `tools/run_minecraft_integration.py` は変更なし。
+- `tools/core-lab/{settings.gradle,build.gradle}`: Forgeの検証済みbootstrapを再利用、Java17で同じcommon coreと純JUnit testの明示対象、diagnostic JavaExec replay。Minecraft pluginなし。test専用 `LocalReplayTest`。
+- `integration-test/common/.../LocalReplay.java` と `SegmentDiagnostic.run`: 明示capture時のみ、実Rig/Mesh/有限sampleの上限付きローカルschema、Fingerprint照合・再読・同一診断。通常配布source set外。両loader `build.gradle` にClient診断時のcapture propertyのみ追加。
+- `.github/workflows/build-neoforge-port.yml`: 4.0.0通常pushの3 job gate（既存正式step不変）。`.gitignore`: `.efpi-local/`, `*.efpireplay` 等。コード枝 AGENTS はmain正本への入口のみ。手順 [LOCAL_DEVELOPMENT](LOCAL_DEVELOPMENT.md)。

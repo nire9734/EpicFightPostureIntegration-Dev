@@ -1,7 +1,7 @@
 # 4.0.0 検証・診断の規約
 進捗はHANDOFF、詳細設計は[DESIGN](DESIGN.md)。3.4.1継承基準・PREPAREで固定する3.5.0 HEAD・INTEGRATION.9基盤HEADを区別。旧実機結果は[固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §4、旧検証文書は[履歴](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/docs/ai/VERIFICATION.md)（廃止フラグとpreviewを現行手順としない）。
 ## CI
-コードHEADとGitHub Actionsのhead_shaを照合し、Forge Java17、NeoForge Java21、Windows bootstrapの結果を確認。失敗時は該当jobのerror行と前後だけ取得し、原因から最小修正。build/testの成功、JAR verificationと成果物、実機結果を区別する。public CIは移行元の証明のみ。DevのCIは初回push以後必要に応じworkflow_dispatch。
+コードHEADとGitHub Actionsのhead_shaを照合し、Forge Java17、NeoForge Java21、Windows bootstrapの結果を確認。失敗時は該当jobのerror行と前後だけ取得し、原因から最小修正。build/testの成功、JAR verificationと成果物、実機結果を区別する。public CIは移行元の証明のみ。4.0.0の探索pushではFULLの3ジョブをskip。固定候補で明示的FULLを実施し、各job成功、head_sha一致を要求。[LOCAL_DEVELOPMENT](LOCAL_DEVELOPMENT.md) の起動手順を参照。skip/ローカル合格は正式CIの代替でない。旧枝/PRの既存起動条件と全正式検査内容は維持。
 
 ## 5段階の検証
 1. 純単体：graph/axis/bind/identity、非対称・同名・補助・欠損/曖昧・無効入力、mapping/score、補完 bind不変、TRS/FK、clip key/time/interpolation、mesh weight/UV/geometry、予算超過pending。
@@ -86,3 +86,9 @@
 ### I1 統合研究・局所分割
 - 最終FULL [52429320408](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52429320408) 固定HEAD、Forge860/860・Neo835/835、SegmentGraphTest25/25、failure/error/skip0、Windows bootstrap成功・全3ジョブ成功。
 - Client 52429320389両成功・18行elapsed除き一致（132.18/118.25秒）。実入力180構成/loader、affine90 CPU、rotation10 CPU（guard左右×5）、900 finite sample評価、CE80 PENDING。2区間guard Bind/length最大4.44e-16、outside0、holdout面内最大.0849313 block。affine長さ変動.1056293、feature8反証、意味対応/全身/視覚/実再生/3動作未認定。詳細INTEGRATION.1。旧全身安全予算維持。
+
+
+## 環境非依存開発基盤（1da570de）
+- 探索・機構回帰・正式統合を実行頻度として分離し、上記5段階の正式合格条件は変更しない。[LOCAL_DEVELOPMENT](LOCAL_DEVELOPMENT.md) 参照。
+- ローカルreplayはClientから独立取得した有限raw sample/geometryの再計算。入力SHA/世代・source/target fingerprint・固定コード・dirty・調整/holdout・結果を記録し、native登録・補間・Provider・意味・再生・安全公開の証拠へ昇格しない。未取得/不正fixture失敗はPENDING。由来資産とローカルログは共有禁止。
+- 2026-12-29: Python unittest 4/4（Windows引数mock含む）、Java21 compiler -source/-target17で純core+SegmentDiagnostic+LocalReplayのcompile、独立合成roundtripと4拒否成功。JDK17/Gradle実列・Windows・実Client capture/replay未検証。Run 52432796125通常push skip確認。正式基準は a9bb73dc1a30bdcac7c89bbb4b87eb8138248f10 の既存FULL 52429320408 / Client 52429320389 のみ。
