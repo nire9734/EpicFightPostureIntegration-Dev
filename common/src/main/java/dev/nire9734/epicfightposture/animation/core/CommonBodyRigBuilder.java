@@ -15,6 +15,7 @@ import java.util.*;
 public final class CommonBodyRigBuilder {
     private CommonBodyRigBuilder() {}
     private static final double EPS = 1e-8;
+    private static final double ARTICULATION_THRESHOLD_DEG = 5.0;
     public static final String MOTION_ROOT_ID = "efpi:motion-root";
 
     public record ActionInput(String actionName, ModelSnapshot source, List<SegmentMotion.Sample> samples) {
@@ -197,6 +198,23 @@ public final class CommonBodyRigBuilder {
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
+    private static double angleDeg(AffineTransform a, AffineTransform b) {
+        double trace = a.columnX().dot(b.columnX()) + a.columnY().dot(b.columnY()) + a.columnZ().dot(b.columnZ());
+        return Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, (trace - 1.0) * 0.5))));
+    }
+
+    private static double maxRelativeAngleDeg(List<ActionInput> actions, Rig refRig, String parentId, String childId) {
+        double max = 0.0;
+        for (var a : actions) {
+            for (var s : a.samples()) {
+                var pRot = AffineBindMotion.factor(s.pose().model().get(parentId).multiply(refRig.inverseModelBind().get(parentId))).rotation().rotationMatrix();
+                var cRot = AffineBindMotion.factor(s.pose().model().get(childId).multiply(refRig.inverseModelBind().get(childId))).rotation().rotationMatrix();
+                max = Math.max(max, angleDeg(pRot, cRot));
+            }
+        }
+        return max;
+    }
+
     private static double rotDistance(AffineTransform a, AffineTransform b) {
         double dx = a.columnX().subtract(b.columnX()).length();
         double dy = a.columnY().subtract(b.columnY()).length();
@@ -343,28 +361,36 @@ public final class CommonBodyRigBuilder {
             String managementRoot = tr.parentFirst().get(0);
             String sourceMotionRoot = refRig.parentFirst().get(0);
 
-            // Map each matched target joint to its host-source joint (promoting 2-segment pairs only on elongated solids).
+            // Map each matched target joint to its source driver joint.
+            // First record initial matches so we never duplicate an already-mapped parent joint.
+            var initialSrcToTarget = new HashMap<String, String>();
+            for (var m : matchResult.matches()) {
+                initialSrcToTarget.put(m.sourceRoot(), m.targetJoint());
+            }
+
             var targetToProx = new LinkedHashMap<String, String>();
             var targetToDist = new LinkedHashMap<String, String>();
             var srcToTarget = new LinkedHashMap<String, String>();
             var hostOfNested = new LinkedHashMap<String, String>();
-            var partById = new LinkedHashMap<String, BodyRegionMatcher.TargetPart>();
             for (var tp : matchResult.targetParts()) {
-                partById.put(tp.jointId(), tp);
                 if (tp.kind() == BodyRegionMatcher.PartKind.NESTED_ACCESSORY && !tp.hostJointId().isEmpty()) {
                     hostOfNested.put(tp.jointId(), tp.hostJointId());
                 }
             }
+            // Promote (sourceParent, sourceChild) into a 2-segment articulated solid whenever the
+            // source parent is unmapped, non-root, skinned, and exhibits real relative bending motion
+            // across the supplied actions (generic motion-driven rule, not shape-only or anatomy-specific).
             for (var m : matchResult.matches()) {
                 String srcJoint = m.sourceRoot();
                 String par = refRig.byId().get(srcJoint).parentId().orElse("");
-                var tp = partById.get(m.targetJoint());
-                var sz = tp.max().subtract(tp.min());
-                double cross = Math.max(sz.x(), sz.z());
-                boolean elongated = cross > EPS && (sz.y() / cross) > 1.8;
-                if (elongated && !par.isEmpty() && hasDirectSkin(refMesh, par)
-                    && refRig.children().get(par).size() <= 3
-                    && refRig.byId().get(par).parentId().isPresent()) {
+                boolean eligibleParent = !par.isEmpty()
+                    && !par.equals(sourceMotionRoot)
+                    && !initialSrcToTarget.containsKey(par)
+                    && refRig.byId().get(par).parentId().isPresent()
+                    && hasDirectSkin(refMesh, par)
+                    && refRig.children().get(par).size() <= 3;
+                double relAngle = eligibleParent ? maxRelativeAngleDeg(actions, refRig, par, srcJoint) : 0.0;
+                if (eligibleParent && relAngle > ARTICULATION_THRESHOLD_DEG) {
                     targetToProx.put(m.targetJoint(), par);
                     targetToDist.put(m.targetJoint(), srcJoint);
                     srcToTarget.put(par, m.targetJoint());
@@ -382,6 +408,17 @@ public final class CommonBodyRigBuilder {
                     tp.min().x(), tp.min().y(), tp.min().z(),
                     tp.max().x(), tp.max().y(), tp.max().z()
                 });
+            }
+
+            // Pre-assign virtual distal hinge joint IDs so child regions (e.g. head/arms branching from
+            // upper chest ef:8) attach directly to the exact upper/distal segment in the reconstructed tree.
+            var virtualDistId = new LinkedHashMap<String, String>();
+            for (var entry : targetToDist.entrySet()) {
+                String tJoint = entry.getKey();
+                String sDist = entry.getValue();
+                String vid = "efpi:common-hinge/" + tJoint;
+                virtualDistId.put(tJoint, vid);
+                srcToTarget.put(sDist, vid);
             }
 
             // Reconstruct generic kinematic parent pointers purely from the source rig's tree:
@@ -418,12 +455,28 @@ public final class CommonBodyRigBuilder {
                 }
             }
 
-            // Build single shared Rig preserving EVERY original joint's exact modelBind transform.
+            // Place MOTION_ROOT_ID and all virtual articulation hinge global binds BEFORE computing localBinds.
             var modelBinds = new LinkedHashMap<String, AffineTransform>(tr.modelBind());
-            // Place MOTION_ROOT_ID at source motion root's bind pivot (pure translation, identity basis), under managementRoot.
             Vec3 srcRootPos = refRig.modelBind().get(sourceMotionRoot).translation();
             var motionRootGlobal = AffineTransform.translation(srcRootPos);
             modelBinds.put(MOTION_ROOT_ID, motionRootGlobal);
+
+            var distJointSpecs = new LinkedHashMap<String, Rig.Joint>();
+            int virtualCount = 1; // includes MOTION_ROOT_ID
+            for (var entry : targetToDist.entrySet()) {
+                String tJoint = entry.getKey();
+                String sDist = entry.getValue();
+                String vid = virtualDistId.get(tJoint);
+                double[] b = partBoxes.get(tJoint);
+                Vec3 pivot = new Vec3(0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5]));
+                var rMat = AffineBindMotion.factor(refRig.modelBind().get(sDist)).rotation().rotationMatrix();
+                var vGlobal = AffineTransform.fromColumns(rMat.columnX(), rMat.columnY(), rMat.columnZ(), pivot);
+                var vLocal = modelBinds.get(tJoint).inverse().multiply(vGlobal);
+                distJointSpecs.put(vid, new Rig.Joint(vid, "", Optional.of(tJoint), Rig.Role.JOINT, vLocal,
+                    Evidence.Observation.present(vLocal.translation(), ev), ev));
+                modelBinds.put(vid, vGlobal);
+                virtualCount++;
+            }
 
             var joints = new ArrayList<Rig.Joint>();
             var mgmtGlobal = modelBinds.get(managementRoot);
@@ -445,27 +498,32 @@ public final class CommonBodyRigBuilder {
                     Evidence.Observation.present(localBind.translation(), ev), j.evidence()));
             }
 
-            // Add one virtual distal hinge joint per elongated 2-segment limb.
-            var virtualDistId = new LinkedHashMap<String, String>();
-            int virtualCount = 1; // includes MOTION_ROOT_ID
-            for (var entry : targetToDist.entrySet()) {
-                String tJoint = entry.getKey();
-                String sDist = entry.getValue();
-                double[] b = partBoxes.get(tJoint);
-                Vec3 pivot = new Vec3(0.5 * (b[0] + b[3]), 0.5 * (b[1] + b[4]), 0.5 * (b[2] + b[5]));
-                var rMat = AffineBindMotion.factor(refRig.modelBind().get(sDist)).rotation().rotationMatrix();
-                var vGlobal = AffineTransform.fromColumns(rMat.columnX(), rMat.columnY(), rMat.columnZ(), pivot);
-                var vLocal = modelBinds.get(tJoint).inverse().multiply(vGlobal);
-                String vid = "efpi:common-hinge/" + tJoint;
-                joints.add(new Rig.Joint(vid, "", Optional.of(tJoint), Rig.Role.JOINT, vLocal,
-                    Evidence.Observation.present(vLocal.translation(), ev), ev));
-                modelBinds.put(vid, vGlobal);
-                virtualDistId.put(tJoint, vid);
-                virtualCount++;
+            // Order all joints parent-first so Rig validates cleanly.
+            var orderedJoints = new ArrayList<Rig.Joint>();
+            var addedIds = new HashSet<String>();
+            var pendingJoints = new LinkedHashMap<String, Rig.Joint>();
+            for (var j : joints) pendingJoints.put(j.id(), j);
+            pendingJoints.putAll(distJointSpecs);
+            while (!pendingJoints.isEmpty()) {
+                boolean progressed = false;
+                var it = pendingJoints.entrySet().iterator();
+                while (it.hasNext()) {
+                    var j = it.next().getValue();
+                    if (j.parentId().isEmpty() || addedIds.contains(j.parentId().get())) {
+                        orderedJoints.add(j);
+                        addedIds.add(j.id());
+                        it.remove();
+                        progressed = true;
+                    }
+                }
+                if (!progressed) {
+                    return new RebuiltArtifact(pending("cycle in reconstructed joint hierarchy"), null, null, "", "", Map.of(), Map.of(), Map.of());
+                }
             }
-            var commonRig = new Rig(joints);
+            var commonRig = new Rig(orderedJoints);
 
-            // Build single shared Mesh with watertight capped socket overlap on every articulated limb.
+            // Build single shared Mesh with watertight capped socket overlap on every articulated segment.
+            // Determine proximal/distal vertical half automatically from source bind direction (dirY >= 0: prox=lower, dist=upper).
             var newVs = new ArrayList<Mesh.Vertex>();
             var newFs = new ArrayList<Mesh.Face>();
             int[] attrCounts = new int[3];
@@ -475,13 +533,19 @@ public final class CommonBodyRigBuilder {
             for (var entry : virtualDistId.entrySet()) {
                 String tJoint = entry.getKey();
                 String vid = entry.getValue();
+                String sProx = targetToProx.get(tJoint);
+                String sDist = targetToDist.get(tJoint);
+                double dirY = refRig.modelBind().get(sDist).translation().y() - refRig.modelBind().get(sProx).translation().y();
+                boolean distAbove = dirY >= 0.0;
                 double[] b = partBoxes.get(tJoint);
                 double halfW = 0.5 * Math.max(b[3] - b[0], b[5] - b[2]);
                 double cutY = 0.5 * (b[1] + b[4]);
                 double subLen = b[4] - cutY;
                 double delta = Math.min(halfW, 0.5 * subLen);
-                double[] proxBox = {b[0], cutY - delta, b[2], b[3], b[4], b[5]};
-                double[] distBox = {b[0], b[1], b[2], b[3], cutY + delta, b[5]};
+                double[] lowerBox = {b[0], b[1], b[2], b[3], cutY + delta, b[5]};
+                double[] upperBox = {b[0], cutY - delta, b[2], b[3], b[4], b[5]};
+                double[] proxBox = distAbove ? lowerBox : upperBox;
+                double[] distBox = distAbove ? upperBox : lowerBox;
                 newFs.addAll(buildBoxFaces(proxBox, tJoint, tJoint, tm, newVs, ev, attrCounts));
                 newFs.addAll(buildBoxFaces(distBox, vid, tJoint, tm, newVs, ev, attrCounts));
                 emittedTargets.add(tJoint);
@@ -568,16 +632,22 @@ public final class CommonBodyRigBuilder {
                         maxDisp = Math.max(maxDisp, deformed.vertices().get(i).position().subtract(newVs.get(i).position()).length());
                     }
 
-                    // Socket hinge gap check.
+                    // Socket hinge gap check (respects source bind direction dirY for torso vs limbs).
                     for (var entry : virtualDistId.entrySet()) {
                         String tJoint = entry.getKey();
                         String vid = entry.getValue();
+                        String sProx = targetToProx.get(tJoint);
+                        String sDist = targetToDist.get(tJoint);
+                        boolean distAbove = (refRig.modelBind().get(sDist).translation().y()
+                            - refRig.modelBind().get(sProx).translation().y()) >= 0.0;
                         double[] b = partBoxes.get(tJoint);
                         double halfW = 0.5 * Math.max(b[3] - b[0], b[5] - b[2]);
                         double cutY = 0.5 * (b[1] + b[4]);
                         double subLen = b[4] - cutY;
                         double delta = Math.min(halfW, 0.5 * subLen);
-                        double[] pBox = {b[0], cutY - delta, b[2], b[3], b[4], b[5]};
+                        double[] pBox = distAbove
+                            ? new double[]{b[0], b[1], b[2], b[3], cutY + delta, b[5]}
+                            : new double[]{b[0], cutY - delta, b[2], b[3], b[4], b[5]};
                         Vec3 center = new Vec3(0.5 * (b[0] + b[3]), cutY, 0.5 * (b[2] + b[5]));
                         var pRot = AffineBindMotion.factor(model.get(tJoint).multiply(commonRig.inverseModelBind().get(tJoint))).rotation().rotationMatrix();
                         var dRot = AffineBindMotion.factor(model.get(vid).multiply(commonRig.inverseModelBind().get(vid))).rotation().rotationMatrix();
