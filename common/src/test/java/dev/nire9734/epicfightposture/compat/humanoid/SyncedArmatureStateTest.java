@@ -39,7 +39,8 @@ class SyncedArmatureStateTest {
         assertEquals(gen1, deferred.generation());
         assertTrue(state.hasPendingUpdate(boss));
         assertFalse(state.isFollowEligible(boss));
-        assertEquals(SyncedArmatureState.EntityRole.DEFERRED, state.entityRole(boss, gen1));
+        assertEquals(SyncedArmatureState.EntityRole.DEFERRED,
+                state.evaluateFollow(boss, true, true, true).role());
 
         // Processor must NOT short-circuit while deferred update is pending.
         RendererDiscoveryStore.bootstrap("srv-m24", configDir);
@@ -93,9 +94,11 @@ class SyncedArmatureStateTest {
         long gen2 = state.generation(boss);
         assertTrue(gen2 > gen1);
 
-        // Distinguish pre-update entity from newly spawned entity.
-        assertEquals(SyncedArmatureState.EntityRole.EXISTING, state.entityRole(boss, gen1));
-        assertEquals(SyncedArmatureState.EntityRole.NEW_SPAWN, state.entityRole(boss, gen2));
+        // Distinguish stale pre-update live rig from matching newly spawned live rig.
+        assertEquals(SyncedArmatureState.EntityRole.STALE_EXISTING,
+                state.evaluateFollow(boss, true, true, false).role());
+        assertEquals(SyncedArmatureState.EntityRole.CURRENT_MATCH,
+                state.evaluateFollow(boss, true, true, true).role());
     }
 
     @Test

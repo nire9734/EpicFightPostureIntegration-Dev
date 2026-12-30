@@ -77,6 +77,7 @@ public final class CommonEvents {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onGuardBreakSoundTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.END) {
+            dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat.setLocalServerRunning(true);
             HookGuard.run("guard break sound flush", () -> GuardBreakSounds.flush(
                     event.getServer()));
             HookGuard.run("deferred synced armature retry", () ->
@@ -102,6 +103,7 @@ public final class CommonEvents {
 
     @SubscribeEvent
     public static void onGuardBreakSoundStop(ServerStoppedEvent event) {
+        dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat.setLocalServerRunning(false);
         GuardBreakSounds.clear(event.getServer());
         dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.clearAll();
     }

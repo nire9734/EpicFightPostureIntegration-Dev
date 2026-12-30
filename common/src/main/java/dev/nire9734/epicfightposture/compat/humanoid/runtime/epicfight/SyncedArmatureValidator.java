@@ -210,6 +210,46 @@ public final class SyncedArmatureValidator {
     }
 
     /**
+     * Checks whether two live Armatures match in joint count, hierarchy, and
+     * model-space bind pivot positions within {@code tolerance} (M-29).
+     */
+    public static float maxBindJointDelta(Armature actualArm, Armature expectedArm) {
+        if (actualArm == null || actualArm.rootJoint == null
+                || expectedArm == null || expectedArm.rootJoint == null) {
+            return Float.POSITIVE_INFINITY;
+        }
+        try {
+            if (actualArm.getJointNumber() != expectedArm.getJointNumber()) {
+                return Float.POSITIVE_INFINITY;
+            }
+            LiveArmatureSignature sigA = describeLiveArmature(actualArm);
+            LiveArmatureSignature sigB = describeLiveArmature(expectedArm);
+            if (!sigA.finite() || !sigB.finite() || !sigA.hierarchyHash().equals(sigB.hierarchyHash())) {
+                return Float.POSITIVE_INFINITY;
+            }
+            Map<String, SkeletonVec3> actual = new HashMap<>();
+            Map<String, SkeletonVec3> expected = new HashMap<>();
+            collectBindPositions(actualArm.rootJoint, new OpenMatrix4f(),
+                    Collections.newSetFromMap(new IdentityHashMap<>()), actual);
+            collectBindPositions(expectedArm.rootJoint, new OpenMatrix4f(),
+                    Collections.newSetFromMap(new IdentityHashMap<>()), expected);
+            if (actual.size() != expected.size()) {
+                return Float.POSITIVE_INFINITY;
+            }
+            float maxDelta = 0.0F;
+            for (Map.Entry<String, SkeletonVec3> entry : expected.entrySet()) {
+                float delta = jointDelta(actual, entry.getKey(), entry.getValue());
+                if (delta > maxDelta) {
+                    maxDelta = delta;
+                }
+            }
+            return maxDelta;
+        } catch (RuntimeException | LinkageError failure) {
+            return Float.POSITIVE_INFINITY;
+        }
+    }
+
+    /**
      * Checks whether a live patch's Armature model-space bind pivots actually
      * match the consensus {@link HumanoidJointPositions} within {@code tolerance}.
      */

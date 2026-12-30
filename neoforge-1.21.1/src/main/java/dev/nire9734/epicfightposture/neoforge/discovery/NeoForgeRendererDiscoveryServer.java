@@ -196,9 +196,15 @@ public final class NeoForgeRendererDiscoveryServer {
     // between durable removal and cancellation.
     private static synchronized RendererDiscoveryReportProcessor.Revoked revokeReport(
             String key, net.minecraft.server.MinecraftServer server) {
-        return RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
+        Set<ResourceLocation> previousExtended = RendererDiscoveryStore.pendingTargets().extendedHumanoid();
+        var result = RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
                 (id, kind) -> NeoForgeAutoCompatibility.registerTrustedDedicatedTarget(server, id, kind),
                 affected -> NeoForgeExistingPatchRefresh.refresh(server, affected));
+        if (result.status() == RendererDiscoveryStore.Revocation.REMOVED) {
+            NeoForgeAutoCompatibility.reconcileWithdrawnArmatures(
+                    server, previousExtended, RendererDiscoveryStore.pendingTargets().extendedHumanoid());
+        }
+        return result;
     }
 
     private static void onRegisterCommands(RegisterCommandsEvent event) {

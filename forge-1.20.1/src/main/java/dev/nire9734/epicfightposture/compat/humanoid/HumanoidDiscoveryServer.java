@@ -202,9 +202,15 @@ public final class HumanoidDiscoveryServer {
     // between durable removal and cancellation.
     private static synchronized RendererDiscoveryReportProcessor.Revoked revokeReport(
             String key, net.minecraft.server.MinecraftServer server) {
-        return RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
+        Set<ResourceLocation> previousExtended = RendererDiscoveryStore.pendingTargets().extendedHumanoid();
+        var result = RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
                 (id, kind) -> VanillaHumanoidCompat.registerTrustedDedicatedTarget(server, id, kind),
                 affected -> ForgeExistingPatchRefresh.refresh(server, affected));
+        if (result.status() == RendererDiscoveryStore.Revocation.REMOVED) {
+            VanillaHumanoidCompat.reconcileWithdrawnArmatures(
+                    server, previousExtended, RendererDiscoveryStore.pendingTargets().extendedHumanoid());
+        }
+        return result;
     }
 
     @SubscribeEvent

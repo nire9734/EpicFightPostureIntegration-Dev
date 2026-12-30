@@ -65,6 +65,7 @@ public final class NeoForgePostureServerEvents {
         NeoForge.EVENT_BUS.addListener(EntityTickEvent.Post.class,
                 event -> HookGuard.run("tick", () -> onTick(event)));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> {
+            dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility.setLocalServerRunning(true);
             HookGuard.run("guard break sound flush", () -> GuardBreakSounds.flush(
                     event.getServer()));
             HookGuard.run("neoforge deferred synced armature retry", () ->
@@ -80,6 +81,7 @@ public final class NeoForgePostureServerEvents {
             }
         });
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, event -> {
+            dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility.setLocalServerRunning(false);
             GuardBreakSounds.clear(event.getServer());
             dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.clearAll();
         });

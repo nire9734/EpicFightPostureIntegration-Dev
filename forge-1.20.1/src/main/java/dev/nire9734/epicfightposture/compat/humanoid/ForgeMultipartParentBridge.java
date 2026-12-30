@@ -51,7 +51,6 @@ public final class ForgeMultipartParentBridge {
     public static final String DIAGNOSTIC_FOLLOW_PROPERTY = "efpi.diagnosticMultipartFollow";
 
     private static final MultipartRuntimeController CONTROLLER = new MultipartRuntimeController();
-    private static final Map<Object, Long> PATCH_ARMATURE_GEN = new java.util.WeakHashMap<>();
 
     private record EvalOutcome(
             MultipartParentPolicy.EligibilityDecision decision,
@@ -316,38 +315,23 @@ public final class ForgeMultipartParentBridge {
             CONTROLLER.clearFollow(key);
             return;
         }
-        // M-25: never continue Part-following against a conflicted, invalid, or combat-deferred skeleton.
-        if (!clientSide && !VanillaHumanoidCompat.isSkeletonFollowEligible(mob.getType())) {
+        Armature arm = patch.getArmature();
+        // M-25 / M-28 / M-29: single unified follow-eligibility evaluation for both Server and Client.
+        // Compares the actual live patch Armature directly against the authoritative rig (synced or canonical).
+        var followDecision = VanillaHumanoidCompat.evaluateFollowEligibility(mob.getType(), arm, clientSide);
+        if (!followDecision.allowed()) {
             CONTROLLER.clearFollow(key);
-            if (PatchAdmissionDiagnostics.first("multipart-follow-ineligible " + key.parentUuid()
-                    + " " + VanillaHumanoidCompat.armatureStateEntry(mob.getType()))) {
+            if (PatchAdmissionDiagnostics.first("multipart-follow-ineligible " + clientSide + " "
+                    + key.parentUuid() + " " + followDecision.reason())) {
                 var entry = VanillaHumanoidCompat.armatureStateEntry(mob.getType());
-                LOGGER.warn("EFPI MULTIPART FOLLOW PAUSED side=SERVER type={} uuid={} status={} requestedHash={} appliedHash={}",
-                        mob.getType(), key.parentUuid(),
-                        entry == null ? "UNKNOWN" : entry.status(),
-                        entry == null ? "unknown" : entry.requestedHash(),
-                        entry == null ? "unknown" : entry.appliedHash());
+                LOGGER.warn("EFPI MULTIPART FOLLOW PAUSED side={} type={} uuid={} role={} reason={} status={} requestedHash={} appliedHash={}",
+                        clientSide ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
+                        followDecision.role(), followDecision.reason(),
+                        entry == null ? "NONE" : entry.status(),
+                        entry == null ? "canonical" : entry.requestedHash(),
+                        entry == null ? "canonical" : entry.appliedHash());
             }
             return;
-        }
-        Armature arm = patch.getArmature();
-        // M-27: record generation at first observation of this patch instance and reject stale live rigs.
-        long currentGen = VanillaHumanoidCompat.armatureGeneration(mob.getType());
-        long patchRecordedGen;
-        synchronized (PATCH_ARMATURE_GEN) {
-            patchRecordedGen = PATCH_ARMATURE_GEN.computeIfAbsent(patch, unused -> currentGen);
-        }
-        var stateEntryCheck = VanillaHumanoidCompat.armatureStateEntry(mob.getType());
-        if (!clientSide && stateEntryCheck != null && stateEntryCheck.isSyncedApplied() && arm != null) {
-            float liveDelta = SyncedArmatureValidator.maxBindJointDelta(arm, stateEntryCheck.appliedPositions());
-            if (!Float.isFinite(liveDelta) || liveDelta > dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions.MATCH_EPSILON) {
-                CONTROLLER.clearFollow(key);
-                if (PatchAdmissionDiagnostics.first("multipart-follow-stale " + key.parentUuid() + " " + currentGen)) {
-                    LOGGER.warn("EFPI MULTIPART FOLLOW PAUSED side=SERVER type={} uuid={} reason=STALE_ENTITY_ARMATURE liveBindDelta={} patchGen={} currentGen={}",
-                            mob.getType(), key.parentUuid(), liveDelta, patchRecordedGen, currentGen);
-                }
-                return;
-            }
         }
         PartEntity<?>[] rawParts = mob.getParts();
         if (arm == null || rawParts == null || rawParts.length == 0) {
@@ -412,7 +396,7 @@ public final class ForgeMultipartParentBridge {
         if (outcome.boundNow() && outcome.binding() != null && CONTROLLER.shouldLogBound(key)) {
             var liveSig = SyncedArmatureValidator.describeLiveArmature(arm);
             var stateEntry = VanillaHumanoidCompat.armatureStateEntry(mob.getType());
-            var role = VanillaHumanoidCompat.armatureEntityRole(mob.getType(), patchRecordedGen);
+            var role = followDecision.role();
             String liveBindDelta = "n/a";
             if (stateEntry != null && stateEntry.appliedPositions() != null) {
                 float delta = SyncedArmatureValidator.maxBindJointDelta(arm, stateEntry.appliedPositions());

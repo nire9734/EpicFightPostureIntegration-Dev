@@ -9,14 +9,22 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Tracks the separation between requested, validated, and actually applied
- * synced humanoid armatures (M-24 / M-25 / M-27).
+ * Unified state machine for synced humanoid armatures across request,
+ * validation, application, revocation, and Part-follow eligibility (M-24–M-29).
  *
- * <p>A combat-deferred update is NEVER recorded as applied success. While an
- * entity type is in {@link Status#DEFERRED_IN_COMBAT},
- * {@link Status#WITHHELD_CONFLICT}, or {@link Status#REJECTED_INVALID},
- * part-following is disqualified (fail-closed) without forcibly mutating an
- * active entity's live armature mid-combat.</p>
+ * <p>Key invariants:
+ * <ul>
+ *   <li>Deferred combat updates never record as applied success and always keep
+ *       a pending retry marker until actually resolved.</li>
+ *   <li>Conflict, invalid, withdrawn-deferred, and update-deferred states all
+ *       disqualify Part-following immediately without mutating a live combat rig.</li>
+ *   <li>Freshness is never inferred from first-observation timing of a patch.
+ *       Callers must compare the actual live {@code patch.getArmature()} against
+ *       either {@code appliedPositions} (when {@link Status#APPLIED}) or the
+ *       canonical BIPED armature (when {@link Status#CANONICAL}).</li>
+ *   <li>Remote clients without authoritative server state surface
+ *       {@link EntityRole#UNVERIFIED_REMOTE} rather than claiming parity.</li>
+ * </ul></p>
  */
 public final class SyncedArmatureState {
     public enum Status {
@@ -33,12 +41,24 @@ public final class SyncedArmatureState {
     }
 
     public enum EntityRole {
-        /** Patch was attached with an older generation before the latest applied update. */
-        EXISTING,
-        /** Type currently has an unapplied update deferred due to active combat. */
+        /** Live patch Armature matches the currently applied authoritative rig. */
+        CURRENT_MATCH,
+        /** Type has an unapplied update deferred due to active combat. */
         DEFERRED,
-        /** Patch was attached with the current applied armature generation. */
-        NEW_SPAWN
+        /** Live patch Armature does not match the currently applied rig (stale/reloaded/pre-update). */
+        STALE_EXISTING,
+        /** Type is withheld due to conflicting or missing OP skeleton reports. */
+        CONFLICT_WITHHELD,
+        /** Type's skeleton failed structural, dimension, or armature validation. */
+        INVALID_REJECTED,
+        /** Remote client has not yet received authoritative server armature state. */
+        UNVERIFIED_REMOTE
+    }
+
+    public record FollowDecision(
+            boolean allowed,
+            EntityRole role,
+            String reason) {
     }
 
     public record Entry(
@@ -59,13 +79,17 @@ public final class SyncedArmatureState {
         public boolean isSyncedApplied() {
             return status == Status.APPLIED && appliedPositions != null;
         }
+
+        public boolean isCanonicalApplied() {
+            return status == Status.CANONICAL && appliedPositions == null;
+        }
     }
 
     private final Map<ResourceLocation, Entry> entries = new HashMap<>();
     private final Set<ResourceLocation> pendingUpdates = new HashSet<>();
     private long nextGeneration = 1L;
 
-    /** Records an actual installation of a validated synced armature or canonical fallback. */
+    /** Records an actual confirmed installation of a validated synced armature or canonical fallback. */
     public synchronized Entry recordApplied(
             ResourceLocation id,
             String requestedHash,
@@ -73,11 +97,11 @@ public final class SyncedArmatureState {
         Objects.requireNonNull(id, "id");
         Entry prev = entries.get(id);
         String newAppliedHash = appliedPositions == null ? "canonical" : appliedPositions.canonicalHash();
+        Status status = appliedPositions == null ? Status.CANONICAL : Status.APPLIED;
         long gen = (prev != null && Objects.equals(prev.appliedHash(), newAppliedHash)
-                && prev.status() == (appliedPositions == null ? Status.CANONICAL : Status.APPLIED))
+                && prev.status() == status)
                 ? prev.generation()
                 : nextGeneration++;
-        Status status = appliedPositions == null ? Status.CANONICAL : Status.APPLIED;
         Entry next = new Entry(
                 requestedHash == null ? newAppliedHash : requestedHash,
                 newAppliedHash,
@@ -167,6 +191,51 @@ public final class SyncedArmatureState {
         return next;
     }
 
+    /**
+     * Single shared follow-eligibility evaluator used by both Server and Client
+     * (M-25 / M-28 / M-29). Never relies on first-observation timing of a patch.
+     *
+     * @param hasAuthoritativeState true on server / integrated client, false on remote dedicated client
+     * @param liveRigValid true when live {@code patch.getArmature()} is non-null, finite, and structurally valid
+     * @param matchesExpectedRig true when live {@code patch.getArmature()} matches the currently applied rig
+     *                           (synced positions for {@link Status#APPLIED}, or canonical BIPED for {@link Status#CANONICAL})
+     */
+    public synchronized FollowDecision evaluateFollow(
+            ResourceLocation id,
+            boolean hasAuthoritativeState,
+            boolean liveRigValid,
+            boolean matchesExpectedRig) {
+        if (!liveRigValid) {
+            return new FollowDecision(false, EntityRole.STALE_EXISTING, "INVALID_LIVE_ARMATURE");
+        }
+        if (!hasAuthoritativeState) {
+            // Remote dedicated client has not received authoritative server armature state yet.
+            return new FollowDecision(true, EntityRole.UNVERIFIED_REMOTE, "NO_SERVER_STATE_SYNC");
+        }
+        Entry e = id == null ? null : entries.get(id);
+        if (e != null) {
+            switch (e.status()) {
+                case DEFERRED_IN_COMBAT -> {
+                    return new FollowDecision(false, EntityRole.DEFERRED, "DEFERRED_IN_COMBAT:" + e.detail());
+                }
+                case WITHHELD_CONFLICT -> {
+                    return new FollowDecision(false, EntityRole.CONFLICT_WITHHELD, "WITHHELD_CONFLICT:" + e.detail());
+                }
+                case REJECTED_INVALID -> {
+                    return new FollowDecision(false, EntityRole.INVALID_REJECTED, "REJECTED_INVALID:" + e.detail());
+                }
+                case APPLIED, CANONICAL -> {
+                    // Fall through to live rig freshness check below.
+                }
+            }
+        }
+        if (!matchesExpectedRig) {
+            return new FollowDecision(false, EntityRole.STALE_EXISTING, "STALE_ENTITY_ARMATURE");
+        }
+        return new FollowDecision(true, EntityRole.CURRENT_MATCH,
+                e != null && e.isSyncedApplied() ? "SYNCED_MATCH" : "CANONICAL_MATCH");
+    }
+
     public synchronized Entry entry(ResourceLocation id) {
         return id == null ? null : entries.get(id);
     }
@@ -206,14 +275,6 @@ public final class SyncedArmatureState {
     public synchronized long generation(ResourceLocation id) {
         Entry e = id == null ? null : entries.get(id);
         return e == null ? 0L : e.generation();
-    }
-
-    public synchronized EntityRole entityRole(ResourceLocation id, long patchGeneration) {
-        if (hasPendingUpdate(id)) {
-            return EntityRole.DEFERRED;
-        }
-        long current = generation(id);
-        return patchGeneration == current ? EntityRole.NEW_SPAWN : EntityRole.EXISTING;
     }
 
     public synchronized void clear(ResourceLocation id) {
