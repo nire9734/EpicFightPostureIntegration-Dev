@@ -20,7 +20,10 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.slf4j.Logger;
+import yesman.epicfight.gameasset.Armatures;
+import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.SyncedArmatureValidator;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -106,7 +109,8 @@ public final class HumanoidDiscoveryServer {
         }
         RendererDiscoveryUpload.Result<ResourceLocation> upload = UPLOADS.accept(
                 sender.getUUID(), nonce, environmentFingerprint, chunk.index(), chunk.count(),
-                chunk.inspected(), chunk.vanillaHumanoid(), chunk.extendedHumanoid(), chunk.vanillaSpider());
+                chunk.inspected(), chunk.vanillaHumanoid(), chunk.extendedHumanoid(), chunk.vanillaSpider(),
+                chunk.formatVersion(), chunk.skeletons());
         if (upload.status() == RendererDiscoveryUpload.Status.INCOMPLETE) {
             return;
         }
@@ -119,7 +123,7 @@ public final class HumanoidDiscoveryServer {
         }
         RendererDiscoveryUpload.Report<ResourceLocation> report = upload.report();
         processReport(sender, report.fingerprint(), report.inspected(), report.vanillaHumanoid(),
-                report.extendedHumanoid(), report.vanillaSpider());
+                report.extendedHumanoid(), report.vanillaSpider(), report.skeletons());
     }
 
     private static void processReport(
@@ -128,16 +132,31 @@ public final class HumanoidDiscoveryServer {
             Set<ResourceLocation> inspected,
             Set<ResourceLocation> vanillaHumanoid,
             Set<ResourceLocation> extendedHumanoid,
-            Set<ResourceLocation> vanillaSpider) {
+            Set<ResourceLocation> vanillaSpider,
+            Map<ResourceLocation, HumanoidJointPositions> skeletons) {
 
         RendererDiscoveryReportProcessor.Outcome outcome = RendererDiscoveryReportProcessor.process(
                 sender.getUUID(), environmentFingerprint, inspected,
                 vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                skeletons,
+                id -> {
+                    EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(id);
+                    if (type == null) return null;
+                    var dims = type.getDimensions();
+                    return new float[]{dims.width, dims.height};
+                },
+                (id, pos) -> {
+                    var built = SyncedArmatureValidator.buildAndValidate(id, pos, Armatures.BIPED.get());
+                    if (!built.valid()) {
+                        LOGGER.warn("EFPI rejected synced armature build for {}: {}", id, built.error());
+                    }
+                    return built.valid();
+                },
                 id -> {
                     EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(id);
                     return type != null && type != EntityType.PLAYER;
                 },
-                VanillaHumanoidCompat::registerTrustedDedicatedTarget,
+                (id, kind) -> VanillaHumanoidCompat.registerTrustedDedicatedTarget(sender.getServer(), id, kind),
                 affected -> ForgeExistingPatchRefresh.refresh(sender.getServer(), affected));
         RendererDiscoveryShared.ValidationError error = outcome.validationError();
         if (error != RendererDiscoveryShared.ValidationError.NONE) {
@@ -172,7 +191,8 @@ public final class HumanoidDiscoveryServer {
     private static synchronized RendererDiscoveryReportProcessor.Revoked revokeReport(
             String key, net.minecraft.server.MinecraftServer server) {
         return RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
-                VanillaHumanoidCompat::registerTrustedDedicatedTarget, affected -> ForgeExistingPatchRefresh.refresh(server, affected));
+                (id, kind) -> VanillaHumanoidCompat.registerTrustedDedicatedTarget(server, id, kind),
+                affected -> ForgeExistingPatchRefresh.refresh(server, affected));
     }
 
     @SubscribeEvent

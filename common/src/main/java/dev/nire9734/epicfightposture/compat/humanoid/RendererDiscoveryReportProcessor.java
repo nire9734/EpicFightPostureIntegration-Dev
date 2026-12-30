@@ -20,6 +20,7 @@ public final class RendererDiscoveryReportProcessor {
     /** Reset on server/bootstrap registry rebuild. Never carry registration assurances across worlds. */
     private static final AtomicLong registryGeneration = new AtomicLong();
     private static RendererDiscoveryStore.ActiveTargets lastVerified;
+    private static Map<ResourceLocation, HumanoidJointPositions> lastVerifiedSkeletons = Map.of();
     private static boolean retryRequired;
     private static int lastReady;
     private static long lastBootstrapGeneration = -1;
@@ -32,6 +33,7 @@ public final class RendererDiscoveryReportProcessor {
 
     private static void forgetLastSuccess() {
         lastVerified = null;
+        lastVerifiedSkeletons = Map.of();
         retryRequired = false;
         lastReady = 0;
     }
@@ -72,6 +74,28 @@ public final class RendererDiscoveryReportProcessor {
             Predicate<ResourceLocation> validEntity,
             BiPredicate<ResourceLocation, RendererDiscoveryRuntime.Kind> register,
             Function<Set<ResourceLocation>, RendererDiscoveryRuntime.LiveRefresh> refreshLoadedMobs) {
+        return process(operator, fingerprint, inspected, vanilla, extended, spider,
+                Map.of(), id -> null, (id, pos) -> false,
+                validEntity, register, refreshLoadedMobs);
+    }
+
+    /**
+     * Full authenticated ingestion including optional 17-joint canonical bind-model
+     * coordinates validated against server EntityType dimensions and armature build.
+     */
+    public static synchronized Outcome process(
+            UUID operator,
+            String fingerprint,
+            Set<ResourceLocation> inspected,
+            Set<ResourceLocation> vanilla,
+            Set<ResourceLocation> extended,
+            Set<ResourceLocation> spider,
+            Map<ResourceLocation, HumanoidJointPositions> skeletons,
+            Function<ResourceLocation, float[]> entityDimensions,
+            BiPredicate<ResourceLocation, HumanoidJointPositions> validateArmature,
+            Predicate<ResourceLocation> validEntity,
+            BiPredicate<ResourceLocation, RendererDiscoveryRuntime.Kind> register,
+            Function<Set<ResourceLocation>, RendererDiscoveryRuntime.LiveRefresh> refreshLoadedMobs) {
         long bootstrapGeneration = RendererDiscoveryStore.bootstrapGeneration();
         long currentRegistryGeneration = registryGeneration.get();
         if (lastBootstrapGeneration != bootstrapGeneration
@@ -94,21 +118,69 @@ public final class RendererDiscoveryReportProcessor {
         Set<ResourceLocation> validExtended = validSubset(extended, validInspected);
         Set<ResourceLocation> validSpider = validSubset(spider, validInspected);
 
+        Map<ResourceLocation, HumanoidJointPositions> validSkeletons = new java.util.HashMap<>();
+        if (skeletons != null && !skeletons.isEmpty()) {
+            if (skeletons.size() > RendererDiscoveryUpload.MAX_SKELETONS_PER_REPORT) {
+                LOGGER.warn("EFPI rejected renderer discovery report: too many skeleton entries ({})",
+                        skeletons.size());
+                return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+            }
+            for (Map.Entry<ResourceLocation, HumanoidJointPositions> entry : skeletons.entrySet()) {
+                ResourceLocation id = entry.getKey();
+                HumanoidJointPositions pos = entry.getValue();
+                if (id == null || pos == null) {
+                    LOGGER.warn("EFPI rejected renderer discovery report: null skeleton entry");
+                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                }
+                if (!extended.contains(id)) {
+                    LOGGER.warn("EFPI rejected renderer discovery report: skeleton {} is not in extendedHumanoid", id);
+                    return new Outcome(RendererDiscoveryShared.ValidationError.INCONSISTENT, null, null, null, null);
+                }
+                if (!validExtended.contains(id)) {
+                    continue;
+                }
+                float[] dims = entityDimensions == null ? null : entityDimensions.apply(id);
+                if (dims == null || dims.length != 2) {
+                    LOGGER.warn("EFPI rejected renderer discovery skeleton for {}: missing server dimensions", id);
+                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                }
+                String dimError = pos.validateForEntity(dims[0], dims[1]);
+                if (dimError != null) {
+                    LOGGER.warn("EFPI rejected renderer discovery skeleton for {}: {}", id, dimError);
+                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                }
+                if (validateArmature == null || !validateArmature.test(id, pos)) {
+                    LOGGER.warn("EFPI rejected renderer discovery skeleton for {}: server armature validation failed", id);
+                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                }
+                validSkeletons.put(id, pos);
+            }
+        }
+
         RendererDiscoveryStore.ActiveTargets previous = RendererDiscoveryStore.pendingTargets();
+        Map<ResourceLocation, HumanoidJointPositions> previousSkeletons = RendererDiscoveryStore.approvedSkeletons();
         Set<ResourceLocation> previousConflicts = RendererDiscoveryStore.conflicts();
+        Set<ResourceLocation> previousSkelConflicts = RendererDiscoveryStore.skeletonConflicts();
         RendererDiscoveryStore.UpdateResult report = RendererDiscoveryStore.acceptOperatorReport(
-                operator, fingerprint, validInspected, validVanilla, validExtended, validSpider);
+                operator, fingerprint, validInspected, validVanilla, validExtended, validSpider, validSkeletons);
         if (!report.accepted()) {
             return new Outcome(RendererDiscoveryShared.ValidationError.NONE, report, null, null, null);
         }
 
         RendererDiscoveryStore.ActiveTargets current = RendererDiscoveryStore.pendingTargets();
+        Map<ResourceLocation, HumanoidJointPositions> currentSkeletons = RendererDiscoveryStore.approvedSkeletons();
         Set<ResourceLocation> newConflicts = new HashSet<>(RendererDiscoveryStore.conflicts());
         newConflicts.removeAll(previousConflicts);
-        // An identical approved set needs no registration or world-wide entity walk.
-        // Still accept and persist the individual operator's observation for conflict safety.
+        Set<ResourceLocation> newSkelConflicts = new HashSet<>(RendererDiscoveryStore.skeletonConflicts());
+        newSkelConflicts.removeAll(previousSkelConflicts);
+        if (!newSkelConflicts.isEmpty()) {
+            LOGGER.warn("EFPI detected conflicting or missing synced skeletons for {}; custom armatures withheld: {}",
+                    newSkelConflicts.size(), newSkelConflicts);
+        }
         if (!retryRequired && lastVerified != null && previous.equals(current)
-                && lastVerified.equals(current)) {
+                && lastVerified.equals(current)
+                && previousSkeletons.equals(currentSkeletons)
+                && lastVerifiedSkeletons.equals(currentSkeletons)) {
             return new Outcome(RendererDiscoveryShared.ValidationError.NONE, report,
                     new RendererDiscoveryRuntime.ActivationUpdate(lastReady, 0, 0, 0),
                     new RendererDiscoveryRuntime.LiveRefresh(0, 0),
@@ -117,21 +189,34 @@ public final class RendererDiscoveryReportProcessor {
 
         boolean canReuse = lastVerified != null && !retryRequired;
         RendererDiscoveryStore.ActiveTargets trustedBefore = lastVerified;
+        Map<ResourceLocation, HumanoidJointPositions> skelBefore = lastVerifiedSkeletons;
         RendererDiscoveryRuntime.ActivationUpdate activation =
-                RendererDiscoveryRuntime.activateTrackingChanges(previous, current, (id, kind) ->
-                        (canReuse && RendererDiscoveryRuntime.contains(trustedBefore, id, kind))
-                                || safelyRegister(register, id, kind));
+                RendererDiscoveryRuntime.activateTrackingChanges(previous, current, (id, kind) -> {
+                    boolean skeletonChanged = kind == RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID
+                            && !java.util.Objects.equals(skelBefore.get(id), currentSkeletons.get(id));
+                    return (canReuse && !skeletonChanged
+                            && RendererDiscoveryRuntime.contains(trustedBefore, id, kind))
+                            || safelyRegister(register, id, kind);
+                });
 
-        // Retry all approved types after a previous failure or a registry rebuild;
-        // otherwise touch only types that became newly approved in this update.
-        Set<ResourceLocation> refreshTypes = lastVerified == null || retryRequired
-                ? RendererDiscoveryRuntime.newlyApprovedTypes(RendererDiscoveryStore.ActiveTargets.empty(), current)
-                : RendererDiscoveryRuntime.newlyApprovedTypes(previous, current);
+        Set<ResourceLocation> refreshTypes;
+        if (lastVerified == null || retryRequired) {
+            refreshTypes = RendererDiscoveryRuntime.newlyApprovedTypes(
+                    RendererDiscoveryStore.ActiveTargets.empty(), current);
+        } else {
+            refreshTypes = new HashSet<>(RendererDiscoveryRuntime.newlyApprovedTypes(previous, current));
+            for (ResourceLocation id : current.extendedHumanoid()) {
+                if (!java.util.Objects.equals(previousSkeletons.get(id), currentSkeletons.get(id))) {
+                    refreshTypes.add(id);
+                }
+            }
+        }
         RendererDiscoveryRuntime.LiveRefresh refresh = refreshTypes.isEmpty()
                 ? new RendererDiscoveryRuntime.LiveRefresh(0, 0)
                 : safelyRefresh(refreshLoadedMobs, refreshTypes);
         retryRequired = activation.skipped() > 0 || refresh.failed() > 0;
         lastVerified = current;
+        lastVerifiedSkeletons = currentSkeletons;
         lastReady = activation.ready();
         RendererDiscoveryShared.OperatorNotice notice = RendererDiscoveryShared.changeNotice(
                 activation.newlyReady(), RendererDiscoveryRuntime.withdrawnTargets(previous, current),
@@ -168,6 +253,7 @@ public final class RendererDiscoveryReportProcessor {
                 : safelyRefresh(refreshLoadedMobs, refreshTypes);
         retryRequired = activation.skipped() > 0 || refresh.failed() > 0;
         lastVerified = current;
+        lastVerifiedSkeletons = RendererDiscoveryStore.approvedSkeletons();
         lastReady = activation.ready();
         lastBootstrapGeneration = RendererDiscoveryStore.bootstrapGeneration();
         lastRegistryGeneration = registryGeneration.get();
@@ -209,14 +295,17 @@ public final class RendererDiscoveryReportProcessor {
     public static Map<String, String> diagnosticSnapshot(Set<ResourceLocation> recentlyInspected) {
         RendererDiscoveryStore.ActiveTargets approved = RendererDiscoveryStore.pendingTargets();
         Set<ResourceLocation> conflicts = RendererDiscoveryStore.conflicts();
+        Set<ResourceLocation> skeletonConflicts = RendererDiscoveryStore.skeletonConflicts();
         Set<ResourceLocation> keys = new HashSet<>(recentlyInspected);
         keys.addAll(approved.vanillaHumanoid());
         keys.addAll(approved.extendedHumanoid());
         keys.addAll(approved.vanillaSpider());
         keys.addAll(conflicts);
+        keys.addAll(skeletonConflicts);
         Map<String, String> summary = new TreeMap<>();
         for (ResourceLocation key : keys) {
             String status = conflicts.contains(key) ? "CONFLICT"
+                    : skeletonConflicts.contains(key) ? "SKELETON_CONFLICT"
                     : approved.vanillaHumanoid().contains(key) ? "verified:vanilla_humanoid"
                     : approved.extendedHumanoid().contains(key) ? "verified:extended_humanoid"
                     : approved.vanillaSpider().contains(key) ? "verified:spider"

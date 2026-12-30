@@ -21,7 +21,10 @@ public final class ExecutionYawProtection {
 
     private static boolean same(AssetAccessor<? extends StaticAnimation> a,
                                 AssetAccessor<? extends StaticAnimation> b) {
-        return a != null && b != null && (a == b || a.registryName().equals(b.registryName()));
+        if (a == null || b == null) return false;
+        if (a == b) return true;
+        var nameA = a.registryName();
+        return nameA != null && nameA.equals(b.registryName());
     }
 
     private static Playback playback(Mob mob) {
@@ -41,7 +44,9 @@ public final class ExecutionYawProtection {
                 || same(clip, ExecutionSkillAnimations.EXECUTED_FULL2)
                 || same(clip, ExecutionSkillAnimations.ASSASSINATION));
         if (!own && !standard) return null;
-        return new Playback(clip.registryName().toString(), patch.getEntityState().turningLocked());
+        var clipName = clip.registryName();
+        if (clipName == null) return null;
+        return new Playback(clipName.toString(), patch.getEntityState().turningLocked());
     }
 
     /** Called from the existing adopted-task confirmation, after CE set its yaw. */

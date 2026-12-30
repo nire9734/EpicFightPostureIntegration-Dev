@@ -220,9 +220,14 @@ public final class ExecutionVictimProtection {
                     || executor == null || executor == victim || executor.isRemoved()
                     || executor.level() != victim.level()) return;
             var type = view.efpi$executionType();
+            var executedAnim = type == null ? null : type.executedAnimation();
+            var executionAnim = type == null ? null : type.executionAnimation();
+            var executedName = executedAnim == null ? null : executedAnim.registryName();
+            var executionName = executionAnim == null ? null : executionAnim.registryName();
+            if (executedName == null || executionName == null) return;
             Lease lease = new Lease(task, victim, executor,
-                    type.executedAnimation().registryName().toString(),
-                    type.executionAnimation().registryName().toString(), type.totalTick());
+                    executedName.toString(),
+                    executionName.toString(), type.totalTick());
             // A new execution by this actor must not renew another victim's old lease.
             Lease executorPrior = EXECUTORS.get(executor);
             if (executorPrior != VICTIMS.get(victim)) release(executorPrior);

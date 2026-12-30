@@ -376,10 +376,10 @@ public final class ForgeMultipartParentBridge {
                 MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET
         );
         if (outcome.boundNow() && outcome.binding() != null && CONTROLLER.shouldLogBound(key)) {
-            LOGGER.info("EFPI MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={}",
+            LOGGER.info("EFPI MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={} skelHash={}",
                     outcome.binding().evidence(), clientSide ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
                     outcome.binding().bindings().size(), outcome.binding().unmappedPartIds().size(),
-                    CONTROLLER.neutralStableTicks(key));
+                    CONTROLLER.neutralStableTicks(key), VanillaHumanoidCompat.armatureHash(mob.getType()));
         } else if (outcome.rejectedProductionEvidence()
                 && PatchAdmissionDiagnostics.first("multipart-prod-follow-reject " + key.clientSide() + " " + key.parentUuid())) {
             LOGGER.warn("EFPI MULTIPART FOLLOW SKIPPED in PRODUCTION mode: insufficient evidence={} side={} type={} uuid={}",

@@ -322,67 +322,91 @@ public final class HumanoidSkeletonResolver {
     private static void validateTopology(
             Map<HumanoidJoint, SemanticJointCandidate> joints,
             BodyBounds bounds) {
-        SkeletonVec3 root = position(joints, HumanoidJoint.ROOT);
-        SkeletonVec3 head = position(joints, HumanoidJoint.HEAD);
+        EnumMap<HumanoidJoint, SkeletonVec3> positions = new EnumMap<>(HumanoidJoint.class);
+        for (Map.Entry<HumanoidJoint, SemanticJointCandidate> entry : joints.entrySet()) {
+            positions.put(entry.getKey(), entry.getValue().bindModelPosition());
+        }
+        try {
+            validateCanonicalPositions(positions, bounds.height());
+        } catch (IllegalArgumentException detail) {
+            throw new IllegalArgumentException(detail.getMessage(), detail);
+        }
+    }
+
+    /**
+     * Shared topology validation for both resolved local rigs and synced
+     * 17-joint canonical bind-model positions received on a dedicated server.
+     */
+    public static void validateCanonicalPositions(
+            Map<HumanoidJoint, SkeletonVec3> positions,
+            float boundsHeight) {
+        SkeletonVec3 root = requirePosition(positions, HumanoidJoint.ROOT);
+        SkeletonVec3 head = requirePosition(positions, HumanoidJoint.HEAD);
         if (head.y() <= root.y() + EPSILON) {
             throw new IllegalArgumentException("Humanoid head must be above the pelvis/root in EFPI model space");
         }
 
         float avgShoulderY = 0.5F * (
-                position(joints, HumanoidJoint.SHOULDER_LEFT).y()
-                + position(joints, HumanoidJoint.SHOULDER_RIGHT).y());
+                requirePosition(positions, HumanoidJoint.SHOULDER_LEFT).y()
+                + requirePosition(positions, HumanoidJoint.SHOULDER_RIGHT).y());
         float avgHipY = 0.5F * (
-                position(joints, HumanoidJoint.HIP_LEFT).y()
-                + position(joints, HumanoidJoint.HIP_RIGHT).y());
-        float minRise = Math.max(EPSILON, bounds.height() * MIN_SHOULDER_ABOVE_HIP_RATIO);
+                requirePosition(positions, HumanoidJoint.HIP_LEFT).y()
+                + requirePosition(positions, HumanoidJoint.HIP_RIGHT).y());
+        float minRise = Math.max(EPSILON, boundsHeight * MIN_SHOULDER_ABOVE_HIP_RATIO);
         if (avgShoulderY - avgHipY < minRise) {
             throw new IllegalArgumentException(
                     "Humanoid shoulders must sit upright above the hips (shoulderRise="
                             + (avgShoulderY - avgHipY) + ", minRequired=" + minRise + ")");
         }
 
-        validateLeftRight(joints, HumanoidJoint.SHOULDER_LEFT, HumanoidJoint.SHOULDER_RIGHT, "shoulders");
-        validateLeftRight(joints, HumanoidJoint.HIP_LEFT, HumanoidJoint.HIP_RIGHT, "hips");
+        validateLeftRightPos(positions, HumanoidJoint.SHOULDER_LEFT, HumanoidJoint.SHOULDER_RIGHT, "shoulders");
+        validateLeftRightPos(positions, HumanoidJoint.HIP_LEFT, HumanoidJoint.HIP_RIGHT, "hips");
 
-        requireSegment(joints, HumanoidJoint.ROOT, HumanoidJoint.CHEST);
-        requireSegment(joints, HumanoidJoint.CHEST, HumanoidJoint.HEAD);
-        requireSegment(joints, HumanoidJoint.SHOULDER_LEFT, HumanoidJoint.ELBOW_LEFT);
-        requireSegment(joints, HumanoidJoint.ELBOW_LEFT, HumanoidJoint.WRIST_LEFT);
-        requireSegment(joints, HumanoidJoint.SHOULDER_RIGHT, HumanoidJoint.ELBOW_RIGHT);
-        requireSegment(joints, HumanoidJoint.ELBOW_RIGHT, HumanoidJoint.WRIST_RIGHT);
-        requireSegment(joints, HumanoidJoint.HIP_LEFT, HumanoidJoint.KNEE_LEFT);
-        requireSegment(joints, HumanoidJoint.KNEE_LEFT, HumanoidJoint.ANKLE_LEFT);
-        requireSegment(joints, HumanoidJoint.HIP_RIGHT, HumanoidJoint.KNEE_RIGHT);
-        requireSegment(joints, HumanoidJoint.KNEE_RIGHT, HumanoidJoint.ANKLE_RIGHT);
+        requireSegmentPos(positions, HumanoidJoint.ROOT, HumanoidJoint.CHEST);
+        requireSegmentPos(positions, HumanoidJoint.CHEST, HumanoidJoint.HEAD);
+        requireSegmentPos(positions, HumanoidJoint.SHOULDER_LEFT, HumanoidJoint.ELBOW_LEFT);
+        requireSegmentPos(positions, HumanoidJoint.ELBOW_LEFT, HumanoidJoint.WRIST_LEFT);
+        requireSegmentPos(positions, HumanoidJoint.SHOULDER_RIGHT, HumanoidJoint.ELBOW_RIGHT);
+        requireSegmentPos(positions, HumanoidJoint.ELBOW_RIGHT, HumanoidJoint.WRIST_RIGHT);
+        requireSegmentPos(positions, HumanoidJoint.HIP_LEFT, HumanoidJoint.KNEE_LEFT);
+        requireSegmentPos(positions, HumanoidJoint.KNEE_LEFT, HumanoidJoint.ANKLE_LEFT);
+        requireSegmentPos(positions, HumanoidJoint.HIP_RIGHT, HumanoidJoint.KNEE_RIGHT);
+        requireSegmentPos(positions, HumanoidJoint.KNEE_RIGHT, HumanoidJoint.ANKLE_RIGHT);
     }
 
-    private static void validateLeftRight(
-            Map<HumanoidJoint, SemanticJointCandidate> joints,
+    private static void validateLeftRightPos(
+            Map<HumanoidJoint, SkeletonVec3> positions,
             HumanoidJoint leftJoint,
             HumanoidJoint rightJoint,
             String label) {
-        SkeletonVec3 left = position(joints, leftJoint);
-        SkeletonVec3 right = position(joints, rightJoint);
+        SkeletonVec3 left = requirePosition(positions, leftJoint);
+        SkeletonVec3 right = requirePosition(positions, rightJoint);
         if (left.distanceTo(right) <= EPSILON) {
             throw new IllegalArgumentException("Humanoid " + label + " collapse to the same pivot");
         }
     }
 
-    private static void requireSegment(
-            Map<HumanoidJoint, SemanticJointCandidate> joints,
+    private static void requireSegmentPos(
+            Map<HumanoidJoint, SkeletonVec3> positions,
             HumanoidJoint first,
             HumanoidJoint second) {
-        SemanticJointCandidate a = joints.get(first);
-        SemanticJointCandidate b = joints.get(second);
-        if (a == null || b == null) {
-            throw new IllegalArgumentException("Missing semantic segment endpoint: " + first + " -> " + second);
-        }
-        if (a.bindModelPosition().distanceTo(b.bindModelPosition()) <= EPSILON) {
+        SkeletonVec3 a = requirePosition(positions, first);
+        SkeletonVec3 b = requirePosition(positions, second);
+        if (a.distanceTo(b) <= EPSILON) {
             throw new IllegalArgumentException(
                     "Humanoid segment has zero length: " + first + " -> " + second
-                            + " [" + a.bindModelPosition() + ", " + a.origin()
-                            + " -> " + b.bindModelPosition() + ", " + b.origin() + "]");
+                            + " [" + a + " -> " + b + "]");
         }
+    }
+
+    private static SkeletonVec3 requirePosition(
+            Map<HumanoidJoint, SkeletonVec3> positions,
+            HumanoidJoint joint) {
+        SkeletonVec3 pos = positions.get(joint);
+        if (pos == null) {
+            throw new IllegalArgumentException("Missing semantic joint " + joint);
+        }
+        return pos;
     }
 
     private static RigQuality deriveQuality(

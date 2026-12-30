@@ -7,7 +7,10 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import com.mojang.logging.LogUtils;
 import java.util.Set;
 import java.util.UUID;
+import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.OperatorNoticeText;
+import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.SyncedArmatureValidator;
+import yesman.epicfight.gameasset.Armatures;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoverySessions;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryReportProcessor;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryShared;
@@ -122,7 +125,8 @@ public final class NeoForgeRendererDiscoveryServer {
         RendererDiscoveryUpload.Chunk<ResourceLocation> chunk = packet.chunk();
         RendererDiscoveryUpload.Result<ResourceLocation> upload = UPLOADS.accept(
                 player.getUUID(), packet.nonce(), packet.fingerprint(), chunk.index(), chunk.count(),
-                chunk.inspected(), chunk.vanillaHumanoid(), chunk.extendedHumanoid(), chunk.vanillaSpider());
+                chunk.inspected(), chunk.vanillaHumanoid(), chunk.extendedHumanoid(), chunk.vanillaSpider(),
+                chunk.formatVersion(), chunk.skeletons());
         if (upload.status() == RendererDiscoveryUpload.Status.INCOMPLETE) return;
         SESSIONS.consume(player.getUUID(), packet.nonce());
         if (upload.status() == RendererDiscoveryUpload.Status.REJECTED) {
@@ -135,11 +139,25 @@ public final class NeoForgeRendererDiscoveryServer {
         RendererDiscoveryReportProcessor.Outcome outcome = RendererDiscoveryReportProcessor.process(
                 player.getUUID(), report.fingerprint(), report.inspected(),
                 report.vanillaHumanoid(), report.extendedHumanoid(), report.vanillaSpider(),
+                report.skeletons(),
+                id -> {
+                    EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+                    if (type == null) return null;
+                    var dims = type.getDimensions();
+                    return new float[]{dims.width(), dims.height()};
+                },
+                (id, pos) -> {
+                    var built = SyncedArmatureValidator.buildAndValidate(id, pos, Armatures.BIPED.get());
+                    if (!built.valid()) {
+                        LOGGER.warn("EFPI rejected NeoForge synced armature build for {}: {}", id, built.error());
+                    }
+                    return built.valid();
+                },
                 id -> {
                     EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
                     return type != null && type != EntityType.PLAYER;
                 },
-                NeoForgeAutoCompatibility::registerTrustedDedicatedTarget,
+                (id, kind) -> NeoForgeAutoCompatibility.registerTrustedDedicatedTarget(player.getServer(), id, kind),
                 affected -> NeoForgeExistingPatchRefresh.refresh(player.getServer(), affected));
         RendererDiscoveryShared.ValidationError error = outcome.validationError();
         if (error != RendererDiscoveryShared.ValidationError.NONE) {
@@ -170,7 +188,8 @@ public final class NeoForgeRendererDiscoveryServer {
     private static synchronized RendererDiscoveryReportProcessor.Revoked revokeReport(
             String key, net.minecraft.server.MinecraftServer server) {
         return RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
-                NeoForgeAutoCompatibility::registerTrustedDedicatedTarget, affected -> NeoForgeExistingPatchRefresh.refresh(server, affected));
+                (id, kind) -> NeoForgeAutoCompatibility.registerTrustedDedicatedTarget(server, id, kind),
+                affected -> NeoForgeExistingPatchRefresh.refresh(server, affected));
     }
 
     private static void onRegisterCommands(RegisterCommandsEvent event) {

@@ -1,8 +1,12 @@
 package dev.nire9734.epicfightposture.neoforge.discovery;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryUpload;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -10,9 +14,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * One chunk of a bounded, disjoint source-renderer classification report
- * (protocol 4). Large reports span several chunks sharing the nonce so each
- * payload stays under Minecraft's 32767-byte serverbound limit.
+ * One chunk of a bounded, disjoint source-renderer classification report.
+ * Format v1 contains only the four ID lists. Format v2 appends a versioned
+ * map of canonical 17-joint humanoid bind-model coordinates.
  */
 public record NeoForgeRendererScanReport(UUID nonce, String fingerprint,
         RendererDiscoveryUpload.Chunk<ResourceLocation> chunk)
@@ -31,10 +35,15 @@ public record NeoForgeRendererScanReport(UUID nonce, String fingerprint,
         writeIds(buffer, packet.chunk().vanillaHumanoid());
         writeIds(buffer, packet.chunk().extendedHumanoid());
         writeIds(buffer, packet.chunk().vanillaSpider());
+        if (packet.chunk().formatVersion() == RendererDiscoveryUpload.REPORT_FORMAT_V2) {
+            writeSkeletons(buffer, packet.chunk().skeletons());
+        }
     }
 
     private static NeoForgeRendererScanReport decode(RegistryFriendlyByteBuf buffer) {
-        if (buffer.readableBytes() > RendererDiscoveryUpload.MAX_CHUNK_FRAME_BYTES) throw new IllegalArgumentException("Renderer report frame too large");
+        if (buffer.readableBytes() > RendererDiscoveryUpload.MAX_CHUNK_FRAME_BYTES) {
+            throw new IllegalArgumentException("Renderer report frame too large");
+        }
         int[] remaining = {RendererDiscoveryUpload.CHUNK_ID_BYTE_BUDGET};
         UUID nonce = buffer.readUUID();
         String fingerprint = buffer.readUtf(64);
@@ -43,8 +52,22 @@ public record NeoForgeRendererScanReport(UUID nonce, String fingerprint,
         if (count < 1 || count > RendererDiscoveryUpload.MAX_CHUNKS || index < 0 || index >= count) {
             throw new IllegalArgumentException("Invalid renderer report chunk " + index + "/" + count);
         }
+        List<ResourceLocation> inspected = readIds(buffer, remaining);
+        List<ResourceLocation> vanillaHumanoid = readIds(buffer, remaining);
+        List<ResourceLocation> extendedHumanoid = readIds(buffer, remaining);
+        List<ResourceLocation> vanillaSpider = readIds(buffer, remaining);
+        int formatVersion = RendererDiscoveryUpload.REPORT_FORMAT_V1;
+        Map<ResourceLocation, HumanoidJointPositions> skeletons = Map.of();
+        if (buffer.readableBytes() > 0) {
+            formatVersion = RendererDiscoveryUpload.REPORT_FORMAT_V2;
+            skeletons = readSkeletons(buffer, remaining);
+        }
+        if (buffer.readableBytes() != 0) {
+            throw new IllegalArgumentException("Unexpected trailing bytes in renderer report chunk");
+        }
         return new NeoForgeRendererScanReport(nonce, fingerprint, new RendererDiscoveryUpload.Chunk<>(
-                index, count, readIds(buffer, remaining), readIds(buffer, remaining), readIds(buffer, remaining), readIds(buffer, remaining)));
+                index, count, inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                formatVersion, skeletons));
     }
 
     private static void writeIds(RegistryFriendlyByteBuf buffer, List<ResourceLocation> ids) {
@@ -60,17 +83,67 @@ public record NeoForgeRendererScanReport(UUID nonce, String fingerprint,
         RendererDiscoveryUpload.requireCategoryBudget(count, buffer.readableBytes(), remaining[0]);
         List<ResourceLocation> ids = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            // Peek the actual string length before readUtf allocates/decodes it.
-            int start = buffer.readerIndex();
-            int length = buffer.readVarInt();
-            int prefix = buffer.readerIndex() - start;
-            if (length < 0 || length > buffer.readableBytes() || (long) prefix + length > remaining[0])
-                throw new IllegalArgumentException("Renderer report ID exceeds remaining budget");
-            remaining[0] = RendererDiscoveryUpload.consumeIdBudget(remaining[0], prefix + length);
-            buffer.readerIndex(start);
-            ids.add(buffer.readResourceLocation());
+            ids.add(readBoundedId(buffer, remaining));
         }
         return ids;
+    }
+
+    private static void writeSkeletons(RegistryFriendlyByteBuf buffer,
+                                       Map<ResourceLocation, HumanoidJointPositions> skeletons) {
+        if (skeletons.size() > RendererDiscoveryUpload.MAX_SKELETONS_PER_REPORT) {
+            throw new IllegalArgumentException("Excessive skeleton count in renderer report");
+        }
+        buffer.writeVarInt(HumanoidJointPositions.FORMAT_VERSION);
+        buffer.writeVarInt(skeletons.size());
+        skeletons.entrySet().stream()
+                .sorted(Comparator.comparing(e -> e.getKey().toString()))
+                .forEach(entry -> {
+                    buffer.writeResourceLocation(entry.getKey());
+                    for (float v : entry.getValue().toFloatArray()) {
+                        buffer.writeFloat(v);
+                    }
+                });
+    }
+
+    private static Map<ResourceLocation, HumanoidJointPositions> readSkeletons(
+            RegistryFriendlyByteBuf buffer, int[] remaining) {
+        int skelVersion = buffer.readVarInt();
+        if (skelVersion != HumanoidJointPositions.FORMAT_VERSION) {
+            throw new IllegalArgumentException("Unsupported skeleton format version: " + skelVersion);
+        }
+        int count = buffer.readVarInt();
+        RendererDiscoveryUpload.requireSkeletonBudget(count, buffer.readableBytes(), remaining[0]);
+        Map<ResourceLocation, HumanoidJointPositions> map = new HashMap<>(count * 2 + 1);
+        for (int i = 0; i < count; i++) {
+            ResourceLocation id = readBoundedId(buffer, remaining);
+            if (buffer.readableBytes() < HumanoidJointPositions.COORD_WIRE_BYTES
+                    || remaining[0] < HumanoidJointPositions.COORD_WIRE_BYTES) {
+                throw new IllegalArgumentException("Truncated skeleton coordinates");
+            }
+            remaining[0] = RendererDiscoveryUpload.consumeIdBudget(
+                    remaining[0], HumanoidJointPositions.COORD_WIRE_BYTES);
+            float[] coords = new float[HumanoidJointPositions.FLOAT_COUNT];
+            for (int j = 0; j < coords.length; j++) {
+                coords[j] = buffer.readFloat();
+            }
+            HumanoidJointPositions positions = new HumanoidJointPositions(coords);
+            if (map.putIfAbsent(id, positions) != null) {
+                throw new IllegalArgumentException("Duplicate skeleton entity ID: " + id);
+            }
+        }
+        return map;
+    }
+
+    private static ResourceLocation readBoundedId(RegistryFriendlyByteBuf buffer, int[] remaining) {
+        int start = buffer.readerIndex();
+        int length = buffer.readVarInt();
+        int prefix = buffer.readerIndex() - start;
+        if (length < 0 || length > buffer.readableBytes() || (long) prefix + length > remaining[0]) {
+            throw new IllegalArgumentException("Renderer report ID exceeds remaining budget");
+        }
+        remaining[0] = RendererDiscoveryUpload.consumeIdBudget(remaining[0], prefix + length);
+        buffer.readerIndex(start);
+        return buffer.readResourceLocation();
     }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }

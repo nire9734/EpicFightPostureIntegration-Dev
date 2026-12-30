@@ -359,10 +359,10 @@ public final class NeoForgeMultipartParentBridge {
                 MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET
         );
         if (outcome.boundNow() && outcome.binding() != null && CONTROLLER.shouldLogBound(key)) {
-            LOGGER.info("EFPI NEOFORGE MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={}",
+            LOGGER.info("EFPI NEOFORGE MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={} skelHash={}",
                     outcome.binding().evidence(), clientSide ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
                     outcome.binding().bindings().size(), outcome.binding().unmappedPartIds().size(),
-                    CONTROLLER.neutralStableTicks(key));
+                    CONTROLLER.neutralStableTicks(key), NeoForgeAutoCompatibility.armatureHash(mob.getType()));
         } else if (outcome.rejectedProductionEvidence()
                 && PatchAdmissionDiagnostics.first("neo-multipart-prod-follow-reject " + key.clientSide() + " " + key.parentUuid())) {
             LOGGER.warn("EFPI NEOFORGE MULTIPART FOLLOW SKIPPED in PRODUCTION mode: insufficient evidence={} side={} type={} uuid={}",

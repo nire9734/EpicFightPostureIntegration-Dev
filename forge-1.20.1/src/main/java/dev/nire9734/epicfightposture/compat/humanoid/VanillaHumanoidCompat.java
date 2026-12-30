@@ -2,12 +2,17 @@ package dev.nire9734.epicfightposture.compat.humanoid;
 
 import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.AutomaticPatchSafety;
+import dev.nire9734.epicfightposture.ExecutionTaskState;
+import dev.nire9734.epicfightposture.ExecutionVictimProtection;
 import dev.nire9734.epicfightposture.MoreHitboxesMultipartCompatibility;
 import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
 import dev.nire9734.epicfightposture.EpicFightPostureIntegration;
 import dev.nire9734.epicfightposture.PostureServerConfig;
+import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.SyncedArmatureValidator;
 import dev.nire9734.epicfightposture.compat.spider.LightweightSpiderPatch;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -45,6 +50,7 @@ public final class VanillaHumanoidCompat {
     private static volatile Set<ResourceLocation> externallyPatched = Set.of();
     private static final Map<ResourceLocation, CompatibilityKind> registeredByEfpi = new HashMap<>();
     private static final Map<ResourceLocation, AssetAccessor<? extends Armature>> runtimeArmatures = new HashMap<>();
+    private static final Map<ResourceLocation, String> runtimeArmatureHashes = new HashMap<>();
     private static final Set<ResourceLocation> runtimeRejected = new HashSet<>();
     private static final ClassValue<Boolean> STRUCTURAL_MULTIPART = new ClassValue<>() {
         @Override protected Boolean computeValue(Class<?> type) {
@@ -209,6 +215,15 @@ public final class VanillaHumanoidCompat {
     /** Only an authenticated OP discovery report may activate a dedicated-server provider at runtime. */
     public static synchronized boolean registerTrustedDedicatedTarget(
             ResourceLocation id, RendererDiscoveryRuntime.Kind kind) {
+        return registerTrustedDedicatedTarget(null, id, kind);
+    }
+
+    /**
+     * Dedicated-server activation with validated 17-joint synced armature support
+     * and combat-active overwrite protection.
+     */
+    public static synchronized boolean registerTrustedDedicatedTarget(
+            MinecraftServer server, ResourceLocation id, RendererDiscoveryRuntime.Kind kind) {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER || id == null || kind == null
                 || !RendererDiscoveryStore.isRuntimeApproved(id, kind)
                 || PostureServerConfig.isExplicitlyBlacklisted(id)
@@ -218,8 +233,98 @@ public final class VanillaHumanoidCompat {
         CompatibilityKind target = CompatibilityKind.valueOf(kind.name());
         if (!compatibilityKindEnabled(target)) return false;
         EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(id);
-        return type != null && type != EntityType.PLAYER
-                && registerDiscoveredAtRuntime(type, target);
+        if (type == null || type == EntityType.PLAYER) return false;
+
+        AssetAccessor<? extends Armature> armatureOverride = null;
+        String targetHash = "canonical";
+        if (kind == RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID) {
+            HumanoidJointPositions synced = RendererDiscoveryStore.approvedSkeleton(id);
+            if (synced != null) {
+                var dims = type.getDimensions();
+                String dimErr = synced.validateForEntity(dims.width, dims.height);
+                if (dimErr != null) {
+                    LOGGER.warn("EFPI refused synced armature for {}: {}", id, dimErr);
+                    return false;
+                }
+                String currentHash = runtimeArmatureHashes.get(id);
+                if (synced.canonicalHash().equals(currentHash)
+                        && runtimeArmatures.containsKey(id)
+                        && EpicFightPatchOwnership.state(type) == EpicFightPatchOwnership.State.OWNED) {
+                    armatureOverride = runtimeArmatures.get(id);
+                    targetHash = currentHash;
+                } else if (server != null && registeredByEfpi.containsKey(id)
+                        && hasActiveCombatEntity(server, type)) {
+                    if (PatchAdmissionDiagnostics.first("forge-armature-defer " + id + " " + synced.canonicalHash())) {
+                        LOGGER.info("EFPI deferred synced armature update for {} (hash={}) while entity is in active combat",
+                                id, synced.canonicalHash());
+                    }
+                    return true;
+                } else {
+                    var built = SyncedArmatureValidator.buildAndValidate(id, synced,
+                            yesman.epicfight.gameasset.Armatures.BIPED.get());
+                    if (!built.valid()) {
+                        LOGGER.warn("EFPI refused synced armature build for {}: {}", id, built.error());
+                        return false;
+                    }
+                    armatureOverride = built.accessor();
+                    targetHash = built.hash();
+                }
+            } else {
+                if (RendererDiscoveryStore.skeletonConflicts().contains(id)
+                        && PatchAdmissionDiagnostics.first("forge-armature-conflict " + id)) {
+                    LOGGER.warn("EFPI withheld custom armature for {} due to conflicting or missing synced skeletons", id);
+                }
+                if (server != null && runtimeArmatures.containsKey(id) && hasActiveCombatEntity(server, type)) {
+                    return true;
+                }
+            }
+        }
+
+        boolean ok = registerDiscoveredAtRuntime(type, target, armatureOverride);
+        if (ok) {
+            if (armatureOverride != null) {
+                String prev = runtimeArmatureHashes.put(id, targetHash);
+                if (!targetHash.equals(prev)) {
+                    LOGGER.info("EFPI synced armature registered side=SERVER id={} hash={} joints={}",
+                            id, targetHash, HumanoidJointPositions.JOINT_COUNT);
+                }
+            } else {
+                runtimeArmatureHashes.remove(id);
+            }
+        }
+        return ok;
+    }
+
+    /** Records the client's verified canonical 17-joint hash for Server/Client consistency checks. */
+    public static synchronized void recordClientArmatureHash(ResourceLocation id, String hash) {
+        if (id != null && hash != null) {
+            runtimeArmatureHashes.put(id, hash);
+        }
+    }
+
+    /** Returns the active canonical 17-joint hash for this type, or {@code "canonical"}. */
+    public static synchronized String armatureHash(EntityType<?> type) {
+        if (type == null) return "canonical";
+        ResourceLocation id = EntityType.getKey(type);
+        return id == null ? "canonical" : runtimeArmatureHashes.getOrDefault(id, "canonical");
+    }
+
+    private static boolean hasActiveCombatEntity(MinecraftServer server, EntityType<?> type) {
+        if (server == null || type == null || !server.isSameThread()) return false;
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Entity entity : level.getAllEntities()) {
+                if (entity instanceof Mob mob && mob.getType() == type && mob.isAlive() && !mob.isRemoved()) {
+                    if (ExecutionTaskState.hasActiveTask(mob)
+                            || ExecutionVictimProtection.active(mob)
+                            || mob.hurtTime > 0
+                            || mob.getTarget() != null
+                            || mob.getLastHurtByMob() != null) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     public static synchronized boolean registerDiscoveredAtRuntime(
@@ -509,7 +614,25 @@ public final class VanillaHumanoidCompat {
             CompatibilityKind kind) {
         switch (kind) {
             case VANILLA_HUMANOID, EXTENDED_HUMANOID -> {
-                Armatures.registerEntityTypeArmature(entityType, Armatures.BIPED);
+                AssetAccessor<? extends Armature> selected = Armatures.BIPED;
+                if (FMLEnvironment.dist == Dist.DEDICATED_SERVER && kind == CompatibilityKind.EXTENDED_HUMANOID) {
+                    ResourceLocation id = EntityType.getKey(entityType);
+                    HumanoidJointPositions synced = RendererDiscoveryStore.approvedSkeleton(id);
+                    if (synced != null) {
+                        var dims = entityType.getDimensions();
+                        if (synced.validateForEntity(dims.width, dims.height) == null) {
+                            var built = SyncedArmatureValidator.buildAndValidate(id, synced, Armatures.BIPED.get());
+                            if (built.valid()) {
+                                selected = built.accessor();
+                                runtimeArmatures.put(id, selected);
+                                runtimeArmatureHashes.put(id, built.hash());
+                                LOGGER.info("EFPI synced armature registered side=SERVER id={} hash={} joints={}",
+                                        id, built.hash(), HumanoidJointPositions.JOINT_COUNT);
+                            }
+                        }
+                    }
+                }
+                Armatures.registerEntityTypeArmature(entityType, selected);
                 event.getTypeEntry().put(entityType, guardedHumanoidFactory());
             }
             case VANILLA_SPIDER -> {

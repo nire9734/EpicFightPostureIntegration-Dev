@@ -21,7 +21,8 @@ public final class RendererDiscoveryShared {
         NONE,
         INVALID_FINGERPRINT,
         INCONSISTENT,
-        AMBIGUOUS
+        AMBIGUOUS,
+        INVALID_SKELETON
     }
 
     /** Same limits, subset checks and rejection reasons for both loaders. */

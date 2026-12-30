@@ -6,6 +6,7 @@ import dev.nire9734.epicfightposture.PostureServerConfig;
 import dev.nire9734.epicfightposture.SpecialRenderFailures;
 import dev.nire9734.epicfightposture.client.ClientPostureStore;
 import dev.nire9734.epicfightposture.compat.humanoid.HumanoidDiscoveryClientBridge;
+import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.HumanoidRenderState;
 import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
 import dev.nire9734.epicfightposture.compat.spider.client.SpecialStateSpiderRenderer;
@@ -102,6 +103,22 @@ public final class VanillaHumanoidClientCompat {
                 verifiedPreparedIds,
                 verifiedSpiderIds
         );
+        Map<ResourceLocation, HumanoidJointPositions> verifiedSkeletons = new HashMap<>();
+        for (EntityType<?> type : verifiedPreparedHumanoids) {
+            PreparedHumanoidModel prepared = HumanoidBackendRegistry.prepared(type);
+            ResourceLocation id = EntityType.getKey(type);
+            if (prepared != null && id != null && prepared.skeleton().isPresent()) {
+                try {
+                    HumanoidJointPositions pos = HumanoidJointPositions.fromDescriptor(prepared.skeleton().get());
+                    if (pos.validateStructure() == null) {
+                        verifiedSkeletons.put(id, pos);
+                        VanillaHumanoidCompat.recordClientArmatureHash(id, pos.canonicalHash());
+                    }
+                } catch (RuntimeException ignored) {
+                    LOGGER.debug("EFPI skipped syncing invalid client skeleton positions for {}", id);
+                }
+            }
+        }
         HumanoidClientDiscovery.updateServerReportSnapshot(new HumanoidClientDiscovery.ScanSnapshot(
                 scan.inspected(),
                 verifiedVanillaIds,
@@ -109,7 +126,8 @@ public final class VanillaHumanoidClientCompat {
                 verifiedSpiderIds,
                 verifiedVanilla,
                 verifiedPreparedHumanoids,
-                verifiedSpider
+                verifiedSpider,
+                verifiedSkeletons
         ));
 
         // Keep the per-Mob renderer evidence out of latest.log. This diagnostic

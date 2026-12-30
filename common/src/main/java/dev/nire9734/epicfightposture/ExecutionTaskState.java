@@ -99,8 +99,11 @@ public final class ExecutionTaskState {
                 || !view.efpi$startConfirmed() || task.isFinished() || view.efpi$target() != victim || view.efpi$executor() != executor)
             return null;
         var animation = source.getAnimation();
-        return animation != null && animation.registryName().equals(view.efpi$executionType()
-                .executionAnimation().registryName()) ? task : null;
+        var animName = animation == null ? null : animation.registryName();
+        var execType = view.efpi$executionType();
+        var expectedAnim = execType == null ? null : execType.executionAnimation();
+        var expectedName = expectedAnim == null ? null : expectedAnim.registryName();
+        return matchesAnimationName(expectedName, animName) ? task : null;
     }
 
     // Confirmed task playback identity outlives the native task registry entry.
@@ -128,11 +131,16 @@ public final class ExecutionTaskState {
             LivingEntity target = view.efpi$target();
             if (!(target.level() instanceof net.minecraft.server.level.ServerLevel)) return;
             var type = view.efpi$executionType();
+            var execAnim = type == null ? null : type.executionAnimation();
+            var victimAnim = type == null ? null : type.executedAnimation();
+            var execName = execAnim == null ? null : execAnim.registryName();
+            var victimName = victimAnim == null ? null : victimAnim.registryName();
             forgetPlayback(target);
+            if (execName == null || victimName == null) return;
             LivingEntity executor = view.efpi$executor();
             PlaybackLease lease = new PlaybackLease(task, executor, target,
-                    type.executionAnimation().registryName().toString(),
-                    type.executedAnimation().registryName().toString());
+                    execName.toString(),
+                    victimName.toString());
             PLAYBACK.put(target, lease);
             EXECUTOR_PLAYBACK.put(executor, lease);
         });
@@ -171,15 +179,25 @@ public final class ExecutionTaskState {
         return executorActive || victimActive;
     }
 
+    static boolean matchesAnimationName(String expected, net.minecraft.resources.ResourceLocation actual) {
+        return expected != null && actual != null && expected.equals(actual.toString());
+    }
+
+    static boolean matchesAnimationName(net.minecraft.resources.ResourceLocation expected,
+                                        net.minecraft.resources.ResourceLocation actual) {
+        return expected != null && actual != null && expected.equals(actual);
+    }
+
     static boolean matchesPlayback(LivingEntity entity, String expected) {
-        if (entity == null || entity.isRemoved()) return false;
+        if (entity == null || entity.isRemoved() || expected == null) return false;
         try {
             var patch = EpicFightCapabilities.getEntityPatch(entity, LivingEntityPatch.class);
             if (patch == null) return false;
             var player = patch.getAnimator().getPlayerFor(null);
             if (player == null || player.isEnd()) return false;
             var real = player.getRealAnimation();
-            return real != null && !real.isEmpty() && expected.equals(real.registryName().toString());
+            if (real == null || real.isEmpty()) return false;
+            return matchesAnimationName(expected, real.registryName());
         } catch (RuntimeException | LinkageError failure) {
             HookGuard.report("confirmed execution playback probe", failure);
             return false;
@@ -257,7 +275,9 @@ public final class ExecutionTaskState {
             var player = patch.getAnimator().getPlayerFor(null);
             if (player == null) return "no_player";
             var real = player.getRealAnimation();
-            return (real == null || real.isEmpty() ? "empty" : real.registryName().toString())
+            String label = real == null || real.isEmpty() ? "empty"
+                    : real.registryName() == null ? "unregistered" : real.registryName().toString();
+            return label
                     + "[class=" + (real == null || real.isEmpty() ? "empty" : real.get().getClass().getName())
                     + ",elapsed=" + player.getElapsedTime() + ",end=" + player.isEnd() + "]";
         } catch (RuntimeException | LinkageError failure) {

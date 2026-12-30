@@ -27,7 +27,7 @@
 ### BIND工程の初期検証課題（記録のみ・実装未承認）
 - **Maledictus**: 通常処刑時に肋骨状部位と背中の翼が一体となって不自然に変形（ガードブレイク時は自然）。`CHEST.y (1.275) < ROOT.y (1.4375)` の軸反転。**3.4.1 と現行版の変形品質比較も初期検証に含める。**
 - **Ignis**: 胴体の一部（腰装甲 `right_thighplate`/`left_thighplate`）が脚関節 `HIP_RIGHT`/`HIP_LEFT` へ所属している不自然な変形。
-- **Netherite Monstrosity**: 右足（および左足）の変形が不自然。原因切り分け結果: `ModelPartHumanoidMeshAdapter` が **`SkinningSubdivision` を未呼び出し**（`LionfishHumanoidMeshAdapter` は呼び出し済み）のため、1 ボーン巨大脚 Cube（`24×29×19 px`）の膝位置に中間頂点がなく `THIGH↔LEG` で箱全体がせん断される。二次要因として Cube の外側偏心（`[-19..+5] px`）により推定 `KNEE`/`ANKLE` が外側へ寄る。**`BIND` 工程で対応（現行未実装）。**
+- **Netherite Monstrosity**: 右足（および左足）の変形が不自然。原因候補: ① `ModelPartHumanoidMeshAdapter` のメッシュ分割不足（`SkinningSubdivision` 未呼び出しのため 1 ボーン巨大脚 Cube `24×29×19 px` の膝位置に中間頂点がなくせん断）、② Cube 外側偏心（`[-19..+5] px`）による推定 `KNEE`/`ANKLE` の外側変位、③ Skin Weight 分布。**`BIND` 開始時に分割・関節位置・Skin Weight を個別比較し寄与を確認する（現工程は実装なし）。**
 - 旧4.0.0研究資産は必要な部分のみ選択的に再利用し、未完成基盤や完全汎用化目標を無条件に復活させない。
 
 ## 今回の開発範囲

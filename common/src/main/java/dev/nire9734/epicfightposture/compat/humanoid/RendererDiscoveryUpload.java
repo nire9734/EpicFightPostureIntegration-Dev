@@ -23,19 +23,35 @@ import java.util.function.Function;
  * can be unit-tested without game classes.
  */
 public final class RendererDiscoveryUpload {
+    /** Legacy report format carrying only entity classifications. */
+    public static final int REPORT_FORMAT_V1 = 1;
+    /** Report format carrying classifications plus optional 17-joint canonical bind coordinates. */
+    public static final int REPORT_FORMAT_V2 = 2;
     /** Upper bound on chunks per report; also bounds server-side buffering. */
     public static final int MAX_CHUNKS = 64;
-    /** Encoded-id budget per chunk; leaves headroom for headers under 32767 bytes. */
+    /** Encoded-id and skeleton budget per chunk; leaves headroom for headers under 32767 bytes. */
     public static final int CHUNK_ID_BYTE_BUDGET = 24_000;
     /** Same per-category limit as a complete report. */
     public static final int MAX_IDS_PER_CATEGORY = 8192;
-    // UUID + max fingerprint UTF-8/VarInt + two chunk VarInts + four category counts.
-    public static final int MAX_CHUNK_FRAME_BYTES = CHUNK_ID_BYTE_BUDGET + 16 + 194 + 2 * 5 + 4 * 5;
+    /** Upper bound on synced 17-joint humanoid skeletons per report. */
+    public static final int MAX_SKELETONS_PER_REPORT = 2048;
+    // UUID + max fingerprint UTF-8/VarInt + two chunk VarInts + four category counts + optional skeleton version/count.
+    public static final int MAX_CHUNK_FRAME_BYTES = CHUNK_ID_BYTE_BUDGET + 16 + 194 + 2 * 5 + 4 * 5 + 2 * 5;
 
     /** Reject before list allocation; each valid resource id needs at least two wire bytes. */
     public static void requireCategoryBudget(int count, int remainingBytes, int remainingBudget) {
         if (count < 0 || count > MAX_IDS_PER_CATEGORY || count * 2L > remainingBytes
                 || count * 2L > remainingBudget) throw new IllegalArgumentException("Invalid renderer report category budget");
+    }
+
+    /** Reject before map allocation; each skeleton entry requires id (>=2 bytes) + 51 float32s (204 bytes). */
+    public static void requireSkeletonBudget(int count, int remainingBytes, int remainingBudget) {
+        long minPerEntry = 2L + HumanoidJointPositions.COORD_WIRE_BYTES;
+        if (count < 0 || count > MAX_SKELETONS_PER_REPORT
+                || count * minPerEntry > remainingBytes
+                || count * minPerEntry > remainingBudget) {
+            throw new IllegalArgumentException("Invalid renderer report skeleton budget");
+        }
     }
 
     /** Check aggregate wire cost, including noncanonical input lengths measured by codec. */
@@ -46,23 +62,44 @@ public final class RendererDiscoveryUpload {
 
     /** One wire chunk. Index is zero-based; every chunk of a report repeats the count. */
     public record Chunk<T>(int index, int count, List<T> inspected, List<T> vanillaHumanoid,
-                           List<T> extendedHumanoid, List<T> vanillaSpider) {
+                           List<T> extendedHumanoid, List<T> vanillaSpider,
+                           int formatVersion,
+                           Map<T, HumanoidJointPositions> skeletons) {
+        public Chunk(int index, int count, List<T> inspected, List<T> vanillaHumanoid,
+                     List<T> extendedHumanoid, List<T> vanillaSpider) {
+            this(index, count, inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                    REPORT_FORMAT_V1, Map.of());
+        }
+
         public Chunk {
+            if (formatVersion != REPORT_FORMAT_V1 && formatVersion != REPORT_FORMAT_V2) {
+                throw new IllegalArgumentException("Unsupported renderer report format version: " + formatVersion);
+            }
             inspected = List.copyOf(inspected);
             vanillaHumanoid = List.copyOf(vanillaHumanoid);
             extendedHumanoid = List.copyOf(extendedHumanoid);
             vanillaSpider = List.copyOf(vanillaSpider);
+            skeletons = skeletons == null || skeletons.isEmpty() ? Map.of() : Map.copyOf(skeletons);
         }
     }
 
     /** A fully reassembled report, ready for RendererDiscoveryReportProcessor. */
     public record Report<T>(String fingerprint, Set<T> inspected, Set<T> vanillaHumanoid,
-                            Set<T> extendedHumanoid, Set<T> vanillaSpider) {
+                            Set<T> extendedHumanoid, Set<T> vanillaSpider,
+                            int formatVersion,
+                            Map<T, HumanoidJointPositions> skeletons) {
+        public Report(String fingerprint, Set<T> inspected, Set<T> vanillaHumanoid,
+                      Set<T> extendedHumanoid, Set<T> vanillaSpider) {
+            this(fingerprint, inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                    REPORT_FORMAT_V1, Map.of());
+        }
+
         public Report {
             inspected = Set.copyOf(inspected);
             vanillaHumanoid = Set.copyOf(vanillaHumanoid);
             extendedHumanoid = Set.copyOf(extendedHumanoid);
             vanillaSpider = Set.copyOf(vanillaSpider);
+            skeletons = skeletons == null || skeletons.isEmpty() ? Map.of() : Map.copyOf(skeletons);
         }
     }
 
@@ -100,11 +137,42 @@ public final class RendererDiscoveryUpload {
     public static <T> List<Chunk<T>> split(Set<T> inspected, Set<T> vanillaHumanoid,
                                            Set<T> extendedHumanoid, Set<T> vanillaSpider,
                                            Function<T, String> toWire, int byteBudget) {
+        return split(inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                Map.of(), toWire, byteBudget);
+    }
+
+    /**
+     * Splits classifications and optional 17-joint canonical bind-model coordinates
+     * into bounded chunks sharing a single byte budget.
+     */
+    public static <T> List<Chunk<T>> split(Set<T> inspected, Set<T> vanillaHumanoid,
+                                           Set<T> extendedHumanoid, Set<T> vanillaSpider,
+                                           Map<T, HumanoidJointPositions> skeletons,
+                                           Function<T, String> toWire, int byteBudget) {
+        Map<T, HumanoidJointPositions> safeSkeletons = skeletons == null ? Map.of() : skeletons;
+        if (safeSkeletons.size() > MAX_SKELETONS_PER_REPORT) {
+            throw new IllegalArgumentException("Too many skeletons in renderer discovery report: "
+                    + safeSkeletons.size());
+        }
+        for (Map.Entry<T, HumanoidJointPositions> entry : safeSkeletons.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                throw new IllegalArgumentException("Skeleton entry must not be null");
+            }
+            if (!extendedHumanoid.contains(entry.getKey())) {
+                throw new IllegalArgumentException("Skeleton entry is not in extendedHumanoid: "
+                        + toWire.apply(entry.getKey()));
+            }
+        }
+        int formatVersion = safeSkeletons.isEmpty() ? REPORT_FORMAT_V1 : REPORT_FORMAT_V2;
+
         List<List<T>> categories = List.of(
                 sorted(inspected, toWire), sorted(vanillaHumanoid, toWire),
                 sorted(extendedHumanoid, toWire), sorted(vanillaSpider, toWire));
-        List<List<List<T>>> chunks = new ArrayList<>();
-        List<List<T>> current = emptyChunk();
+        List<T> sortedSkeletonKeys = new ArrayList<>(safeSkeletons.keySet());
+        sortedSkeletonKeys.sort(Comparator.comparing(toWire));
+
+        List<ChunkBuilder<T>> chunks = new ArrayList<>();
+        ChunkBuilder<T> current = new ChunkBuilder<>();
         int used = 0;
         for (int category = 0; category < categories.size(); category++) {
             for (T id : categories.get(category)) {
@@ -112,12 +180,25 @@ public final class RendererDiscoveryUpload {
                 if (size > byteBudget) throw new IllegalArgumentException("Single renderer ID exceeds chunk byte budget");
                 if (used > 0 && used + size > byteBudget) {
                     chunks.add(current);
-                    current = emptyChunk();
+                    current = new ChunkBuilder<>();
                     used = 0;
                 }
-                current.get(category).add(id);
+                current.categories.get(category).add(id);
                 used += size;
             }
+        }
+        for (T id : sortedSkeletonKeys) {
+            int size = encodedUtfSize(toWire.apply(id)) + HumanoidJointPositions.COORD_WIRE_BYTES;
+            if (size > byteBudget) {
+                throw new IllegalArgumentException("Single skeleton entry exceeds chunk byte budget");
+            }
+            if (used > 0 && used + size > byteBudget) {
+                chunks.add(current);
+                current = new ChunkBuilder<>();
+                used = 0;
+            }
+            current.skeletons.put(id, safeSkeletons.get(id));
+            used += size;
         }
         chunks.add(current);
         if (chunks.size() > MAX_CHUNKS) {
@@ -128,10 +209,19 @@ public final class RendererDiscoveryUpload {
         int count = chunks.size();
         List<Chunk<T>> result = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
-            List<List<T>> parts = chunks.get(index);
-            result.add(new Chunk<>(index, count, parts.get(0), parts.get(1), parts.get(2), parts.get(3)));
+            ChunkBuilder<T> builder = chunks.get(index);
+            result.add(new Chunk<>(index, count,
+                    builder.categories.get(0), builder.categories.get(1),
+                    builder.categories.get(2), builder.categories.get(3),
+                    formatVersion, builder.skeletons));
         }
         return List.copyOf(result);
+    }
+
+    private static final class ChunkBuilder<T> {
+        final List<List<T>> categories = List.of(
+                new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        final Map<T, HumanoidJointPositions> skeletons = new HashMap<>();
     }
 
     private static <T> List<T> sorted(Set<T> ids, Function<T, String> toWire) {
@@ -142,10 +232,6 @@ public final class RendererDiscoveryUpload {
         List<T> list = new ArrayList<>(ids);
         list.sort(Comparator.comparing(toWire));
         return list;
-    }
-
-    private static <T> List<List<T>> emptyChunk() {
-        return List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
     }
 
     /**
@@ -161,9 +247,25 @@ public final class RendererDiscoveryUpload {
                                              Collection<T> vanillaHumanoid,
                                              Collection<T> extendedHumanoid,
                                              Collection<T> vanillaSpider) {
+            return accept(operator, nonce, fingerprint, index, count,
+                    inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                    REPORT_FORMAT_V1, Map.of());
+        }
+
+        public synchronized Result<T> accept(UUID operator, UUID nonce, String fingerprint,
+                                             int index, int count, Collection<T> inspected,
+                                             Collection<T> vanillaHumanoid,
+                                             Collection<T> extendedHumanoid,
+                                             Collection<T> vanillaSpider,
+                                             int formatVersion,
+                                             Map<T, HumanoidJointPositions> skeletons) {
             if (operator == null || nonce == null || fingerprint == null) {
                 pending.remove(operator);
                 return Result.rejected("missing header");
+            }
+            if (formatVersion != REPORT_FORMAT_V1 && formatVersion != REPORT_FORMAT_V2) {
+                pending.remove(operator);
+                return Result.rejected("unsupported format version " + formatVersion);
             }
             if (count < 1 || count > MAX_CHUNKS || index < 0 || index >= count) {
                 pending.remove(operator);
@@ -172,9 +274,10 @@ public final class RendererDiscoveryUpload {
 
             Pending<T> report = pending.get(operator);
             if (report == null || !report.nonce.equals(nonce)) {
-                report = new Pending<>(nonce, fingerprint, count);
+                report = new Pending<>(nonce, fingerprint, count, formatVersion);
                 pending.put(operator, report);
-            } else if (report.count != count || !report.fingerprint.equals(fingerprint)) {
+            } else if (report.count != count || !report.fingerprint.equals(fingerprint)
+                    || report.formatVersion != formatVersion) {
                 pending.remove(operator);
                 return Result.rejected("inconsistent chunk header");
             }
@@ -195,12 +298,39 @@ public final class RendererDiscoveryUpload {
                 return Result.rejected("too many entity ids");
             }
 
+            if (skeletons != null && !skeletons.isEmpty()) {
+                if (formatVersion != REPORT_FORMAT_V2) {
+                    pending.remove(operator);
+                    return Result.rejected("unexpected skeletons in v1 report");
+                }
+                for (Map.Entry<T, HumanoidJointPositions> entry : skeletons.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) {
+                        pending.remove(operator);
+                        return Result.rejected("null skeleton entry");
+                    }
+                    if (report.skeletons.putIfAbsent(entry.getKey(), entry.getValue()) != null) {
+                        pending.remove(operator);
+                        return Result.rejected("duplicate skeleton entry");
+                    }
+                }
+                if (report.skeletons.size() > MAX_SKELETONS_PER_REPORT) {
+                    pending.remove(operator);
+                    return Result.rejected("too many skeletons");
+                }
+            }
+
             if (report.received.size() < report.count) {
                 return Result.incomplete();
             }
             pending.remove(operator);
+            for (T id : report.skeletons.keySet()) {
+                if (!report.extendedHumanoid.contains(id)) {
+                    return Result.rejected("skeleton entry not in extendedHumanoid");
+                }
+            }
             return Result.complete(new Report<>(report.fingerprint, report.inspected,
-                    report.vanillaHumanoid, report.extendedHumanoid, report.vanillaSpider));
+                    report.vanillaHumanoid, report.extendedHumanoid, report.vanillaSpider,
+                    report.formatVersion, report.skeletons));
         }
 
         public synchronized void clear(UUID operator) {
@@ -216,16 +346,19 @@ public final class RendererDiscoveryUpload {
         final UUID nonce;
         final String fingerprint;
         final int count;
+        final int formatVersion;
         final Set<Integer> received = new HashSet<>();
         final Set<T> inspected = new HashSet<>();
         final Set<T> vanillaHumanoid = new HashSet<>();
         final Set<T> extendedHumanoid = new HashSet<>();
         final Set<T> vanillaSpider = new HashSet<>();
+        final Map<T, HumanoidJointPositions> skeletons = new HashMap<>();
 
-        Pending(UUID nonce, String fingerprint, int count) {
+        Pending(UUID nonce, String fingerprint, int count, int formatVersion) {
             this.nonce = nonce;
             this.fingerprint = fingerprint;
             this.count = count;
+            this.formatVersion = formatVersion;
         }
     }
 

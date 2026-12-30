@@ -61,7 +61,10 @@ public final class GolemExecutionSupport {
 
     private static boolean same(AnimationAccessor<? extends StaticAnimation> a,
                                 AnimationAccessor<? extends StaticAnimation> b) {
-        return a != null && b != null && (a == b || a.registryName().equals(b.registryName()));
+        if (a == null || b == null) return false;
+        if (a == b) return true;
+        var nameA = a.registryName();
+        return nameA != null && nameA.equals(b.registryName());
     }
 
     public static AnimationAccessor<ExecutionHitAnimation> victim(ExecutionTypeManager.Type type) {
@@ -183,8 +186,11 @@ public final class GolemExecutionSupport {
                         && ExecutionInputAuthority.isNativeExecutorAnimation(originalAttack.get())
                         && originalVictim.get().getClass() == ExecutionHitAnimation.class
                         && originalAttack.get().getArmature().get() instanceof HumanoidArmature) {
-                    String attackId = originalAttack.registryName().toString();
-                    String victimId = originalVictim.registryName().toString();
+                    var attackName = originalAttack.registryName();
+                    var victimName = originalVictim.registryName();
+                    if (attackName == null || victimName == null) return selected;
+                    String attackId = attackName.toString();
+                    String victimId = victimName.toString();
                     pair = nativeAlias(selected);
                     if (pair == null) pair = GolemCategoryFallbackPolicy.observedPair(attackId, victimId);
                     if (pair == null) {
@@ -274,7 +280,8 @@ public final class GolemExecutionSupport {
                     || Float.compare(selected.rotationOffset(), source.rotationOffset()) != 0
                     || selected.totalTick() != source.totalTick()) continue;
             var attack = source.executionAnimation();
-            if (available(attack) && ExecutionInputAuthority.isNativeExecutorAnimation(attack.get())
+            if (available(attack) && attack.registryName() != null
+                    && ExecutionInputAuthority.isNativeExecutorAnimation(attack.get())
                     && attack.get().getArmature().get() instanceof HumanoidArmature)
                 attacks.add(attack.registryName().toString());
         }

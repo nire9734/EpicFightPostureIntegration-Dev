@@ -1,7 +1,9 @@
 package dev.nire9734.epicfightposture.neoforge.client;
 import com.mojang.logging.LogUtils;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryUpload;
 import dev.nire9734.epicfightposture.neoforge.NeoForgeServerSettings;
 import dev.nire9734.epicfightposture.neoforge.discovery.NeoForgeEnvironmentFingerprint;
@@ -16,19 +18,27 @@ import org.slf4j.Logger;
 public final class NeoForgeRendererDiscoveryClient {
     private static final Logger LOGGER = LogUtils.getLogger();
     private record Snapshot(Set<ResourceLocation> inspected, Set<ResourceLocation> vanilla,
-                            Set<ResourceLocation> extended, Set<ResourceLocation> spiders) {
+                            Set<ResourceLocation> extended, Set<ResourceLocation> spiders,
+                            Map<ResourceLocation, HumanoidJointPositions> skeletons) {
         private Snapshot {
             inspected = Set.copyOf(inspected);
             vanilla = Set.copyOf(vanilla);
             extended = Set.copyOf(extended);
             spiders = Set.copyOf(spiders);
+            skeletons = skeletons == null || skeletons.isEmpty() ? Map.of() : Map.copyOf(skeletons);
         }
     }
-    private static volatile Snapshot lastScan = new Snapshot(Set.of(), Set.of(), Set.of(), Set.of());
+    private static volatile Snapshot lastScan = new Snapshot(Set.of(), Set.of(), Set.of(), Set.of(), Map.of());
 
     public static void record(Set<ResourceLocation> inspected, Set<ResourceLocation> vanilla,
                               Set<ResourceLocation> extended, Set<ResourceLocation> spiders) {
-        lastScan = new Snapshot(inspected, vanilla, extended, spiders);
+        record(inspected, vanilla, extended, spiders, Map.of());
+    }
+
+    public static void record(Set<ResourceLocation> inspected, Set<ResourceLocation> vanilla,
+                              Set<ResourceLocation> extended, Set<ResourceLocation> spiders,
+                              Map<ResourceLocation, HumanoidJointPositions> skeletons) {
+        lastScan = new Snapshot(inspected, vanilla, extended, spiders, skeletons);
     }
     public static void requestServerRescanAfterReload() {
         if (!NeoForgeServerSettings.isLocalAutomaticCompatibilityEnabled()) return;
@@ -44,7 +54,7 @@ public final class NeoForgeRendererDiscoveryClient {
         List<RendererDiscoveryUpload.Chunk<ResourceLocation>> chunks;
         try {
             chunks = RendererDiscoveryUpload.split(s.inspected(), s.vanilla(), s.extended(), s.spiders(),
-                    ResourceLocation::toString, RendererDiscoveryUpload.CHUNK_ID_BYTE_BUDGET);
+                    s.skeletons(), ResourceLocation::toString, RendererDiscoveryUpload.CHUNK_ID_BYTE_BUDGET);
         } catch (IllegalArgumentException tooLarge) {
             LOGGER.warn("EFPI could not send its renderer discovery report: {}", tooLarge.getMessage());
             return;

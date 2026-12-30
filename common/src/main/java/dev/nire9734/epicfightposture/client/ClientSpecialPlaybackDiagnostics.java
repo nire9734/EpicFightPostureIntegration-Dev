@@ -90,7 +90,9 @@ public final class ClientSpecialPlaybackDiagnostics {
         var player = patch.getAnimator().getPlayerFor(null);
         if (player == null) return "no_player";
         var real = player.getRealAnimation();
-        return (real == null || real.isEmpty() ? "empty" : real.registryName().toString())
+        String label = real == null || real.isEmpty() ? "empty"
+                : real.registryName() == null ? "unregistered" : real.registryName().toString();
+        return label
                 + "[elapsed=" + player.getElapsedTime() + ",end=" + player.isEnd() + "]";
     }
 

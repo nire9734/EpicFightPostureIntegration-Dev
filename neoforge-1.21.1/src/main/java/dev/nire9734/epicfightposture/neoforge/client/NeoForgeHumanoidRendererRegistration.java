@@ -34,6 +34,7 @@ import yesman.epicfight.api.asset.SelfAccessor;
 import yesman.epicfight.api.client.event.EpicFightClientEventHooks;
 import yesman.epicfight.api.client.event.types.registry.RegisterPatchedRenderersEvent;
 import yesman.epicfight.api.client.model.SkinnedMesh;
+import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.HumanoidArmatureFactory;
 import dev.nire9734.epicfightposture.compat.profile.BodyProfileContracts;
 import dev.nire9734.epicfightposture.compat.profile.BodyProfileKind;
@@ -88,6 +89,7 @@ public final class NeoForgeHumanoidRendererRegistration {
         Set<ResourceLocation> vanillaIds = new HashSet<>();
         Set<ResourceLocation> extendedIds = new HashSet<>();
         Set<ResourceLocation> spiderIds = new HashSet<>();
+        Map<ResourceLocation, HumanoidJointPositions> extendedSkeletons = new java.util.HashMap<>();
         for (EntityType<?> type : candidates) {
             ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
             if (id == null) continue;
@@ -106,7 +108,7 @@ public final class NeoForgeHumanoidRendererRegistration {
                 continue;
             }
             inspected.add(id);
-            RegistrationAttempt attempt = registerHumanoid(event, type);
+            RegistrationAttempt attempt = registerHumanoid(event, type, extendedSkeletons);
             if (attempt.backend() != null) {
                 String backend = attempt.backend();
                 // The actual validated backend is authoritative. Inferring it
@@ -120,7 +122,7 @@ public final class NeoForgeHumanoidRendererRegistration {
                 coverage.put(id, attempt.failure());
             }
         }
-        NeoForgeRendererDiscoveryClient.record(inspected, vanillaIds, extendedIds, spiderIds);
+        NeoForgeRendererDiscoveryClient.record(inspected, vanillaIds, extendedIds, spiderIds, extendedSkeletons);
         NeoForgeRendererCoverage.write(coverage);
         Map<String, Integer> verifiedByBackend = new TreeMap<>();
         for (String outcome : coverage.values()) {
@@ -143,7 +145,8 @@ public final class NeoForgeHumanoidRendererRegistration {
     }
 
     private static RegistrationAttempt registerHumanoid(RegisterPatchedRenderersEvent.AddEntity event,
-                                            EntityType<?> type) {
+                                            EntityType<?> type,
+                                            Map<ResourceLocation, HumanoidJointPositions> extendedSkeletons) {
         if (!NeoForgeAutoCompatibility.mayPrepareRenderer(type)) return RegistrationAttempt.rejected("config");
         if (!rendererSlotIsFree(event, type)) return RegistrationAttempt.rejected("renderer_registration_slot");
         ResourceLocation id = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type);
@@ -251,6 +254,17 @@ public final class NeoForgeHumanoidRendererRegistration {
                         unused -> new NeoForgeRiggedSpecialRenderer(prepared));
                 if (!NeoForgeAutoCompatibility.completeClientRigRegistration(type))
                             return RegistrationAttempt.rejected("rig_contract");
+                if (skeleton != null) {
+                    try {
+                        HumanoidJointPositions pos = HumanoidJointPositions.fromDescriptor(skeleton);
+                        if (pos.validateStructure() == null) {
+                            extendedSkeletons.put(id, pos);
+                            NeoForgeAutoCompatibility.recordClientArmatureHash(type, pos.canonicalHash());
+                        }
+                    } catch (RuntimeException ignored) {
+                        LOGGER.debug("EFPI skipped syncing invalid client skeleton positions for {}", id);
+                    }
+                }
                         NeoForgeHumanoidRenderGate.verified(type);
                 LOGGER.info("EFPI NeoForge verified {} rigged renderer for {}", prepared.backend(), id);
                 return RegistrationAttempt.verified(prepared.backend());

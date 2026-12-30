@@ -28,7 +28,7 @@ import java.util.UUID;
 public final class RendererDiscoveryStore {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final int SCHEMA_VERSION = 2;
+    private static final int SCHEMA_VERSION = 3;
     private static final String CACHE_DIRECTORY = "cache";
     private static final String FILE_NAME = RendererDiscoveryShared.CACHE_FILE_NAME;
     private static final int MAX_REPORT_ENVIRONMENTS = 64;
@@ -39,6 +39,8 @@ public final class RendererDiscoveryStore {
     /** Published without allocating a new set on every posture eligibility check. */
     private static volatile Set<ResourceLocation> runtimeApproved = Set.of();
     private static volatile ActiveTargets runtimeApprovedKinds = ActiveTargets.empty();
+    private static volatile Map<ResourceLocation, HumanoidJointPositions> runtimeApprovedSkeletons = Map.of();
+    private static volatile Set<ResourceLocation> runtimeSkeletonConflicts = Set.of();
 
     /** Promotes the previous process's pending lists before Epic Fight patch registration. */
     public static synchronized ActiveTargets bootstrap(String serverFingerprint, Path configDirectory) {
@@ -82,6 +84,19 @@ public final class RendererDiscoveryStore {
             Set<ResourceLocation> vanillaHumanoid,
             Set<ResourceLocation> extendedHumanoid,
             Set<ResourceLocation> vanillaSpider) {
+        return acceptReport(environmentFingerprint, inspected, vanillaHumanoid,
+                extendedHumanoid, vanillaSpider, Map.of());
+    }
+
+    public static synchronized UpdateResult acceptReport(
+            String environmentFingerprint,
+            Set<ResourceLocation> inspected,
+            Set<ResourceLocation> vanillaHumanoid,
+            Set<ResourceLocation> extendedHumanoid,
+            Set<ResourceLocation> vanillaSpider,
+            Map<ResourceLocation, HumanoidJointPositions> skeletons) {
+        Map<ResourceLocation, HumanoidJointPositions> safeSkeletons =
+                skeletons == null || skeletons.isEmpty() ? Map.of() : Map.copyOf(skeletons);
         if (!state.reports.containsKey(environmentFingerprint)
                 && state.reports.size() >= MAX_REPORT_ENVIRONMENTS) {
             LOGGER.warn("Ignoring EFPI renderer discovery report because {} environment reports are already stored",
@@ -90,13 +105,14 @@ public final class RendererDiscoveryStore {
         }
 
         Report existing = state.reports.get(environmentFingerprint);
-        if (existing != null && existing.matches(inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider)) {
+        if (existing != null && existing.matches(inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider, safeSkeletons)) {
             return currentResult(true);
         }
 
         state.reports.put(environmentFingerprint,
                 new Report(new HashSet<>(inspected), new HashSet<>(vanillaHumanoid),
-                        new HashSet<>(extendedHumanoid), new HashSet<>(vanillaSpider)));
+                        new HashSet<>(extendedHumanoid), new HashSet<>(vanillaSpider),
+                        safeSkeletons));
         rebuildPending();
         publishRuntimeApproved();
         save();
@@ -123,14 +139,28 @@ public final class RendererDiscoveryStore {
             Set<ResourceLocation> vanillaHumanoid,
             Set<ResourceLocation> extendedHumanoid,
             Set<ResourceLocation> vanillaSpider) {
+        return acceptOperatorReport(operatorId, environmentFingerprint, inspected,
+                vanillaHumanoid, extendedHumanoid, vanillaSpider, Map.of());
+    }
+
+    public static synchronized UpdateResult acceptOperatorReport(
+            UUID operatorId,
+            String environmentFingerprint,
+            Set<ResourceLocation> inspected,
+            Set<ResourceLocation> vanillaHumanoid,
+            Set<ResourceLocation> extendedHumanoid,
+            Set<ResourceLocation> vanillaSpider,
+            Map<ResourceLocation, HumanoidJointPositions> skeletons) {
         if (operatorId == null || environmentFingerprint == null) {
             return currentResult(false);
         }
+        Map<ResourceLocation, HumanoidJointPositions> safeSkeletons =
+                skeletons == null || skeletons.isEmpty() ? Map.of() : Map.copyOf(skeletons);
         String suffix = "@" + operatorId;
         String key = environmentFingerprint + suffix;
 
         Report previous = state.reports.get(key);
-        if (previous != null && previous.matches(inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider)
+        if (previous != null && previous.matches(inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider, safeSkeletons)
                 && state.reports.keySet().stream().noneMatch(stored ->
                         !stored.equals(key) && (stored.endsWith(suffix) || stored.equals(environmentFingerprint)))) {
             return currentResult(true);
@@ -148,7 +178,7 @@ public final class RendererDiscoveryStore {
         }
         state.reports.keySet().removeIf(stored -> stored.endsWith(suffix)
                 || stored.equals(environmentFingerprint));
-        return acceptReport(key, inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider);
+        return acceptReport(key, inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider, safeSkeletons);
     }
 
     public enum Revocation { REMOVED, NOT_FOUND, SAVE_FAILED }
@@ -230,6 +260,22 @@ public final class RendererDiscoveryStore {
         result.addAll(state.pendingExtended);
         result.addAll(state.pendingSpider);
         runtimeApproved = Set.copyOf(result);
+        runtimeApprovedSkeletons = Map.copyOf(state.pendingSkeletons);
+        runtimeSkeletonConflicts = Set.copyOf(state.skeletonConflicts);
+    }
+
+    /** Conflict-free, consensus-approved 17-joint skeletons keyed by entity ID. */
+    public static Map<ResourceLocation, HumanoidJointPositions> approvedSkeletons() {
+        return runtimeApprovedSkeletons;
+    }
+
+    public static HumanoidJointPositions approvedSkeleton(ResourceLocation id) {
+        return id == null ? null : runtimeApprovedSkeletons.get(id);
+    }
+
+    /** Extended humanoid IDs whose operator reports disagreed or had missing skeleton data. */
+    public static Set<ResourceLocation> skeletonConflicts() {
+        return runtimeSkeletonConflicts;
     }
 
     public static synchronized Set<ResourceLocation> conflicts() {
@@ -278,10 +324,49 @@ public final class RendererDiscoveryStore {
             }
         }
 
+        Map<ResourceLocation, HumanoidJointPositions> pendingSkeletons = new HashMap<>();
+        Set<ResourceLocation> skeletonConflicts = new HashSet<>();
+        var sortedReports = state.reports.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .toList();
+        for (ResourceLocation id : pendingExtended) {
+            int extendedReports = 0;
+            int skeletonPresent = 0;
+            HumanoidJointPositions baseline = null;
+            boolean disagreed = false;
+            for (Map.Entry<String, Report> entry : sortedReports) {
+                Report report = entry.getValue();
+                if (!report.extendedHumanoid.contains(id)) {
+                    continue;
+                }
+                extendedReports++;
+                HumanoidJointPositions candidate = report.skeletons.get(id);
+                if (candidate == null) {
+                    continue;
+                }
+                skeletonPresent++;
+                if (baseline == null) {
+                    baseline = candidate;
+                } else if (!baseline.matches(candidate, HumanoidJointPositions.MATCH_EPSILON)) {
+                    disagreed = true;
+                }
+            }
+            if (skeletonPresent == 0) {
+                continue;
+            }
+            if (disagreed || skeletonPresent != extendedReports) {
+                skeletonConflicts.add(id);
+            } else {
+                pendingSkeletons.put(id, baseline);
+            }
+        }
+
         state.pendingVanilla = pendingVanilla;
         state.pendingExtended = pendingExtended;
         state.pendingSpider = pendingSpider;
         state.conflicts = conflicts;
+        state.pendingSkeletons = pendingSkeletons;
+        state.skeletonConflicts = skeletonConflicts;
     }
 
     private static State load() {
@@ -330,8 +415,12 @@ public final class RendererDiscoveryStore {
                     if (hasOverlap(vanilla, extended) || hasOverlap(vanilla, spider) || hasOverlap(extended, spider)) {
                         continue;
                     }
-                    loaded.reports.put(entry.getKey(), new Report(inspected, vanilla, extended, spider));
+                    Map<ResourceLocation, HumanoidJointPositions> skeletons = readSkeletons(reportObject.get("skeletons"), extended);
+                    loaded.reports.put(entry.getKey(), new Report(inspected, vanilla, extended, spider, skeletons));
                 }
+            }
+            if (!loaded.reports.isEmpty()) {
+                rebuildPendingInto(loaded);
             }
             return loaded;
         } catch (Exception exception) {
@@ -380,6 +469,9 @@ public final class RendererDiscoveryStore {
                         report.add("vanilla_humanoid", toJsonArray(entry.getValue().vanillaHumanoid));
                         report.add("extended_humanoid", toJsonArray(entry.getValue().extendedHumanoid));
                         report.add("vanilla_spider", toJsonArray(entry.getValue().vanillaSpider));
+                        if (!entry.getValue().skeletons.isEmpty()) {
+                            report.add("skeletons", toSkeletonJson(entry.getValue().skeletons));
+                        }
                         reports.add(entry.getKey(), report);
                     });
             root.add("reports", reports);
@@ -503,29 +595,92 @@ public final class RendererDiscoveryStore {
         boolean unsupported;
     }
 
+    private static void rebuildPendingInto(State target) {
+        State previous = state;
+        state = target;
+        try {
+            rebuildPending();
+        } finally {
+            state = previous;
+        }
+    }
+
+    private static JsonObject toSkeletonJson(Map<ResourceLocation, HumanoidJointPositions> skeletons) {
+        JsonObject obj = new JsonObject();
+        skeletons.entrySet().stream()
+                .sorted(Comparator.comparing(e -> e.getKey().toString()))
+                .forEach(entry -> {
+                    JsonArray arr = new JsonArray(HumanoidJointPositions.FLOAT_COUNT);
+                    for (float v : entry.getValue().toFloatArray()) {
+                        arr.add(v);
+                    }
+                    obj.add(entry.getKey().toString(), arr);
+                });
+        return obj;
+    }
+
+    private static Map<ResourceLocation, HumanoidJointPositions> readSkeletons(
+            JsonElement element, Set<ResourceLocation> allowedExtended) {
+        Map<ResourceLocation, HumanoidJointPositions> result = new HashMap<>();
+        if (element == null || !element.isJsonObject()) {
+            return result;
+        }
+        for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+            if (result.size() >= RendererDiscoveryUpload.MAX_SKELETONS_PER_REPORT) {
+                break;
+            }
+            ResourceLocation id = ResourceLocation.tryParse(entry.getKey());
+            if (id == null || !allowedExtended.contains(id) || !entry.getValue().isJsonArray()) {
+                continue;
+            }
+            JsonArray arr = entry.getValue().getAsJsonArray();
+            if (arr.size() != HumanoidJointPositions.FLOAT_COUNT) {
+                continue;
+            }
+            try {
+                float[] coords = new float[HumanoidJointPositions.FLOAT_COUNT];
+                for (int i = 0; i < coords.length; i++) {
+                    coords[i] = arr.get(i).getAsFloat();
+                }
+                HumanoidJointPositions positions = new HumanoidJointPositions(coords);
+                if (positions.validateStructure() == null) {
+                    result.put(id, positions);
+                }
+            } catch (RuntimeException ignored) {
+                // Skip invalid persisted entries; fail-closed without crashing startup.
+            }
+        }
+        return result;
+    }
+
     private static final class Report {
         final Set<ResourceLocation> inspected;
         final Set<ResourceLocation> vanillaHumanoid;
         final Set<ResourceLocation> extendedHumanoid;
         final Set<ResourceLocation> vanillaSpider;
+        final Map<ResourceLocation, HumanoidJointPositions> skeletons;
 
         Report(
                 Set<ResourceLocation> inspected,
                 Set<ResourceLocation> vanillaHumanoid,
                 Set<ResourceLocation> extendedHumanoid,
-                Set<ResourceLocation> vanillaSpider) {
+                Set<ResourceLocation> vanillaSpider,
+                Map<ResourceLocation, HumanoidJointPositions> skeletons) {
             this.inspected = inspected;
             this.vanillaHumanoid = vanillaHumanoid;
             this.extendedHumanoid = extendedHumanoid;
             this.vanillaSpider = vanillaSpider;
+            this.skeletons = skeletons == null || skeletons.isEmpty() ? Map.of() : Map.copyOf(skeletons);
         }
 
         boolean matches(Set<ResourceLocation> inspected, Set<ResourceLocation> vanillaHumanoid,
-                        Set<ResourceLocation> extendedHumanoid, Set<ResourceLocation> vanillaSpider) {
+                        Set<ResourceLocation> extendedHumanoid, Set<ResourceLocation> vanillaSpider,
+                        Map<ResourceLocation, HumanoidJointPositions> skeletons) {
             return this.inspected.equals(inspected)
                     && this.vanillaHumanoid.equals(vanillaHumanoid)
                     && this.extendedHumanoid.equals(extendedHumanoid)
-                    && this.vanillaSpider.equals(vanillaSpider);
+                    && this.vanillaSpider.equals(vanillaSpider)
+                    && this.skeletons.equals(skeletons);
         }
     }
 
@@ -538,6 +693,8 @@ public final class RendererDiscoveryStore {
         Set<ResourceLocation> pendingExtended = new HashSet<>();
         Set<ResourceLocation> pendingSpider = new HashSet<>();
         Set<ResourceLocation> conflicts = new HashSet<>();
+        Map<ResourceLocation, HumanoidJointPositions> pendingSkeletons = new HashMap<>();
+        Set<ResourceLocation> skeletonConflicts = new HashSet<>();
         final Map<String, Report> reports = new HashMap<>();
 
         private State(String serverFingerprint) {

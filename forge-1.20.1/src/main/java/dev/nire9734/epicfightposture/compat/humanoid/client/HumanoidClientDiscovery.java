@@ -3,6 +3,7 @@ package dev.nire9734.epicfightposture.compat.humanoid.client;
 import dev.nire9734.epicfightposture.PostureServerConfig;
 import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.compat.humanoid.HumanoidEnvironmentFingerprint;
+import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryUpload;
 import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
 import dev.nire9734.epicfightposture.compat.profile.BodyProfileContracts;
@@ -138,8 +139,8 @@ public final class HumanoidClientDiscovery {
         List<RendererDiscoveryUpload.Chunk<ResourceLocation>> chunks;
         try {
             chunks = RendererDiscoveryUpload.split(scan.inspected(), scan.vanillaHumanoid(),
-                    scan.extendedHumanoid(), scan.vanillaSpider(), ResourceLocation::toString,
-                    RendererDiscoveryUpload.CHUNK_ID_BYTE_BUDGET);
+                    scan.extendedHumanoid(), scan.vanillaSpider(), scan.extendedSkeletons(),
+                    ResourceLocation::toString, RendererDiscoveryUpload.CHUNK_ID_BYTE_BUDGET);
         } catch (IllegalArgumentException tooLarge) {
             LOGGER.warn("EFPI could not send its renderer discovery report: {}", tooLarge.getMessage());
             return;
@@ -165,7 +166,20 @@ public final class HumanoidClientDiscovery {
             Set<ResourceLocation> vanillaSpider,
             Set<EntityType<?>> vanillaHumanoidTypes,
             Set<EntityType<?>> extendedHumanoidTypes,
-            Set<EntityType<?>> vanillaSpiderTypes) {
+            Set<EntityType<?>> vanillaSpiderTypes,
+            Map<ResourceLocation, HumanoidJointPositions> extendedSkeletons) {
+        public ScanSnapshot(
+                Set<ResourceLocation> inspected,
+                Set<ResourceLocation> vanillaHumanoid,
+                Set<ResourceLocation> extendedHumanoid,
+                Set<ResourceLocation> vanillaSpider,
+                Set<EntityType<?>> vanillaHumanoidTypes,
+                Set<EntityType<?>> extendedHumanoidTypes,
+                Set<EntityType<?>> vanillaSpiderTypes) {
+            this(inspected, vanillaHumanoid, extendedHumanoid, vanillaSpider,
+                    vanillaHumanoidTypes, extendedHumanoidTypes, vanillaSpiderTypes, Map.of());
+        }
+
         public ScanSnapshot {
             inspected = inspected == null ? Set.of() : Set.copyOf(inspected);
             vanillaHumanoid = vanillaHumanoid == null ? Set.of() : Set.copyOf(vanillaHumanoid);
@@ -174,6 +188,8 @@ public final class HumanoidClientDiscovery {
             vanillaHumanoidTypes = vanillaHumanoidTypes == null ? Set.of() : Set.copyOf(vanillaHumanoidTypes);
             extendedHumanoidTypes = extendedHumanoidTypes == null ? Set.of() : Set.copyOf(extendedHumanoidTypes);
             vanillaSpiderTypes = vanillaSpiderTypes == null ? Set.of() : Set.copyOf(vanillaSpiderTypes);
+            extendedSkeletons = extendedSkeletons == null || extendedSkeletons.isEmpty()
+                    ? Map.of() : Map.copyOf(extendedSkeletons);
         }
 
         public Set<ResourceLocation> humanoid() {

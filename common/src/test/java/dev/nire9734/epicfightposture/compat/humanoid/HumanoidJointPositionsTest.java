@@ -1,0 +1,113 @@
+package dev.nire9734.epicfightposture.compat.humanoid;
+
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidJoint;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidTopology;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class HumanoidJointPositionsTest {
+    /** Builds a realistic upright humanoid scaled by heightFactor (1.0 == ~1.8m player). */
+    static HumanoidJointPositions upright(float heightFactor) {
+        float[] coords = new float[HumanoidJointPositions.FLOAT_COUNT];
+        put(coords, HumanoidJoint.ROOT, 0.0f, 0.90f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.SPINE, 0.0f, 1.05f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.CHEST, 0.0f, 1.25f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.NECK, 0.0f, 1.38f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.HEAD, 0.0f, 1.48f * heightFactor, 0.0f);
+
+        put(coords, HumanoidJoint.SHOULDER_LEFT, -0.28f * heightFactor, 1.28f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.ELBOW_LEFT, -0.32f * heightFactor, 1.00f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.WRIST_LEFT, -0.34f * heightFactor, 0.72f * heightFactor, 0.0f);
+
+        put(coords, HumanoidJoint.SHOULDER_RIGHT, 0.28f * heightFactor, 1.28f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.ELBOW_RIGHT, 0.32f * heightFactor, 1.00f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.WRIST_RIGHT, 0.34f * heightFactor, 0.72f * heightFactor, 0.0f);
+
+        put(coords, HumanoidJoint.HIP_LEFT, -0.14f * heightFactor, 0.85f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.KNEE_LEFT, -0.14f * heightFactor, 0.45f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.ANKLE_LEFT, -0.14f * heightFactor, 0.05f * heightFactor, 0.0f);
+
+        put(coords, HumanoidJoint.HIP_RIGHT, 0.14f * heightFactor, 0.85f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.KNEE_RIGHT, 0.14f * heightFactor, 0.45f * heightFactor, 0.0f);
+        put(coords, HumanoidJoint.ANKLE_RIGHT, 0.14f * heightFactor, 0.05f * heightFactor, 0.0f);
+        return new HumanoidJointPositions(coords);
+    }
+
+    private static void put(float[] coords, HumanoidJoint joint, float x, float y, float z) {
+        int base = HumanoidTopology.ORDER.indexOf(joint) * 3;
+        coords[base] = x;
+        coords[base + 1] = y;
+        coords[base + 2] = z;
+    }
+
+    @Test
+    void roundTripsDescriptorAndNormalizesNegativeZero() {
+        HumanoidJointPositions base = upright(2.2f);
+        float[] withNegZero = base.toFloatArray();
+        withNegZero[0] = -0.0f;
+        HumanoidJointPositions normalized = new HumanoidJointPositions(withNegZero);
+
+        assertEquals(base, normalized);
+        assertEquals(base.canonicalHash(), normalized.canonicalHash());
+        assertEquals(16, base.canonicalHash().length());
+
+        HumanoidSkeletonDescriptor descriptor = base.toDescriptor(new SkeletonKey("test:giant", "sync"));
+        HumanoidJointPositions roundTripped = HumanoidJointPositions.fromDescriptor(descriptor);
+        assertEquals(base, roundTripped);
+        assertEquals(base.canonicalHash(), roundTripped.canonicalHash());
+    }
+
+    @Test
+    void rejectsMalformedOrNonFiniteCoordinates() {
+        assertThrows(IllegalArgumentException.class, () -> new HumanoidJointPositions(new float[10]));
+        float[] nan = upright(1.0f).toFloatArray();
+        nan[5] = Float.NaN;
+        assertThrows(IllegalArgumentException.class, () -> new HumanoidJointPositions(nan));
+        float[] inf = upright(1.0f).toFloatArray();
+        inf[12] = Float.POSITIVE_INFINITY;
+        assertThrows(IllegalArgumentException.class, () -> new HumanoidJointPositions(inf));
+    }
+
+    @Test
+    void validatesTopologyAndEntityDimensions() {
+        HumanoidJointPositions player = upright(1.0f);
+        assertNull(player.validateForEntity(0.6f, 1.8f));
+        // Spoofed 1.8m player skeleton for a 4.0m boss must be rejected.
+        assertNotNull(player.validateForEntity(2.5f, 4.0f));
+
+        HumanoidJointPositions boss = upright(2.22f);
+        assertNull(boss.validateForEntity(2.5f, 4.0f));
+        // Spoofed giant skeleton for a 1.8m mob must be rejected.
+        assertNotNull(boss.validateForEntity(0.6f, 1.8f));
+
+        // Zero or NaN dimensions must fail closed.
+        assertNotNull(player.validateForEntity(0.0f, 1.8f));
+        assertNotNull(player.validateForEntity(0.6f, Float.NaN));
+
+        // Inverted head below root must fail topology validation.
+        float[] inverted = player.toFloatArray();
+        put(inverted, HumanoidJoint.HEAD, 0.0f, 0.2f, 0.0f);
+        assertNotNull(new HumanoidJointPositions(inverted).validateStructure());
+
+        // Collapsed left/right shoulders must fail topology validation.
+        float[] collapsed = player.toFloatArray();
+        put(collapsed, HumanoidJoint.SHOULDER_LEFT, 0.0f, 1.28f, 0.0f);
+        put(collapsed, HumanoidJoint.SHOULDER_RIGHT, 0.0f, 1.28f, 0.0f);
+        assertNotNull(new HumanoidJointPositions(collapsed).validateStructure());
+    }
+
+    @Test
+    void detectsMatchAndConflictAgainstEpsilon() {
+        HumanoidJointPositions a = upright(1.0f);
+        float[] near = a.toFloatArray();
+        near[3] += 0.01f;
+        assertTrue(a.matches(new HumanoidJointPositions(near), HumanoidJointPositions.MATCH_EPSILON));
+
+        float[] far = a.toFloatArray();
+        far[3] += 0.05f;
+        assertFalse(a.matches(new HumanoidJointPositions(far), HumanoidJointPositions.MATCH_EPSILON));
+    }
+}
