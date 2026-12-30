@@ -1,4 +1,6 @@
 # ソース索引 — 4.0.0移行
+
+> 現行コードのソース索引は [現行仕様の目次](current/ARCHITECTURE.md) から担当分冊内の固定ソースリンクを参照。この文書のパス・実行経路には旧3.5.0/4.0.0の研究固有や削除済みのものを含む。現行の事実として利用しない。
 FOUNDATION.1の純粋共通データ基盤・FOUNDATION.2の独立raw capture/fingerprint・FOUNDATION.3の対応/評価/順位付け・FOUNDATION.4の骨格補完・FOUNDATION.5の単一Pose変換・FOUNDATION.6の純粋clip生成・FOUNDATION.7の対象固有mesh/CPU skinning・FOUNDATION.8の資産索引/3動作純処理組合せ・FOUNDATION.9の横断統合/構造化診断は有限検証済み。PREPARE.3の確認済み移行台帳・外部API根は[PREPARE](PREPARE.md)。以下の旧索引にはCLEANUP.2以前の削除済み名も含むため、未確認名の存在を前提にしない。新規パスは作成時に追加。
 
 ## PREPAREで確認した実パス（3.5.0固定HEAD 8fb94a73、4.0.0で同一ソース）

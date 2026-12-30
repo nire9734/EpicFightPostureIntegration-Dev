@@ -1,4 +1,6 @@
 # EFPI 4.0.0 — 承認済み基本設計（DESIGN.0–8d）
+
+> この文書は保全した4.0.0研究の設計。現行3.4.1系の設計・実装は [現行アーキテクチャ](current/ARCHITECTURE.md) を参照。旧承認は現行での実装承認ではない。
 承認済み・未実装。2026-12-27 JST。3.5.0 RUNTIME.7dの限定経路から新規汎用基盤へ変更する。基盤の信頼性/精度を最優先し、品質・性能の追加改善は段階分離。工程進捗は[HANDOFF](../../HANDOFF.md)、開発規約は[AGENTS](../../AGENTS.md)、工程は[ROADMAP](ROADMAP.md)、検証は[VERIFICATION](VERIFICATION.md)、実ソース索引は[SOURCE_MAP](SOURCE_MAP.md)。
 
 | 設計 | 分冊 | 内容 |

@@ -1,5 +1,7 @@
 # Multipartの安全条件と隔離プレビュー
 
+> 現行の既存安全判定、両loaderのソース入口と未実装事項は [COMPATIBILITY](current/COMPATIBILITY.md)、既存の行動抑制は [COMBAT_SAFETY](current/COMBAT_SAFETY.md) を参照。この文書は診断結果と設計候補を記録する。
+
 ## 拒否経路
 
 ForgeではEpic FightがEntityTypeをキーにPatch factoryを呼ぶ。標準の `PartEntity` は親の型を引き継ぐため、型だけでは親と子を区別できない。 `VanillaHumanoidCompat.canPreparePatch` は子を `NOT_LIVING` で先に拒否し、親については `AutomaticPatchSafety` が `isMultipartEntity` または `getParts` の実装元を比較する。独自実装はコンストラクタ途中で呼ばずに `STRUCTURAL_MULTIPART` で保留する。NeoForgeにも同等の早期判定がある。

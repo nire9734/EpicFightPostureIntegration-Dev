@@ -1,5 +1,7 @@
 # 3.4.1基準 BASE
 
+> 現在の処理仕様・ソース入口は [現行アーキテクチャ](current/ARCHITECTURE.md) を参照。この文書は3.4.1基準の実測・再現記録として管理する。
+
 ## BASE.1 固定点
 
 公開3.4.1は `e45ab97f302014ed0befeac5654a4663c9977b82`。Dev `base-3.4.1` はこのコミットの直系。新しいリリース版は未定。Forge 1.20.1 / 47.4.10 / Java 17 / Gradle 8.8、NeoForge 1.21.1 / 21.1.264 / Java 21 / Gradle 9.2.1。EF/CEのCurseMaven file IDはForge 10509594/10130990、NeoForge 10567689/10081971。実観測はForge、Cataclysm 3.31・Lionfish 3.0・Curios 5.14.1+1.20.1。4.0.0はコード `b6842911435082b4080937c6b0bcb6de527cba9a`、管理文書 `a6d6dcd`、旧進捗13/41。[研究終了時のHANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/a6d6dcdfb0ed6befaefc0ed31ec430498ce6e272/HANDOFF.md) ／ [ATTACH.1–6](I1_ATTACH.md)

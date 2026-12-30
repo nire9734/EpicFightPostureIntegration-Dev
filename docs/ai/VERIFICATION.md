@@ -1,4 +1,6 @@
 # 4.0.0 検証・診断の規約
+
+> 現行3.4.1系の検証は [VALIDATION](current/VALIDATION.md) と [BASE_341](BASE_341.md) を参照。以下は旧4.0.0の研究/CI規約であり、その固有の工程・コマンドを現行に要求しない。
 進捗はHANDOFF、詳細設計は[DESIGN](DESIGN.md)。3.4.1継承基準・PREPAREで固定する3.5.0 HEAD・INTEGRATION.9基盤HEADを区別。旧実機結果は[固定HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/HANDOFF.md) §4、旧検証文書は[履歴](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/10e3cf95d0e71c2a3e3f69e32f395a45c297f617/docs/ai/VERIFICATION.md)（廃止フラグとpreviewを現行手順としない）。
 ## CI
 コードHEADとGitHub Actionsのhead_shaを照合し、Forge Java17、NeoForge Java21、Windows bootstrapの結果を確認。失敗時は該当jobのerror行と前後だけ取得し、原因から最小修正。build/testの成功、JAR verificationと成果物、実機結果を区別する。public CIは移行元の証明のみ。4.0.0の探索pushではFULLの3ジョブをskip。固定候補で明示的FULLを実施し、各job成功、head_sha一致を要求。[LOCAL_DEVELOPMENT](LOCAL_DEVELOPMENT.md) の起動手順を参照。skip/ローカル合格は正式CIの代替でない。旧枝/PRの既存起動条件と全正式検査内容は維持。
