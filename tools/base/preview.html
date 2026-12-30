@@ -42,7 +42,7 @@ function chooseTarget(){
   chooseClip();
 }
 function chooseClip(){
-  selection=model?.clips[clip.value]; frame=0; playStart=performance.now();
+  selection=model?.clips?.[clip.value]; frame=0; playStart=performance.now();
   seek.max=Math.max(0,(selection?.frames.length??1)-1); seek.value=0;
   const r=data.targets[mob.value];
   el("status").textContent=[r.result,r.clientPatch||r.serverPatch,r.backend||r.backendRejection,selection?.animation,
@@ -76,7 +76,8 @@ function draw(now){
   const original=el("original").checked;
   if(playing&&selection&&!el("bind").checked&&!original){
     const t=selection.frames.at(-1).time;
-    frame=Math.min(selection.frames.length-1,Math.floor(((now-playStart)/1000%Math.max(t,1e-6))*60));
+    const elapsed=Math.max(0,(now-playStart)/1000);
+    frame=Math.min(selection.frames.length-1,Math.floor((elapsed%Math.max(t,1e-6))*60));
   }
   seek.value=frame;
   const bind=el("bind").checked;
