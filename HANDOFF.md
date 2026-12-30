@@ -1,23 +1,31 @@
-# HANDOFF — 累積実環境検証・手動検証準備完了（コード固定 `6aa2c06`）
+# HANDOFF — 個体別 S2C 追従同期 `EntityFollowGate` 実装完了・再監査待ち（コード固定 `6422b16`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `6aa2c06bea20898b322945c9850fc619433f3d70`**）。
+- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `6422b163cf6ec95175e01a01942774c23836a64a`**）。
 - **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054`・code `0022078`）。
 - **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
-- **保全済み検証 JAR（`.efpi-local/manual-verify-6aa2c06/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
-  - Forge 1.20.1: `BD0959F6DE55A9A7FF606F540F9145FB3ABB79213C6C105AB3F586DC46CA30CB`
-  - NeoForge 1.21.1: `6BC1F55CC4A3AFCEA73D59215C0EB3D2A23B0DA98A29EFFD76B1BCC336050300`
-  - 旧保全 JAR（`434fb7d` / `d231d63` / `e4c7f60` / `aeca8ca` / `0022078`）は未変更維持。
-- **今回修正（累積自己監査で検出した 2 件）**:
-  - **S2C 完全スナップショットの最大サイズ超過修正**: `SyncedArmatureStatus.MAX_ENTRIES = 2048` を単一フレーム `24_000 bytes` 内に収める `splitSnapshot`（`16_000 bytes/packet`・単調増加 `revision`）と `SyncedArmatureState.snapshotMessages()` を実装。
-  - **`COMPARISON_CACHE` の実体参照安全性強化**: `SyncedArmatureValidator.CachedCheck` に `WeakReference<Armature> expectedRef` を保持し、同一 `expectedKey` 下でも参照先 Armature が置換されれば即再評価。
-- **自動検証結果（`6aa2c06`）**:
-  - **Forge 1.20.1 `test build`**: 成功（**586/586 passed**、`checkHumanoidCoreDependencies`・`reobfJar`・実 `FriendlyByteBuf` Codec テスト含む）。
-  - **NeoForge 1.21.1 `test build`**: 成功（**553/553 passed**・実 `RegistryFriendlyByteBuf` Codec テスト含む）。
-  - **Forge 1.20.1 Dedicated Server 実起動**（`dedserver-multipart`, `-Defpi.enableMultipartProductionCandidate=true`）: `EXIT=0`・`Done (5.274s)!`・**schema 2 → schema 3 移行確認**・`EFPI stored reports: 0`・既存保存済み `Netherite Monstrosity` の `HOLD_OWNER_UNAVAILABLE owner=MISSING; follow and overrides paused` 確認。
-  - **NeoForge 1.21.1 Dedicated Server 実起動**（`neoforge-smoke-server`, 6 Mod セット）: `EXIT=0`・`Done (2.042s)!`・**schema 2 → schema 3 移行確認**・`EFPI registered 2 NeoForge automatic compatibility target(s)`・`EFPI stored reports: 0`。
-- **重要な設計上の検証結論（回帰テストで再現済み）**:
-  - `SyncedArmatureStatusSyncTest.provesEntityTypeSyncAloneDivergesWhenServerHoldsOldRigAndClientHoldsNewRig`: **`Server = 旧 Armature (contract1)`・`Client = 新 Armature (contract2)` の同一個体**では、`EntityType` 単位の S2C 同期（`APPLIED`, `contract2`）のみでは **`Server = PAUSED (STALE_ENTITY_ARMATURE)` vs `Client = ALLOWED (REMOTE_SYNCED_MATCH)`** の乖離が起きることを実証。解消には最小の個体別 S2C 追従停止フラグ（例: `(entityId, uuid, serverFollowAllowed)`）が必要（承認待ち・未実装）。
-- **手動検証待ち／未確認**:
-  - 実 Client 接続が必要な検証（S2C 初回スナップショット受信、Server/Client 実 `contractHash`・`STRICT_GEOMETRY_PROXIMITY` 一致、Part 追従位置・ダメージ転送・ガードブレイク・処刑・死亡解放、再接続・Chunk 再読込、競合・取消・戦闘中延期・canonical 復帰、旧個体 vs 新規個体）。
+- **保全済み検証 JAR（`.efpi-local/manual-verify-6422b16/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
+  - Forge 1.20.1: `2FB1110B44FCCAD563858A1477BEBDCAF27810F98FF9DE84F6A31369D46BAB56`
+  - NeoForge 1.21.1: `94B140A8671DEEA94827F4F6AFB7802A5C83FFFC0D9963009B40FB961779BEA4`
+  - 配置済み検証環境（SHA-256 一致確認済み）: `.efpi-local/dedserver-multipart/mods/`、`.efpi-local/neoforge-verify-mods/`、`.efpi-local/neoforge-smoke-server/server/mods/`。
+  - 旧保全 JAR（`434fb7d` / `d231d63` / `e4c7f60` / `aeca8ca` / `0022078` / `6aa2c06`）は未変更維持。
+- **今回実装（`6422b16` — 20ファイル・Forge/NeoForge 対称）**:
+  - **個体別 S2C 追従許可同期 `EntityFollowGate`**（`NetworkProtocol`: `"mod 3.4.1 (rig-sync v3)"`）:
+    - 共通 `EntityFollowGate`（`FORMAT_VERSION = 1`・`MAX_FRAME_BYTES = 128`・`(entityId, entityUuid, approvalGeneration, sequence, allowed)`）。
+    - Forge `EntityFollowGatePacket`（ID `8`・`PLAY_TO_CLIENT`）／NeoForge `EntityFollowGatePayload`（`playToClient`）。
+    - Server `ServerTracker`: 変化時・`StartTracking`（`forceSend=true`）のみ送信し、毎 tick 送信を抑制。死亡・離脱時は終端 `allowed=false` 送信後に追跡解除。
+    - Client `ClientStore`: 未受信・UUID 不一致・`approvalGeneration` 不一致・旧 `sequence` は fail-closed 拒否。Entity ID 再利用時は新 UUID で置換し、旧 UUID での `remove` は無視。
+    - `VanillaHumanoidCompat` / `NeoForgeAutoCompatibility` の 5 引数 `evaluateFollowEligibility` で、**Client 自身の実 Armature 契約検証 AND `EntityFollowGate.CLIENT.isAllowed(...)`** の両成立を要求。
+    - `LoggingIn` / `LoggingOut` / `ServerStoppedEvent` / Client `LevelEvent.Unload` / `clearAll()` でキャッシュを破棄。
+- **自動検証結果**:
+  - **`6422b16` Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**590/590 passed**、`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar`・`EntityFollowGateTest`・実 `FriendlyByteBuf` `EntityFollowGatePacketCodecTest` 含む）。
+  - **`6422b16` NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**557/557 passed**、`EntityFollowGateTest`・実 `RegistryFriendlyByteBuf` `EntityFollowGatePayloadCodecTest` 含む）。
+  - （参考・前コード `6aa2c06`）Dedicated Server 実起動確認済み: Forge `EXIT=0`・`Done (5.274s)!`・schema `2→3` 移行・保存済み `Netherite Monstrosity` fail-closed 停止 / NeoForge `EXIT=0`・`Done (2.042s)!`・schema `2→3` 移行・2 ターゲット登録。`6422b16` JAR は配置済み・再起動確認は未実施。
+- **回帰テスト実証事項（`EntityFollowGateTest`）**:
+  - `Server = 旧 Armature / Client = 新 Armature` の同一個体乖離が、Server 発の個体別 `allowed=false` 受信で双方停止することを確認。
+  - 逆方向（`Server = 許可 / Client = 旧 Armature`）でも Client 実 Armature 検査で停止することを確認。
+  - Entity ID 再利用、旧世代/旧 `sequence` パケット拒否、`EntityType` 承認世代変更による旧許可失効、`StartTracking` 強制送信、同一状態時の再送抑制、死亡/離脱時の終端拒否を確認。
+- **未確認・保留事項**:
+  - **独立再監査完了まで手動検証は保留**（`dedserver-multipart` / `neoforge-smoke-server` は新 JAR 配置済み）。
+  - 実 Client 接続が必要な検証（S2C 初回スナップショット & 個体別追従許可受信、Server/Client 実 `contractHash`・`STRICT_GEOMETRY_PROXIMITY` 一致、Part 追従位置・ダメージ転送・ガードブレイク・処刑・死亡解放、再接続・Chunk 再読込、競合・取消・戦闘中延期・canonical 復帰、旧個体 vs 新規個体）。
   - 複数クライアント（2 アカウント同時接続）は追加アカウント不在のため実環境未検証。
-- **承認境界**: **正式 FULL CI・個体別追従停止フラグ追加・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
+- **承認境界**: **手動検証着手（独立再監査後）・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
