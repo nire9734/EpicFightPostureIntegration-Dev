@@ -13,19 +13,23 @@ import java.util.Set;
 
 /**
  * Pure, loader-independent, Mob-agnostic geometry binder mapping multipart child
- * {@code PartEntity} hitboxes to fitted skeleton joints by bind-pose proximity
- * and unambiguity.
+ * {@code PartEntity} hitboxes to fitted skeleton joints.
  *
- * <p>Design invariants:
+ * <p>M-10/M-11 invariants:
  * <ul>
  *   <li>Zero Mob IDs, part names, fixed multipliers, or hardcoded fallback joints.</li>
- *   <li>Ambiguous or distant parts remain {@code unmapped} under native mod control
- *       (never force-assigned to {@code Head} or any default joint).</li>
- *   <li>Static bind-time relative offsets and joint rotations are preserved using
- *       full rigid-frame transforms ({@code p_anim = j_anim + R_anim * offset_bind}).</li>
- *   <li>Any part topology change (spawn/despawn/regeneration) or non-finite /
- *       out-of-range result invalidates follow and falls back immediately to
- *       native part positioning.</li>
+ *   <li>Optional {@code meshOwnerHints} (when supplied from existing Mesh/Skin-Weight
+ *       analysis) cross-check geometry; mismatches leave the part {@code unmapped}
+ *       instead of blindly overriding.</li>
+ *   <li>All 3x3 rotation matrices are validated as proper rotations (orthonormal
+ *       columns, {@code det ≈ +1}): scaling, shear, reflection, and degenerate
+ *       matrices are rejected.</li>
+ *   <li>Duplicate joint IDs are rejected in both {@link #bind} and
+ *       {@link #computeFollowTargets}.</li>
+ *   <li>Each part is keyed by {@code (partEntityId, instanceToken)} so regeneration
+ *       reusing the same Minecraft entity ID immediately invalidates binding.</li>
+ *   <li>A {@code skeletonGeneration} token invalidates bindings immediately when
+ *       the fitted armature changes.</li>
  *   <li>Never reads or alters damage forwarding, multipliers, invulnerability,
  *       or AI logic.</li>
  * </ul>
@@ -36,6 +40,9 @@ public final class MultipartJointBinder {
             0.0, 1.0, 0.0,
             0.0, 0.0, 1.0
     };
+    // Tolerates float32 rounding in Epic Fight armatures (observed 0.9988 on BIPED Tool_R/Tool_L)
+    // while strictly rejecting scaling, shear, reflection, and degenerate matrices.
+    private static final double ORTHO_EPSILON = 5.0E-3;
 
     private MultipartJointBinder() {}
 
@@ -78,6 +85,38 @@ public final class MultipartJointBinder {
             return true;
         }
 
+        /**
+         * Verifies that {@code rot3x3} is a proper rotation matrix in SO(3):
+         * unit-length columns, pairwise orthogonal, determinant {@code ≈ +1}.
+         * Rejects scaling, shear, reflection, and degenerate matrices.
+         */
+        public boolean isProperRotation() {
+            if (!isFinite()) return false;
+            double c0x = rot3x3[0], c0y = rot3x3[3], c0z = rot3x3[6];
+            double c1x = rot3x3[1], c1y = rot3x3[4], c1z = rot3x3[7];
+            double c2x = rot3x3[2], c2y = rot3x3[5], c2z = rot3x3[8];
+            double n0 = c0x * c0x + c0y * c0y + c0z * c0z;
+            double n1 = c1x * c1x + c1y * c1y + c1z * c1z;
+            double n2 = c2x * c2x + c2y * c2y + c2z * c2z;
+            if (Math.abs(n0 - 1.0) > ORTHO_EPSILON
+                    || Math.abs(n1 - 1.0) > ORTHO_EPSILON
+                    || Math.abs(n2 - 1.0) > ORTHO_EPSILON) {
+                return false;
+            }
+            double d01 = c0x * c1x + c0y * c1y + c0z * c1z;
+            double d02 = c0x * c2x + c0y * c2y + c0z * c2z;
+            double d12 = c1x * c2x + c1y * c2y + c1z * c2z;
+            if (Math.abs(d01) > ORTHO_EPSILON
+                    || Math.abs(d02) > ORTHO_EPSILON
+                    || Math.abs(d12) > ORTHO_EPSILON) {
+                return false;
+            }
+            double det = c0x * (c1y * c2z - c1z * c2y)
+                    - c1x * (c0y * c2z - c0z * c2y)
+                    + c2x * (c0y * c1z - c0z * c1y);
+            return Math.abs(det - 1.0) <= ORTHO_EPSILON;
+        }
+
         Vec3 mul(Vec3 v) {
             return new Vec3(
                     rot3x3[0] * v.x + rot3x3[1] * v.y + rot3x3[2] * v.z,
@@ -95,7 +134,26 @@ public final class MultipartJointBinder {
         }
     }
 
-    public record PartSample(int partEntityId, Vec3 worldCenter, double halfX, double halfY, double halfZ) {
+    public record PartIdentity(int partEntityId, long instanceToken) implements Comparable<PartIdentity> {
+        @Override
+        public int compareTo(PartIdentity o) {
+            int cmp = Integer.compare(this.partEntityId, o.partEntityId);
+            return cmp != 0 ? cmp : Long.compare(this.instanceToken, o.instanceToken);
+        }
+    }
+
+    public record PartSample(
+            int partEntityId,
+            long instanceToken,
+            Vec3 worldCenter,
+            double halfX,
+            double halfY,
+            double halfZ
+    ) {
+        public PartIdentity identity() {
+            return new PartIdentity(partEntityId, instanceToken);
+        }
+
         public boolean isValid() {
             return worldCenter != null && worldCenter.isFinite()
                     && Double.isFinite(halfX) && halfX >= 0.0
@@ -108,12 +166,19 @@ public final class MultipartJointBinder {
         }
     }
 
-    public record Binding(int partEntityId, int jointId, Vec3 bindJointLocalOffset, double bindDistance) {}
+    public record Binding(
+            int partEntityId,
+            long instanceToken,
+            int jointId,
+            Vec3 bindJointLocalOffset,
+            double bindDistance
+    ) {}
 
     public record BindingResult(
+            long skeletonGeneration,
             Map<Integer, Binding> bindings,
             Set<Integer> unmappedPartIds,
-            List<Integer> topologyKey
+            List<PartIdentity> topologyKey
     ) {
         public BindingResult {
             bindings = Collections.unmodifiableMap(new LinkedHashMap<>(bindings));
@@ -124,10 +189,7 @@ public final class MultipartJointBinder {
 
     public record FollowTarget(int partEntityId, int jointId, Vec3 worldCenter) {}
 
-    /**
-     * Converts a world-space offset relative to an entity into model/local space
-     * using Minecraft's entity body yaw convention ({@code 180 - yBodyRot}).
-     */
+    /** Converts a world-space center into model/local space using {@code 180 - yBodyRot}. */
     public static Vec3 worldToLocal(Vec3 worldCenter, Vec3 entityPos, double bodyYawDeg) {
         return worldCenter.sub(entityPos).rotateY(-Math.toRadians(180.0 - bodyYawDeg));
     }
@@ -137,16 +199,31 @@ public final class MultipartJointBinder {
         return localPos.rotateY(Math.toRadians(180.0 - bodyYawDeg)).add(entityPos);
     }
 
-    /**
-     * Computes unambiguous bind-pose part-to-joint bindings purely from geometry.
-     * Distant or ambiguous parts are left in {@link BindingResult#unmappedPartIds()}.
-     */
+    /** Convenience overload with no external mesh-owner hints. */
     public static Optional<BindingResult> bind(
+            long skeletonGeneration,
             double entityHeight,
             Vec3 entityPos,
             double bodyYawDeg,
             List<PartSample> parts,
             List<JointPose> bindJoints
+    ) {
+        return bind(skeletonGeneration, entityHeight, entityPos, bodyYawDeg, parts, bindJoints, Map.of());
+    }
+
+    /**
+     * Computes unambiguous bind-pose part-to-joint bindings purely from geometry
+     * (cross-checked against optional {@code meshOwnerHints} when supplied).
+     * Distant, ambiguous, or hint-conflicting parts stay {@code unmapped}.
+     */
+    public static Optional<BindingResult> bind(
+            long skeletonGeneration,
+            double entityHeight,
+            Vec3 entityPos,
+            double bodyYawDeg,
+            List<PartSample> parts,
+            List<JointPose> bindJoints,
+            Map<Integer, Integer> meshOwnerHints
     ) {
         if (!Double.isFinite(entityHeight) || entityHeight <= 0.0
                 || entityPos == null || !entityPos.isFinite()
@@ -157,12 +234,13 @@ public final class MultipartJointBinder {
         }
         Set<Integer> seenJoints = new HashSet<>();
         for (JointPose j : bindJoints) {
-            if (j == null || !j.isFinite() || !seenJoints.add(j.jointId())) {
+            if (j == null || !j.isProperRotation() || !seenJoints.add(j.jointId())) {
                 return Optional.empty();
             }
         }
 
-        List<Integer> topology = new ArrayList<>(parts.size());
+        Map<Integer, Integer> hints = meshOwnerHints == null ? Map.of() : meshOwnerHints;
+        List<PartIdentity> topology = new ArrayList<>(parts.size());
         Set<Integer> seenParts = new HashSet<>();
         Map<Integer, Binding> bindings = new LinkedHashMap<>();
         Set<Integer> unmapped = new LinkedHashSet<>();
@@ -174,7 +252,7 @@ public final class MultipartJointBinder {
             if (part == null || !part.isValid() || !seenParts.add(part.partEntityId())) {
                 return Optional.empty();
             }
-            topology.add(part.partEntityId());
+            topology.add(part.identity());
             Vec3 localCenter = worldToLocal(part.worldCenter(), entityPos, bodyYawDeg);
             double maxAllowed = baseReach + part.halfDiagonal();
 
@@ -195,24 +273,29 @@ public final class MultipartJointBinder {
 
             boolean tooFar = best == null || bestDist > maxAllowed;
             boolean ambiguous = bindJoints.size() > 1 && (secondDist - bestDist) < minMargin;
-            if (tooFar || ambiguous) {
+            Integer hint = hints.get(part.partEntityId());
+            boolean hintMismatch = hint != null && (best == null || hint.intValue() != best.jointId());
+            if (tooFar || ambiguous || hintMismatch) {
                 unmapped.add(part.partEntityId());
             } else {
                 Vec3 localOffset = best.mulTranspose(localCenter.sub(best.localPos()));
-                bindings.put(part.partEntityId(), new Binding(part.partEntityId(), best.jointId(), localOffset, bestDist));
+                bindings.put(part.partEntityId(), new Binding(
+                        part.partEntityId(), part.instanceToken(), best.jointId(), localOffset, bestDist));
             }
         }
         Collections.sort(topology);
-        return Optional.of(new BindingResult(bindings, unmapped, topology));
+        return Optional.of(new BindingResult(skeletonGeneration, bindings, unmapped, topology));
     }
 
     /**
      * Evaluates updated world centers for all unambiguously bound parts during a
-     * special animation frame. Returns {@link Optional#empty()} (signalling
-     * immediate fallback to native mod positioning) if topology changed, a joint
-     * disappeared, or any transformed coordinate is non-finite / out of range.
+     * special animation frame. Returns {@link Optional#empty()} if the skeleton
+     * generation changed, any part was replaced (even reusing the same entity ID),
+     * any joint ID is duplicated or missing, any rotation matrix is non-rigid,
+     * or any transformed coordinate is non-finite / out of range.
      */
     public static Optional<List<FollowTarget>> computeFollowTargets(
+            long currentSkeletonGeneration,
             BindingResult binding,
             List<PartSample> currentParts,
             List<JointPose> animatedJoints,
@@ -220,19 +303,21 @@ public final class MultipartJointBinder {
             double bodyYawDeg,
             double maxRelativeOffset
     ) {
-        if (binding == null || currentParts == null || animatedJoints == null
+        if (binding == null
+                || binding.skeletonGeneration() != currentSkeletonGeneration
+                || currentParts == null || animatedJoints == null
                 || entityPos == null || !entityPos.isFinite()
                 || !Double.isFinite(bodyYawDeg)
                 || !Double.isFinite(maxRelativeOffset) || maxRelativeOffset <= 0.0) {
             return Optional.empty();
         }
-        List<Integer> currentTopology = new ArrayList<>(currentParts.size());
-        Set<Integer> seen = new HashSet<>();
+        List<PartIdentity> currentTopology = new ArrayList<>(currentParts.size());
+        Set<Integer> seenParts = new HashSet<>();
         for (PartSample part : currentParts) {
-            if (part == null || !part.isValid() || !seen.add(part.partEntityId())) {
+            if (part == null || !part.isValid() || !seenParts.add(part.partEntityId())) {
                 return Optional.empty();
             }
-            currentTopology.add(part.partEntityId());
+            currentTopology.add(part.identity());
         }
         Collections.sort(currentTopology);
         if (!currentTopology.equals(binding.topologyKey())) {
@@ -241,8 +326,9 @@ public final class MultipartJointBinder {
 
         Map<Integer, JointPose> byId = new HashMap<>(animatedJoints.size() * 2);
         for (JointPose j : animatedJoints) {
-            if (j == null || !j.isFinite()) return Optional.empty();
-            byId.put(j.jointId(), j);
+            if (j == null || !j.isProperRotation() || byId.put(j.jointId(), j) != null) {
+                return Optional.empty();
+            }
         }
 
         List<FollowTarget> out = new ArrayList<>(binding.bindings().size());

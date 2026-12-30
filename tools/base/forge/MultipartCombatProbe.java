@@ -220,7 +220,7 @@ public final class MultipartCombatProbe {
             var box = p.getBoundingBox();
             var c = box.getCenter();
             out.add(new MultipartJointBinder.PartSample(
-                    p.getId(),
+                    p.getId(), System.identityHashCode(p),
                     new MultipartJointBinder.Vec3(c.x, c.y, c.z),
                     0.5 * box.getXsize(),
                     0.5 * box.getYsize(),
@@ -368,7 +368,8 @@ public final class MultipartCombatProbe {
                         var bindJoints = snapshotJoints(patch.getArmature(), new Pose());
                         var bindParts = snapshotParts(mob);
                         var entityVec = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
-                        var boundOpt = MultipartJointBinder.bind(mob.getBbHeight(), entityVec, mob.yBodyRot, bindParts, bindJoints);
+                        long skelGen = System.identityHashCode(patch.getArmature());
+                        var boundOpt = MultipartJointBinder.bind(skelGen, mob.getBbHeight(), entityVec, mob.yBodyRot, bindParts, bindJoints);
                         if (boundOpt.isPresent()) {
                             s.binderResult = boundOpt.get();
                             var summary = new ArrayList<String>();
@@ -530,8 +531,9 @@ public final class MultipartCombatProbe {
                         var animJoints = snapshotJoints(patch.getArmature(), patch.getAnimator().getPose(0));
                         var curParts = snapshotParts(mob);
                         var entityVec = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
+                        long skelGen = System.identityHashCode(patch.getArmature());
                         var followOpt = MultipartJointBinder.computeFollowTargets(
-                                s.binderResult, curParts, animJoints, entityVec, mob.yBodyRot, 16.0);
+                                skelGen, s.binderResult, curParts, animJoints, entityVec, mob.yBodyRot, 16.0);
                         if (followOpt.isPresent()) {
                             var targets = followOpt.get();
                             for (var t : targets) {

@@ -19,6 +19,7 @@ import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 
 import java.util.function.DoubleSupplier;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /**
  * Runtime side of {@link ExecutionRangePolicy}, called from the Combat Evolution
@@ -43,10 +44,20 @@ public final class ExecutionRange {
 
     private static volatile BooleanSupplier serverAssassinationEnabled = () -> false;
     private static volatile BooleanSupplier clientAssassinationEnabled = () -> false;
+    private static volatile Predicate<LivingEntity> diagnosticMultipartAdmitted = entity -> false;
 
     public static void installAssassinationPolicy(BooleanSupplier server, BooleanSupplier client) {
         serverAssassinationEnabled = server;
         clientAssassinationEnabled = client;
+    }
+
+    /**
+     * M-09: Fail-closed platform admission predicate restricting diagnostic
+     * multipart execution placement strictly to EFPI-owned, non-quarantined,
+     * actively admitted diagnostic multipart entities.
+     */
+    public static void installDiagnosticMultipartAdmitted(Predicate<LivingEntity> predicate) {
+        diagnosticMultipartAdmitted = predicate == null ? entity -> false : predicate;
     }
 
     /** Only rear assassinations use this additional veto. Normal executions do not. */
@@ -182,6 +193,7 @@ public final class ExecutionRange {
             return MultipartParentPolicy.isDiagnosticOptInEnabled()
                     && target != null
                     && target.isMultipartEntity()
+                    && diagnosticMultipartAdmitted.test(target)
                     && usesMobRearGeometry(executor, target)
                     && customExecutionPosition(executor, target) == null
                     && isBuiltInExecutionType(type);

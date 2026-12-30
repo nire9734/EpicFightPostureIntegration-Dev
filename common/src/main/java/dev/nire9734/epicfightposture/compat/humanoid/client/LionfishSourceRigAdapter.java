@@ -113,6 +113,9 @@ public final class LionfishSourceRigAdapter {
         if (part == null || !visited.add(part)) return;
 
         BindValues bind = bindValues(part);
+        if (!bind.isFinite()) {
+            throw new IllegalArgumentException("Lionfish model contains non-finite bind transform for node " + nodeId);
+        }
         Matrix4f parentPose = new Matrix4f(stack.last().pose());
         SkeletonVec3 pivot = transformPoint(parentPose,
                 bind.positionX / 16.0F, bind.positionY / 16.0F, bind.positionZ / 16.0F);
@@ -202,7 +205,13 @@ public final class LionfishSourceRigAdapter {
     static record BindValues(
             float positionX, float positionY, float positionZ,
             float rotationX, float rotationY, float rotationZ,
-            float scaleX, float scaleY, float scaleZ) {}
+            float scaleX, float scaleY, float scaleZ) {
+        boolean isFinite() {
+            return Float.isFinite(positionX) && Float.isFinite(positionY) && Float.isFinite(positionZ)
+                    && Float.isFinite(rotationX) && Float.isFinite(rotationY) && Float.isFinite(rotationZ)
+                    && Float.isFinite(scaleX) && Float.isFinite(scaleY) && Float.isFinite(scaleZ);
+        }
+    }
 
     private static final class BoundsAccumulator {
         float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY, minZ = Float.POSITIVE_INFINITY;

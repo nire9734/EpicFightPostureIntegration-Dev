@@ -1,8 +1,10 @@
 package dev.nire9734.epicfightposture.compat.humanoid;
 
 import com.mojang.logging.LogUtils;
+import dev.nire9734.epicfightposture.ExecutionRange;
 import dev.nire9734.epicfightposture.ExecutionVictimProtection;
 import dev.nire9734.epicfightposture.HookGuard;
+import dev.nire9734.epicfightposture.MultipartJointBinder;
 import dev.nire9734.epicfightposture.MultipartParentObserver;
 import dev.nire9734.epicfightposture.MultipartParentPolicy;
 import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
@@ -16,6 +18,10 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.entity.PartEntity;
 import org.slf4j.Logger;
+import yesman.epicfight.api.animation.Joint;
+import yesman.epicfight.api.animation.Pose;
+import yesman.epicfight.api.model.Armature;
+import yesman.epicfight.api.utils.math.OpenMatrix4f;
 import yesman.epicfight.gameasset.Animations;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 import yesman.epicfight.world.capabilities.entitypatch.EntityPatch;
@@ -23,7 +29,9 @@ import yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,10 +77,51 @@ public final class ForgeMultipartParentBridge {
         }
     }
 
+    public static final String DIAGNOSTIC_FOLLOW_PROPERTY = "efpi.diagnosticMultipartFollow";
+
     private static final Set<TrackKey> FAILED_ATTACH = ConcurrentHashMap.newKeySet();
     private static final Set<TrackKey> QUARANTINED = ConcurrentHashMap.newKeySet();
+    private static final Set<TrackKey> ADMITTED = ConcurrentHashMap.newKeySet();
+    private static final Map<TrackKey, FollowState> FOLLOW_STATES = new ConcurrentHashMap<>();
+    private static final Map<TrackKey, java.lang.ref.WeakReference<Mob>> FOLLOW_ENTITIES = new ConcurrentHashMap<>();
+
+    private static final class FollowState {
+        MultipartJointBinder.BindingResult binding;
+        boolean overriding;
+        final Map<Integer, MultipartJointBinder.Vec3> savedNativeCenters = new HashMap<>();
+    }
+
+    static {
+        // M-09: restrict diagnostic multipart execution placement strictly to
+        // EFPI-owned, non-quarantined, actively admitted entities.
+        ExecutionRange.installDiagnosticMultipartAdmitted(ForgeMultipartParentBridge::isDiagnosticExecutionPlacementAllowed);
+    }
 
     private ForgeMultipartParentBridge() {}
+
+    public static boolean isDiagnosticFollowEnabled() {
+        return MultipartParentPolicy.isDiagnosticOptInEnabled()
+                && Boolean.getBoolean(DIAGNOSTIC_FOLLOW_PROPERTY);
+    }
+
+    /** M-09 admission gate for diagnostic multipart execution placement. */
+    public static boolean isDiagnosticExecutionPlacementAllowed(LivingEntity target) {
+        if (!MultipartParentPolicy.isDiagnosticOptInEnabled() || target == null || target.level() == null) {
+            return false;
+        }
+        if (!VanillaHumanoidCompat.isStructuralMultipart(target.getClass())) {
+            return false;
+        }
+        TrackKey key = keyOf(target);
+        if (QUARANTINED.contains(key) || !ADMITTED.contains(key)) {
+            return false;
+        }
+        if (EpicFightPatchOwnership.state(target.getType()) != EpicFightPatchOwnership.State.OWNED) {
+            return false;
+        }
+        EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(target, EntityPatch.class);
+        return patch instanceof LightweightHumanoidPatch;
+    }
 
     private static TrackKey keyOf(LivingEntity entity) {
         var level = entity.level();
@@ -218,6 +267,7 @@ public final class ForgeMultipartParentBridge {
             }
             boolean refreshed = ForgeExistingPatchRefresh.refreshSingle(mob, entity.level());
             if (refreshed) {
+                ADMITTED.add(key);
                 if (!key.clientSide()) {
                     // M-08: PlayerEvent.StartTracking already ran before dynamic attach and saw no patch.
                     // Push an initial pristine snapshot so already-tracking clients show the Posture HUD immediately.
@@ -230,6 +280,13 @@ public final class ForgeMultipartParentBridge {
                 }
             } else {
                 FAILED_ATTACH.add(key);
+            }
+        } else if (outcome.allowed() && existing instanceof LightweightHumanoidPatch humanoid) {
+            ADMITTED.add(key);
+            if (isDiagnosticFollowEnabled()) {
+                // Keep bind-pose association fresh before native tick; actual override
+                // runs in tickPostEntityFollow() AFTER native entity tick (e.g. setHeadPart).
+                FOLLOW_ENTITIES.put(key, new java.lang.ref.WeakReference<>(mob));
             }
         } else if (!outcome.allowed() && existing instanceof LightweightHumanoidPatch) {
             if (outcome.isTransientHold()) {
@@ -247,6 +304,8 @@ public final class ForgeMultipartParentBridge {
             // overrides AND releasing active EFPI posture/protection/HUD/neutralize state
             // via existing cleanup mechanisms) without deleting the observer entry.
             if (QUARANTINED.add(key)) {
+                ADMITTED.remove(key);
+                restoreAndClearFollow(key, mob);
                 quarantineCleanup(mob, existing, key.clientSide());
                 LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} parts={} stable={} owner={} partOffset={} decision={}; disabled overrides and released EFPI state",
                         key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
@@ -254,6 +313,158 @@ public final class ForgeMultipartParentBridge {
                         outcome.partOffsetSample(), outcome.decision());
             }
         }
+    }
+
+    private static void updateDiagnosticPartFollow(
+            TrackKey key, Mob mob, LightweightHumanoidPatch patch, boolean clientSide) {
+        Armature arm = patch.getArmature();
+        PartEntity<?>[] rawParts = mob.getParts();
+        if (arm == null || rawParts == null || rawParts.length == 0) {
+            restoreAndClearFollow(key, mob);
+            return;
+        }
+        long skelGen = System.identityHashCode(arm);
+        List<MultipartJointBinder.PartSample> samples = new ArrayList<>(rawParts.length);
+        Map<Integer, PartEntity<?>> partMap = new HashMap<>(rawParts.length * 2);
+        for (PartEntity<?> p : rawParts) {
+            if (p == null || p.isRemoved() || p.getParent() != mob) {
+                restoreAndClearFollow(key, mob);
+                return;
+            }
+            AABB box = p.getBoundingBox();
+            var c = box.getCenter();
+            samples.add(new MultipartJointBinder.PartSample(
+                    p.getId(), System.identityHashCode(p),
+                    new MultipartJointBinder.Vec3(c.x, c.y, c.z),
+                    0.5 * box.getXsize(), 0.5 * box.getYsize(), 0.5 * box.getZsize()));
+            partMap.put(p.getId(), p);
+        }
+
+        boolean specialActive = clientSide
+                ? HumanoidRenderState.shouldOverride(mob)
+                : ExecutionVictimProtection.active(mob);
+        FollowState state = FOLLOW_STATES.computeIfAbsent(key, ignored -> new FollowState());
+
+        if (!specialActive) {
+            if (state.overriding) {
+                restoreSavedParts(state, partMap);
+                state.overriding = false;
+            }
+            // Capture clean bind-pose association while NOT in special state.
+            if (state.binding == null || state.binding.skeletonGeneration() != skelGen) {
+                var bindJoints = collectArmatureJoints(arm, new Pose());
+                var entityPos = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
+                state.binding = MultipartJointBinder.bind(
+                        skelGen, mob.getBbHeight(), entityPos, mob.yBodyRot, samples, bindJoints).orElse(null);
+            }
+            return;
+        }
+
+        if (state.binding == null) {
+            return;
+        }
+        if (!state.overriding) {
+            state.savedNativeCenters.clear();
+            for (var s : samples) {
+                state.savedNativeCenters.put(s.partEntityId(), s.worldCenter());
+            }
+            state.overriding = true;
+        }
+        var animJoints = collectArmatureJoints(arm, patch.getAnimator().getPose(0));
+        var entityPos = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
+        var targets = MultipartJointBinder.computeFollowTargets(
+                skelGen, state.binding, samples, animJoints, entityPos, mob.yBodyRot,
+                MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET);
+        if (targets.isEmpty()) {
+            restoreAndClearFollow(key, mob);
+            return;
+        }
+        for (var t : targets.get()) {
+            PartEntity<?> part = partMap.get(t.partEntityId());
+            if (part == null) continue;
+            // Translate center only; preserve AABB dimensions, hurt(), multipliers, and AI.
+            part.setPos(t.worldCenter().x(), t.worldCenter().y() - 0.5 * part.getBbHeight(), t.worldCenter().z());
+        }
+    }
+
+    private static List<MultipartJointBinder.JointPose> collectArmatureJoints(Armature arm, Pose pose) {
+        OpenMatrix4f[] models = arm.getPoseAsTransformMatrix(pose, false);
+        List<MultipartJointBinder.JointPose> out = new ArrayList<>();
+        collectJoint(arm.rootJoint, models, out);
+        return out;
+    }
+
+    private static void collectJoint(Joint j, OpenMatrix4f[] models, List<MultipartJointBinder.JointPose> out) {
+        OpenMatrix4f m = models[j.getId()];
+        double[] rot = {
+                m.m00, m.m10, m.m20,
+                m.m01, m.m11, m.m21,
+                m.m02, m.m12, m.m22
+        };
+        out.add(new MultipartJointBinder.JointPose(j.getId(), new MultipartJointBinder.Vec3(m.m30, m.m31, m.m32), rot));
+        for (Joint child : j.getSubJoints()) collectJoint(child, models, out);
+    }
+
+    private static void restoreSavedParts(FollowState state, Map<Integer, PartEntity<?>> partMap) {
+        for (var entry : state.savedNativeCenters.entrySet()) {
+            PartEntity<?> part = partMap.get(entry.getKey());
+            if (part != null && !part.isRemoved()) {
+                var c = entry.getValue();
+                part.setPos(c.x(), c.y() - 0.5 * part.getBbHeight(), c.z());
+            }
+        }
+        state.savedNativeCenters.clear();
+    }
+
+    /**
+     * Runs at {@code LevelTickEvent.Phase.END}, strictly AFTER each entity's
+     * native {@code tick()} has completed, so diagnostic follow is not immediately
+     * overwritten by the source mod's part-update call (e.g. {@code setHeadPart}).
+     * O(1) no-op unless {@link #DIAGNOSTIC_FOLLOW_PROPERTY} is enabled and an
+     * admitted multipart parent is tracked.
+     */
+    public static void tickPostEntityFollow(net.minecraft.world.level.Level level) {
+        if (!isDiagnosticFollowEnabled() || level == null || FOLLOW_ENTITIES.isEmpty()) {
+            return;
+        }
+        boolean clientSide = level.isClientSide();
+        int gen = System.identityHashCode(level);
+        var it = FOLLOW_ENTITIES.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            TrackKey key = entry.getKey();
+            if (key.clientSide() != clientSide || key.levelGeneration() != gen) {
+                continue;
+            }
+            Mob mob = entry.getValue().get();
+            if (mob == null || mob.isRemoved() || mob.level() != level || QUARANTINED.contains(key)) {
+                if (mob != null) restoreAndClearFollow(key, mob);
+                else FOLLOW_STATES.remove(key);
+                it.remove();
+                continue;
+            }
+            EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+            if (!(patch instanceof LightweightHumanoidPatch humanoid)) {
+                restoreAndClearFollow(key, mob);
+                it.remove();
+                continue;
+            }
+            HookGuard.run("multipart diagnostic post-tick follow",
+                    () -> updateDiagnosticPartFollow(key, mob, humanoid, clientSide));
+        }
+    }
+
+    private static void restoreAndClearFollow(TrackKey key, Mob mob) {
+        FOLLOW_ENTITIES.remove(key);
+        FollowState state = FOLLOW_STATES.remove(key);
+        if (state == null || !state.overriding || mob == null) return;
+        PartEntity<?>[] rawParts = mob.getParts();
+        if (rawParts == null) return;
+        Map<Integer, PartEntity<?>> partMap = new HashMap<>(rawParts.length * 2);
+        for (PartEntity<?> p : rawParts) {
+            if (p != null) partMap.put(p.getId(), p);
+        }
+        restoreSavedParts(state, partMap);
     }
 
     private static void quarantineCleanup(Mob mob, EntityPatch<?> existing, boolean clientSide) {
@@ -284,14 +495,23 @@ public final class ForgeMultipartParentBridge {
         var level = entity.level();
         TrackKey key = new TrackKey(level.isClientSide(), System.identityHashCode(level),
                 level.dimension().location().toString(), entity.getUUID());
+        if (entity instanceof Mob mob) {
+            restoreAndClearFollow(key, mob);
+        } else {
+            FOLLOW_STATES.remove(key);
+        }
         FAILED_ATTACH.remove(key);
         QUARANTINED.remove(key);
+        ADMITTED.remove(key);
         OBSERVER.invalidate(key.clientSide(), key.levelGeneration(), key.levelKey(), key.parentUuid());
     }
 
     public static void clearAll() {
         FAILED_ATTACH.clear();
         QUARANTINED.clear();
+        ADMITTED.clear();
+        FOLLOW_STATES.clear();
+        FOLLOW_ENTITIES.clear();
         OBSERVER.clearAll();
     }
 }

@@ -20,6 +20,7 @@ allprojects {
             if (p.hasProperty('efpiCombatProbe')) {
                 property 'efpi.base.combat', 'true'
                 property 'efpi.diagnosticMultipartParent', 'true'
+                property 'efpi.diagnosticMultipartFollow', 'true'
                 property 'efpi.runtimeDiagnostics', 'true'
             }
         }

@@ -81,6 +81,14 @@ public final class CommonEvents {
                     event.getServer()));
     }
 
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLevelTickEnd(TickEvent.LevelTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) {
+            HookGuard.run("multipart diagnostic post-tick follow", () ->
+                    dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.tickPostEntityFollow(event.level));
+        }
+    }
+
     @SubscribeEvent
     public static void onGuardBreakSoundStop(ServerStoppedEvent event) {
         GuardBreakSounds.clear(event.getServer());

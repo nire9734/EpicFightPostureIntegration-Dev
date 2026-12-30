@@ -34,8 +34,18 @@ public final class ModelPartSourceRigAdapter {
     public static Capture capture(HierarchicalModel<?> model, SkeletonKey key) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(key, "key");
-
         ModelPart root = Objects.requireNonNull(model.root(), "HierarchicalModel root");
+        return captureRoot(root, key);
+    }
+
+    /**
+     * Converts any explicit {@link ModelPart} root tree (including non-{@code HierarchicalModel}
+     * rigs such as vanilla {@code EntityModel} or {@code AgeableListModel} wrappers) without
+     * speculative reflection or guessed poses.
+     */
+    public static Capture captureRoot(ModelPart root, SkeletonKey key) {
+        Objects.requireNonNull(root, "ModelPart root");
+        Objects.requireNonNull(key, "key");
         List<ModelPart> allParts = root.getAllParts().toList();
         if (allParts.isEmpty()) {
             throw new IllegalArgumentException("HierarchicalModel exposes no ModelPart nodes");
