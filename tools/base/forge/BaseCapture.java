@@ -1,0 +1,423 @@
+package dev.nire9734.epicfightposture.base;
+
+import com.google.gson.Gson;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import dev.nire9734.epicfightposture.AutomaticPatchSafety;
+import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
+import dev.nire9734.epicfightposture.compat.humanoid.client.HumanoidBackendRegistry;
+import dev.nire9734.epicfightposture.compat.humanoid.client.LionfishSourceRigAdapter;
+import dev.nire9734.epicfightposture.compat.humanoid.client.ModelPartSourceRigAdapter;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.registries.ForgeRegistries;
+import net.shelmarow.combat_evolution.execution.ExecutionHandler;
+import net.shelmarow.combat_evolution.execution.ExecutionTypeManager;
+import org.joml.Vector4f;
+import yesman.epicfight.api.animation.Joint;
+import yesman.epicfight.api.animation.Pose;
+import yesman.epicfight.api.animation.types.StaticAnimation;
+import yesman.epicfight.api.asset.AssetAccessor;
+import yesman.epicfight.api.client.model.SkinnedMesh;
+import yesman.epicfight.api.client.model.Mesh;
+import yesman.epicfight.api.model.Armature;
+import yesman.epicfight.api.utils.math.OpenMatrix4f;
+import yesman.epicfight.client.ClientEngine;
+import yesman.epicfight.client.renderer.patched.entity.PatchedEntityRenderer;
+import yesman.epicfight.world.capabilities.EpicFightCapabilities;
+import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
+import yesman.epicfight.world.damagesource.StunType;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+@Mod.EventBusSubscriber(modid = "epicfight_posture_integration", value = Dist.CLIENT)
+public final class BaseCapture {
+    private static final Gson JSON = new Gson();
+    private static final String WORLD = "efpi-base-observation";
+    private static final int MAX_FRAMES = 1801;
+    private static final List<String> TARGETS = List.of("minecraft:zombie", "minecraft:skeleton",
+        "minecraft:enderman", "minecraft:iron_golem", "minecraft:spider", "cataclysm:ignis",
+        "cataclysm:maledictus", "cataclysm:scylla", "cataclysm:coral_golem", "cataclysm:netherite_monstrosity");
+    private static volatile Map<String, Selection> selections;
+    private static boolean starting, completed;
+    private static int ticksInWorld;
+
+    private record Selection(int entityId, String serverPatch, boolean multipart, boolean structuralMultipart,
+                             boolean executionTarget, boolean assassinationEligible,
+                             AssetAccessor<? extends StaticAnimation> guard,
+                             AssetAccessor<? extends StaticAnimation> execution,
+                             AssetAccessor<? extends StaticAnimation> assassination) {}
+
+    private BaseCapture() {}
+
+    @SubscribeEvent
+    public static void tick(TickEvent.ClientTickEvent event) {
+        String output = System.getProperty("efpi.base.output");
+        if (event.phase != TickEvent.Phase.END || output == null || completed) return;
+        Minecraft mc = Minecraft.getInstance();
+        try {
+            if (!starting && mc.screen != null && mc.getOverlay() == null && mc.level == null
+                && !mc.getEntityRenderDispatcher().renderers.isEmpty()) {
+                starting = true;
+                if (mc.getLevelSource().levelExists(WORLD)) throw new IllegalStateException("Use a fresh observation run directory");
+                var rules = new GameRules();
+                mc.createWorldOpenFlows().createFreshLevel(WORLD,
+                    new LevelSettings(WORLD, GameType.CREATIVE, false, Difficulty.NORMAL, true, rules, WorldDataConfiguration.DEFAULT),
+                    new WorldOptions(5328, false, false),
+                    registries -> registries.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions());
+            }
+            if (mc.player == null || mc.getSingleplayerServer() == null) return;
+            if (++ticksInWorld == 100) {
+                var playerId = mc.player.getUUID();
+                var server = mc.getSingleplayerServer();
+                server.execute(() -> {
+                    try {
+                        selections = observeServer(server.getPlayerList().getPlayer(playerId));
+                    } catch (RuntimeException | LinkageError e) {
+                        e.printStackTrace();
+                        selections = Map.of();
+                    }
+                });
+            }
+            if (ticksInWorld >= 145 && selections != null) {
+                capture(mc, Path.of(output));
+                completed = true;
+                System.out.println("[EFPI-BASE] capture complete");
+                mc.stop();
+            }
+        } catch (IOException | RuntimeException | LinkageError e) {
+            completed = true;
+            System.err.println("[EFPI-BASE] capture failed: " + e);
+            e.printStackTrace();
+            mc.stop();
+        }
+    }
+
+    private static Map<String, Selection> observeServer(ServerPlayer player) {
+        if (player == null) throw new IllegalStateException("missing integrated player");
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, Items.IRON_SWORD.getDefaultInstance());
+        var executor = EpicFightCapabilities.getEntityPatch(player, LivingEntityPatch.class);
+        var level = player.serverLevel();
+        var results = new LinkedHashMap<String, Selection>();
+        for (int i = 0; i < TARGETS.size(); i++) {
+            String id = TARGETS.get(i);
+            var type = ForgeRegistries.ENTITY_TYPES.getValue(new ResourceLocation(id));
+            if (type == null || !(type.create(level) instanceof LivingEntity entity)) continue;
+            entity.setInvulnerable(true);
+            if (entity instanceof Mob mob) mob.setNoAi(true);
+            entity.moveTo(player.getX() + (i % 5 - 2) * 5, player.getY(), player.getZ() + 8 + (i / 5) * 8);
+            if (!level.addFreshEntity(entity)) continue;
+            var patch = EpicFightCapabilities.getEntityPatch(entity, LivingEntityPatch.class);
+            boolean structural = AutomaticPatchSafety.hasCustomMultipartContract(entity.getClass(), Entity.class);
+            if (patch == null || patch.getArmature() == null || executor == null) {
+                results.put(id, new Selection(entity.getId(), patch == null ? "" : patch.getClass().getName(), entity.isMultipartEntity(),
+                    structural, false, false, null, null, null));
+                continue;
+            }
+            try {
+                var execution = ExecutionHandler.getExecutionType(executor, patch);
+                var assassination = ExecutionTypeManager.getAssassinationType(executor, patch);
+                results.put(id, new Selection(entity.getId(), patch.getClass().getName(), entity.isMultipartEntity(), structural,
+                    ExecutionHandler.isTargetSupported(executor, patch), ExecutionHandler.canAssassinate(executor, patch),
+                    patch.getHitAnimation(StunType.NEUTRALIZE),
+                    execution == null ? null : execution.executedAnimation(),
+                    assassination == null ? null : assassination.executedAnimation()));
+            } catch (RuntimeException | LinkageError e) {
+                System.out.println("[EFPI-BASE] server selection " + id + " " + e);
+                results.put(id, new Selection(entity.getId(), patch.getClass().getName(), entity.isMultipartEntity(), structural,
+                    false, false, patch.getHitAnimation(StunType.NEUTRALIZE), null, null));
+            }
+        }
+        return results;
+    }
+
+    private static void capture(Minecraft mc, Path output) throws IOException {
+        if (selections.isEmpty()) throw new IllegalStateException("no server observations");
+        Files.createDirectories(output);
+        var entities = new HashMap<String, LivingEntity>();
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            String id = EntityType.getKey(entity.getType()).toString();
+            if (entity instanceof LivingEntity living && selections.containsKey(id) && selections.get(id).entityId == entity.getId()) entities.put(id, living);
+        }
+        var inventory = new LinkedHashMap<String, Object>();
+        for (String id : TARGETS) {
+            var row = new LinkedHashMap<String, Object>();
+            inventory.put(id, row);
+            try {
+                observeClient(mc, output, id, entities.get(id), row);
+            } catch (IOException | RuntimeException | LinkageError e) {
+                row.put("captureError", e.toString());
+                System.out.println("[EFPI-BASE] " + id + " " + e);
+            }
+        }
+        Files.writeString(output.resolve("inventory.json"), JSON.toJson(inventory));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void observeClient(Minecraft mc, Path output, String id, LivingEntity entity,
+                                      Map<String, Object> row) throws IOException {
+        var key = new ResourceLocation(id);
+        var type = ForgeRegistries.ENTITY_TYPES.getValue(key);
+        var selection = selections.get(id);
+        var original = type == null ? null : mc.getEntityRenderDispatcher().renderers.get(type);
+        row.put("sourceRenderer", original == null ? "" : original.getClass().getName());
+        row.put("externalPatch", VanillaHumanoidCompat.isExternallyPatched(key));
+        row.put("efpiRegistered", VanillaHumanoidCompat.isRegisteredByEfpi(key));
+        row.put("backendRejection", HumanoidBackendRegistry.rejectionReasons().getOrDefault(key, ""));
+        if (selection != null) {
+            row.put("serverPatch", selection.serverPatch);
+            row.put("multipart", selection.multipart);
+            row.put("structuralMultipart", selection.structuralMultipart);
+            row.put("executionTarget", selection.executionTarget);
+            row.put("assassinationEligible", selection.assassinationEligible);
+        }
+        var prepared = type == null ? null : HumanoidBackendRegistry.prepared(type);
+        if (prepared != null) {
+            row.put("backend", prepared.backendId());
+            prepared.skeleton().ifPresent(skeleton -> { var bound = new LinkedHashMap<String, Object>(); skeleton.joints().forEach((semantic, descriptor) -> bound.put(semantic.name(), descriptor.toString())); row.put("descriptor", bound); });
+        }
+        if (original instanceof LivingEntityRenderer<?, ?> renderer) {
+            var model = renderer.getModel();
+            row.put("sourceModel", model.getClass().getName());
+            try {
+                var skeletonKey = new SkeletonKey(id, model.getClass().getName());
+                if (model instanceof com.github.L_Ender.lionfishapi.client.model.tools.AdvancedEntityModel<?> lion) {
+                    row.put("sourceNodes", sourceNodes(LionfishSourceRigAdapter.capture(lion, skeletonKey).snapshot()));
+                } else if (model instanceof HierarchicalModel<?> hierarchy) {
+                    row.put("sourceNodes", sourceNodes(ModelPartSourceRigAdapter.capture(hierarchy, skeletonKey).snapshot()));
+                }
+            } catch (RuntimeException | LinkageError e) {
+                row.put("sourceNodesReason", e.toString());
+            }
+        }
+        if (entity == null || selection == null) {
+            row.put("result", "client_entity_unavailable");
+            return;
+        }
+        String stem = id.replace(':', '_');
+        var data = new LinkedHashMap<String, Object>();
+        data.put("schema", 1);
+        data.put("id", id);
+        if (original != null) {
+            var texture = ((EntityRenderer) original).getTextureLocation(entity);
+            var resource = mc.getResourceManager().getResource(texture);
+            if (resource.isPresent()) {
+                try (var input = resource.orElseThrow().open()) {
+                    byte[] bytes = input.readNBytes(8 * 1024 * 1024 + 1);
+                    if (bytes.length > 8 * 1024 * 1024) throw new IOException("texture exceeds capture budget");
+                    Files.write(output.resolve(stem + ".png"), bytes);
+                    data.put("texture", stem + ".png");
+                    data.put("textureId", texture.toString());
+                }
+            }
+            try {
+                var draw = captureOriginal((EntityRenderer) original, entity, texture);
+                if (!draw.isEmpty()) data.put("sourceDraw", draw);
+            } catch (RuntimeException | LinkageError e) {
+                row.put("sourceDrawReason", e.toString());
+            }
+        }
+        var patch = EpicFightCapabilities.getEntityPatch(entity, LivingEntityPatch.class);
+        row.put("clientPatch", patch == null ? "" : patch.getClass().getName());
+        PatchedEntityRenderer renderer = ClientEngine.getInstance().renderEngine.getEntityRenderer(type);
+        row.put("patchedRenderer", renderer == null ? "" : renderer.getClass().getName());
+        if (patch == null || patch.getArmature() == null || renderer == null) {
+            row.put("result", "no_attached_armature_mesh_pair");
+            if (data.containsKey("sourceDraw")) save(output, stem, data, row);
+            return;
+        }
+        var meshProvider = renderer.getMeshProvider(patch);
+        if (meshProvider == null || meshProvider.isEmpty()) {
+            row.put("result", "mesh_provider_unavailable");
+            return;
+        }
+        Armature arm = patch.getArmature();
+        SkinnedMesh mesh = (SkinnedMesh) meshProvider.get();
+        data.put("mesh", mesh(mesh));
+        var joints = new ArrayList<Object>();
+        joint(arm.rootJoint, -1, joints);
+        data.put("joints", joints);
+        data.put("originalClipSampling", "registered clip evaluated through native renderer joint modifier; no gameplay events or blending");
+        data.put("bind", frame(mesh, arm, new Pose(), true));
+        var live = patch.getAnimator().getPose(0);
+        renderer.setJointTransforms(patch, arm, live, 0);
+        data.put("live", frame(mesh, arm, live, true));
+        var clips = new LinkedHashMap<String, Object>();
+        addClip(clips, "guard_break", selection.guard, patch, renderer, arm, mesh, true);
+        addClip(clips, "execution", selection.execution, patch, renderer, arm, mesh, selection.executionTarget);
+        addClip(clips, "assassination", selection.assassination, patch, renderer, arm, mesh, selection.assassinationEligible);
+        data.put("clips", clips);
+        save(output, stem, data, row);
+        row.put("result", "native_pair_captured");
+        var actions = new LinkedHashMap<String, Object>();
+        clips.forEach((action, value) -> {
+            var result = new LinkedHashMap<>((Map<String, Object>) value);
+            result.remove("frames");
+            actions.put(action, result);
+        });
+        row.put("actions", actions);
+    }
+
+    private static void save(Path output, String stem, Map<String, Object> data, Map<String, Object> row)
+            throws IOException {
+        try (var writer = Files.newBufferedWriter(output.resolve(stem + ".json"))) {
+            JSON.toJson(data, writer);
+        }
+        row.put("file", stem + ".json");
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static List<Object> captureOriginal(EntityRenderer renderer, LivingEntity entity, ResourceLocation texture) {
+        var buffers = new LinkedHashMap<RenderType, VertexCapture>();
+        var sink = new VertexCapture();
+        renderer.render(entity, 0, 0, new PoseStack(), type -> {
+            var mode = type.mode();
+            if ((mode == VertexFormat.Mode.QUADS || mode == VertexFormat.Mode.TRIANGLES)
+                    && type.toString().contains(texture.toString())) {
+                return buffers.computeIfAbsent(type, key -> new VertexCapture());
+            }
+            return sink;
+        }, 0xF000F0);
+        var draws = new ArrayList<>();
+        buffers.forEach((type, capture) -> {
+            if (!capture.vertices().isEmpty()) {
+                draws.add(Map.of("arity", type.mode() == VertexFormat.Mode.QUADS ? 4 : 3, "vertices", capture.vertices()));
+            }
+        });
+        return draws;
+    }
+
+    private static List<Object> sourceNodes(dev.nire9734.epicfightposture.compat.humanoid.rig.SourceRigSnapshot snapshot) {
+        var nodes = new ArrayList<Object>();
+        snapshot.nodes().values().stream().sorted(Comparator.comparing(n -> n.id())).forEach(node -> {
+            var info = new LinkedHashMap<String, Object>();
+            info.put("id", node.id());
+            info.put("parent", node.parentId().orElse(""));
+            info.put("evidence", node.toString());
+            nodes.add(info);
+        });
+        return nodes;
+    }
+
+    private static void joint(Joint joint, int parent, List<Object> output) {
+        output.add(Map.of("id", joint.getId(), "name", joint.getName(), "parent", parent, "local", matrix(joint.getLocalTransform())));
+        for (Joint child : joint.getSubJoints()) joint(child, joint.getId(), output);
+    }
+
+    private static Map<String, Object> mesh(SkinnedMesh mesh) {
+        if (mesh.positions().length > 60_000) throw new IllegalArgumentException("mesh vertex budget");
+        var parts = new LinkedHashMap<String, Object>();
+        int corners = 0;
+        for (var entry : mesh.getPartEntry()) {
+            var part = entry.getValue();
+            List<int[]> indices = new ArrayList<>();
+            for (var vertex : part.getVertices()) {
+                if (++corners > 120_000) throw new IllegalArgumentException("mesh corner budget");
+                indices.add(new int[]{vertex.position, vertex.normal, vertex.uv});
+            }
+            var view = new LinkedHashMap<String, Object>();
+            view.put("hidden", part.isHidden());
+            view.put("corners", indices);
+            var transform = part.getVanillaPartTransform();
+            if (transform != null) view.put("partTransform", matrix(transform));
+            parts.put(entry.getKey(), view);
+        }
+        return Map.of("positions", mesh.positions(), "normals", mesh.normals(), "uv", mesh.uvs(), "joints",
+            mesh.affectingJointIndices(), "weightIndices", mesh.affectingWeightIndices(), "counts",
+            mesh.affectingJointCounts(), "weights", mesh.weights(), "parts", parts);
+    }
+
+    private static float[] matrix(OpenMatrix4f m) {
+        return new float[]{m.m00, m.m10, m.m20, m.m30, m.m01, m.m11, m.m21, m.m31, m.m02, m.m12, m.m22, m.m32};
+    }
+
+    private static Map<String, Object> frame(SkinnedMesh mesh, Armature arm, Pose pose, boolean captureDraw) {
+        var models = arm.getPoseAsTransformMatrix(pose, false);
+        var skin = arm.getPoseAsTransformMatrix(pose, true);
+        int vertexCount = mesh.positions().length / 3;
+        int witnessCount = Math.min(vertexCount, 16);
+        var probes = new float[witnessCount][4];
+        for (int i = 0; i < witnessCount; i++) {
+            int vertex = i * vertexCount / witnessCount;
+            var point = new Vector4f();
+            mesh.getVertexPosition(vertex, point, skin);
+            probes[i] = new float[]{vertex, point.x, point.y, point.z};
+        }
+        var data = new LinkedHashMap<String, Object>();
+        data.put("model", Arrays.stream(models).map(BaseCapture::matrix).toList());
+        data.put("skin", Arrays.stream(skin).map(BaseCapture::matrix).toList());
+        data.put("nativeVertices", probes);
+        if (captureDraw) {
+            var output = new VertexCapture();
+            mesh.drawPosed(new PoseStack(), output, Mesh.DrawingFunction.NEW_ENTITY, 0xF000F0,
+                1, 1, 1, 1, OverlayTexture.NO_OVERLAY, arm, models);
+            data.put("nativeDraw", output.vertices());
+        }
+        return data;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void addClip(Map<String, Object> clips, String action, AssetAccessor<? extends StaticAnimation> asset,
+                                LivingEntityPatch patch, PatchedEntityRenderer renderer, Armature arm, SkinnedMesh mesh,
+                                boolean eligible) {
+        var result = new LinkedHashMap<String, Object>();
+        clips.put(action, result);
+        result.put("selectionEligible", eligible);
+        if (asset == null || asset.isEmpty()) {
+            result.put("state", "unassigned");
+            return;
+        }
+        try {
+            var anim = asset.get();
+            var clip = anim.getAnimationClip();
+            result.put("animation", anim.getRegistryName().toString());
+            float duration = clip.getClipTime();
+            int frames = (int) Math.ceil(duration * 60.0) + 1;
+            if (!Float.isFinite(duration) || duration <= 0 || frames > MAX_FRAMES) {
+                throw new IllegalArgumentException("clip duration or budget: " + duration);
+            }
+            var sampled = new ArrayList<Map<String, Object>>();
+            for (int i = 0; i < frames; i++) {
+                float time = Math.min(duration, i / 60f);
+                if (i > 0 && time <= Math.min(duration, (i - 1) / 60f)) break;
+                var pose = anim.getPoseByTime(patch, time, 0);
+                renderer.setJointTransforms(patch, arm, pose, 0);
+                var frame = new LinkedHashMap<>(frame(mesh, arm, pose, i % 60 == 0));
+                frame.put("time", time);
+                sampled.add(frame);
+            }
+            result.put("state", eligible ? "selected_sampled" : "diagnostic_selected_sampled");
+            result.put("frames", sampled);
+        } catch (RuntimeException | LinkageError e) {
+            result.put("state", "capture_failed");
+            result.put("reason", e.toString());
+        }
+    }
+}

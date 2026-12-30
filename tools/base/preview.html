@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EFPI 3.4.1 Preview</title>
+<style>
+body{margin:0;background:#161c21;color:#eee;font:15px system-ui;display:grid;grid-template-rows:auto auto 1fr;height:100vh}
+header,section{padding:12px 16px;background:#222b31;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+section{font:13px monospace;background:#192126} select,button{font:inherit;background:#2d383f;color:#eee;padding:5px;border:1px solid #56636b;border-radius:4px}
+canvas{width:100%;height:100%;display:block;min-height:0;touch-action:none} #seek{width:min(30vw,360px)}
+</style>
+<header>
+<label>Mob <select id="mob"></select></label>
+<label>Clip <select id="clip"></select></label>
+<button id="play">再生</button>
+<input id="seek" type="range" min="0" value="0" aria-label="シーク"><output id="clock"></output>
+<label><input type="checkbox" id="bind">Bind</label>
+<label><input type="checkbox" id="original">元Renderer</label>
+<label><input type="checkbox" id="bones">骨格</label>
+<label><input type="checkbox" id="wire">Wireframe</label>
+<label><input type="checkbox" id="floor" checked>地面</label>
+</header>
+<section id="status" aria-live="polite"></section>
+<canvas id="view" aria-label="モデルプレビュー"></canvas>
+<script id="base-data" type="application/json">__BASE_DATA__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("base-data").textContent);
+const el=id=>document.getElementById(id);
+const mob=el("mob"),clip=el("clip"),seek=el("seek"),canvas=el("view"),ctx=canvas.getContext("2d");
+const textures=new Map();
+let model,selection,frame=0,playing=false,yaw=0.42,last=0,playStart=0,modelScale=1;
+for (const id of Object.keys(data.targets)) mob.add(new Option(id,id));
+function chooseTarget(){
+  model=data.models[mob.value]; clip.replaceChildren(); playing=false; el("play").textContent="再生";
+  for(const [id,c] of Object.entries(model?.clips ?? {})){
+    if(c.frames?.length) clip.add(new Option(id+(c.selectionEligible?"":" (診断)"),id));
+  }
+  if(model && !textures.has(model.id) && model.texture){const image=new Image();image.src=model.texture;textures.set(model.id,image);}
+  el("original").disabled=!model?.sourceDraw?.length;
+  el("original").checked=Boolean(!model?.mesh && model?.sourceDraw?.length);
+  chooseClip();
+}
+function chooseClip(){
+  selection=model?.clips[clip.value]; frame=0; playStart=performance.now();
+  seek.max=Math.max(0,(selection?.frames.length??1)-1); seek.value=0;
+  const r=data.targets[mob.value];
+  el("status").textContent=[r.result,r.clientPatch||r.serverPatch,r.backend||r.backendRejection,selection?.animation,
+    selection?"登録クリップを実メッシュで評価。実戦時のイベントやブレンドは収録範囲外。":"選択されたアニメーションなし"].filter(Boolean).join(" / ");
+}
+function move(m,x,y,z){return [m[0]*x+m[1]*y+m[2]*z+m[3], m[4]*x+m[5]*y+m[6]*z+m[7], m[8]*x+m[9]*y+m[10]*z+m[11]];}
+function drawTexture(texture,xy,uv){
+  const [[x0,y0],[x1,y1],[x2,y2]]=xy;
+  const [[u0,v0],[u1,v1],[u2,v2]]=uv;
+  const A=u1-u0,B=v1-v0,C=u2-u0,D=v2-v0;
+  const det=A*D-B*C;
+  if(Math.abs(det)<1e-6)return false;
+  const a=((x1-x0)*D-(x2-x0)*B)/det, b=((y1-y0)*D-(y2-y0)*B)/det;
+  const c=((x2-x0)*A-(x1-x0)*C)/det, d=((y2-y0)*A-(y1-y0)*C)/det;
+  ctx.save();ctx.clip();ctx.transform(a,b,c,d,x0-a*u0-c*v0,y0-b*u0-d*v0);ctx.drawImage(texture,0,0);ctx.restore();
+  return true;
+}
+function path(points){
+  ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);
+  for(const p of points.slice(1))ctx.lineTo(p[0],p[1]);ctx.closePath();
+}
+function draw(now){
+  requestAnimationFrame(draw);
+  const w=canvas.clientWidth,h=canvas.clientHeight;
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  ctx.clearRect(0,0,w,h);
+  if(!model){
+    ctx.fillStyle="#c4cbd0";ctx.font="16px system-ui";
+    ctx.fillText("描画用の骨格・メッシュの組は取得されていません",24,44);return;
+  }
+  const original=el("original").checked;
+  if(playing&&selection&&!el("bind").checked&&!original){
+    const t=selection.frames.at(-1).time;
+    frame=Math.min(selection.frames.length-1,Math.floor(((now-playStart)/1000%Math.max(t,1e-6))*60));
+  }
+  seek.value=frame;
+  const bind=el("bind").checked;
+  const f=bind?model.bind:(selection?.frames[frame]??model.live);
+  el("clock").value=original?"元Renderer":bind?"BIND":selection?`${f.time.toFixed(3)} s`:"LIVE POSE";
+  const mesh=model.mesh, positions=mesh?.positions;
+  let maxY=0;
+  if(original){
+    for(const draw of model.sourceDraw)for(const [,y] of draw.vertices)maxY=Math.max(maxY,y);
+  }else{
+    for(let i=1;i<positions.length;i+=3)maxY=Math.max(maxY,positions[i]);
+  }
+  modelScale=Math.min(w,h)/Math.max(3.5,maxY*1.45);
+  const cos=Math.cos(yaw),sin=Math.sin(yaw);
+  const project=([x,y,z])=>[w/2+modelScale*(x*cos+z*sin), h*.76-modelScale*(y+(z*cos-x*sin)*.19),z*cos-x*sin];
+  if(el("floor").checked){
+    ctx.strokeStyle="#34434b";
+    for(let i=-5;i<=5;i++)for(const points of [[[i,0,-5],[i,0,5]],[[-5,0,i],[5,0,i]]]){
+      const [a,b]=points.map(project);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    }
+  }
+  const triangles=[];
+  const add=(xy,uv)=>triangles.push({xy,uv,depth:xy.reduce((sum,p)=>sum+p[2],0)});
+  if(original){
+    for(const draw of model.sourceDraw)for(let i=0;i+draw.arity<=draw.vertices.length;i+=draw.arity){
+      const polygon=draw.vertices.slice(i,i+draw.arity);
+      for(let k=1;k+1<polygon.length;k++){
+        const tri=[polygon[0],polygon[k],polygon[k+1]];
+        add(tri.map(project),tri.map(v=>v.slice(3,5)));
+      }
+    }
+  }else{
+    function skinned(i,partTransform){
+      const p=[0,0,0];
+      const raw=positions.slice(i*3,i*3+3);
+      const start=partTransform?move(partTransform,...raw):raw;
+      for(let k=0;k<mesh.counts[i];k++){
+        const v=move(f.skin[mesh.joints[i][k]],...start);
+        const weight=mesh.weights[mesh.weightIndices[i][k]];
+        for(let j=0;j<3;j++)p[j]+=v[j]*weight;
+      }
+      return project(p);
+    }
+    const points=mesh.counts.map((_,i)=>skinned(i,null));
+    for(const part of Object.values(mesh.parts)){
+      if(part.hidden)continue;
+      for(let i=0;i<part.corners.length;i+=3){
+        const corners=part.corners.slice(i,i+3);
+        const xy=corners.map(([j])=>part.partTransform?skinned(j,part.partTransform):points[j]);
+        add(xy,corners.map(([, , uv])=>mesh.uv.slice(uv*2,uv*2+2)));
+      }
+    }
+  }
+  triangles.sort((a,b)=>a.depth-b.depth);
+  const texture=textures.get(model.id);
+  for(const {uv,xy} of triangles){
+    path(xy);
+    const visible=texture?.complete&&texture.naturalWidth&&drawTexture(texture,xy,uv.map(([u,v])=>
+      [u*texture.naturalWidth,v*texture.naturalHeight]));
+    if(!visible){ctx.fillStyle="#9bb3be";ctx.fill();}
+    if(el("wire").checked){ctx.strokeStyle="#172025";ctx.stroke();}
+  }
+  if(!original&&el("bones").checked){
+    ctx.strokeStyle="#ffd76f";ctx.fillStyle="#fff1b7";ctx.lineWidth=2;
+    for(const j of model.joints){
+      const a=project(move(f.model[j.id],0,0,0));
+      if(j.parent>=0){const b=project(move(f.model[j.parent],0,0,0));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+      ctx.fillRect(a[0]-2,a[1]-2,4,4);
+    }
+    ctx.lineWidth=1;
+  }
+}
+mob.onchange=chooseTarget;clip.onchange=chooseClip;
+seek.oninput=()=>{playing=false;el("play").textContent="再生";frame=Number(seek.value);};
+el("play").onclick=()=>{if(!selection||el("original").checked)return;playing=!playing;el("play").textContent=playing?"停止":"再生";playStart=performance.now()-1000*selection.frames[frame].time;};
+canvas.onpointerdown=e=>{last=e.clientX;canvas.setPointerCapture(e.pointerId);};
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){yaw+=(e.clientX-last)*.015;last=e.clientX;}};
+chooseTarget();requestAnimationFrame(draw);
+</script>
+</html>

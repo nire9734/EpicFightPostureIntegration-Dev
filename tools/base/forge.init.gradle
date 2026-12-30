@@ -1,0 +1,29 @@
+allprojects {
+    afterEvaluate { p ->
+        if (p.projectDir.name != 'forge-1.20.1') return
+        def runRoot = p.file(p.property('efpiBaseRun')).canonicalFile
+        def localRoot = p.file('../.efpi-local').canonicalFile
+        if (!runRoot.toPath().startsWith(localRoot.toPath()) || runRoot == localRoot) {
+            throw new GradleException('efpiBaseRun must be a dedicated directory under .efpi-local')
+        }
+        p.layout.buildDirectory.set(new File(runRoot, 'build'))
+        p.sourceSets.main.java.srcDir('../tools/base/forge')
+        p.minecraft.runs.client.with {
+            workingDirectory new File(runRoot, 'game')
+            property 'efpi.base.output', new File(runRoot, 'capture').absolutePath
+            jvmArg '-Xmx2G'
+            jvmArg '-XX:ActiveProcessorCount=4'
+        }
+        if (p.hasProperty('efpiBaseMods')) {
+            p.repositories { flatDir { dirs p.file(p.property('efpiBaseMods')) } }
+            p.dependencies {
+                runtimeOnly p.fg.deobf('local:L_Enders_Cataclysm:3.31')
+                runtimeOnly p.fg.deobf('local:lionfishapi:3.0')
+                runtimeOnly p.fg.deobf('local:curios-forge:5.14.1+1.20.1')
+            }
+        }
+        p.tasks.matching { it.name in ['jar','jarJar','assemble','publish'] }.configureEach {
+            doFirst { throw new GradleException('Cannot package a BASE observation run') }
+        }
+    }
+}
