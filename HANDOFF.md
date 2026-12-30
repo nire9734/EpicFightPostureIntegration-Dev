@@ -1,26 +1,14 @@
-# HANDOFF — NeoForge 1.21.1 実 Multipart 検証待機（Forge Dedicated Server 完了）
+# HANDOFF — NeoForge 1.21.1 実機検証完了・設計承認待ち（コード固定 `0022078`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準コード `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`）。
-- **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054` 全 3 ジョブ成功・`f29a6b11e813330f5f3c4257e849d105e04f5dc8` / code `0022078909d84fc03845135fc6f66d42a90fb28a`）。既知の制限は維持。
-- **次バージョン工程（更新済み・詳細は [ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` は後続バージョンへ延期、既存バニラ蜘蛛型互換は維持）。
-- **保全済み検証 JAR（すべて未変更維持）**:
-  - `434fb7d`（`.efpi-local/manual-verify-434fb7d/`）: Forge `0AED5DC7...13AC` / NeoForge `D313818A...2755`（Forge 手動合格）。
-  - `d231d63`（`.efpi-local/manual-verify-d231d63/`）: Forge `9AB42A98...8F8E` / NeoForge `F6E55AB7...19F8`（`Koboleton` 手動合格）。
-  - `e4c7f60`（`.efpi-local/manual-verify-e4c7f60/`）: NeoForge `5098012A...379F` 保全済み（Forge JAR 不在・再ビルド代替なし、`Kobolediator` 尾固定解消合格）。
-  - `aeca8ca`（`.efpi-local/manual-verify-aeca8ca/`）: Forge `E1EBADC2...3A5D` / NeoForge `A3F95BFB...2F52`（`Netherite Monstrosity` 発光レイヤー合格）。
-  - **`0022078`（現行固定検証 JAR・`.efpi-local/manual-verify-0022078/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
-    - Forge: `D51D40129F2D4123B9665E0F1595B742F27849306497A699A154976383A1CC01`
-    - NeoForge: `3C1EF3AE2D648498874A11468E58B938B2F87D3A0DDD09E3B544F74954C79D07`
-- **Forge 1.20.1 Dedicated Server 手動検証結果（単一クライアント `Nire9734`・正常終了済み）**:
-  - 探索報告受理 3 回（初回・再スキャン・再接続とも `3 vanilla, 22 extended, 0 spiders, 0 conflicts; 25 runtime types ready, 0 skipped`）。
-  - `Netherite Monstrosity`: 初期異常拒否（Client `d=60.97`）→ `HOLD_STABILIZING` → `ALLOWED_PRODUCTION` → 両側 `ATTACHED live patch`、ガードブレイク確認 4 回、再接続後 `POST_ATTACH_HOLD` → 復帰、**`REJECT_EXTERNAL_OWNER = 0` / `QUARANTINED = 0` / `OWNER_UNAVAILABLE = 0`**、全ディメンション保存・正常停止。
-  - **ログ照合で検出した重要差異（未修正・報告済み）**: 初回スポーン時、Client は `STRICT_GEOMETRY_PROXIMITY (mapped=1 unmapped=0)` で追従開始した一方、Server は `PROXIMITY_ONLY_DIAGNOSTIC (mapped=0 unmapped=1)` → `FOLLOW SKIPPED in PRODUCTION mode`（fail-closed で安全に追従スキップ）。
-  - **未検証**: 複数クライアント（2人以上同時接続）での排他・同期・途中参加。
-- **現在準備完了: NeoForge 1.21.1 実 Multipart 検証環境**
-  - 完全 6 Mod セットを `.efpi-local/neoforge-verify-mods/` に配置済み（`L_Enders_Cataclysm-1.21.1-3.33.jar`・`lionfishapi-3.1.jar`・`curios-neoforge-9.5.1+1.21.1.jar`※`9.6.x` は `>=21.1.265` 必須のため `21.1.264` 適合版を選択・`epicfight-neoforge-21.17.10567689.jar`・`combat_evolution-neoforge-10081971.jar`・`0022078` NeoForge JAR）。
-  - 6 Mod 構成の自動起動スモーク（`neoforge-smoke-server`）**成功**: `Done (2.628s)!`、`fatal_count: 0`。
-  - 開発者の手動検証結果受領まで待機（**BIND 実装・一般 Multipart 既定有効化・main 統合・公開は未着手/未承認**）。
-- **BIND 初期検証課題（記録のみ・実装未承認）**:
-  - `Maledictus`: `CHEST.y (1.275) < ROOT.y (1.4375)` 軸反転で `body=j=7` / `wing=j=8` 分断。**3.4.1 と現行版の変形品質比較も含める。**
-  - `Ignis`: 腰装甲 `right_thighplate`/`left_thighplate` が `HIP_RIGHT (1)`/`HIP_LEFT (4)` へ対応付け。
-  - `Netherite Monstrosity`: 右足の関節割当または変形が不自然に見える（原因未確定）。
+- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準コード `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定HEAD: `0022078909d84fc03845135fc6f66d42a90fb28a`**）。
+- **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054` 全 3 ジョブ成功）。
+- **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
+- **保全済み検証 JAR**: `434fb7d` / `d231d63` / `e4c7f60`(NeoForge) / `aeca8ca` / `0022078`（Forge `D51D4012...CC01`・NeoForge `3C1EF3AE...9D07`）。
+- **検証済み結果**:
+  - **Forge 1.20.1 Dedicated Server 手動検証（単一クライアント）**: 25体探索報告受理・`ATTACHED`・ガードブレイク4回・再接続復帰・`REJECT_EXTERNAL_OWNER=0`・正常停止。差異: Server は `Armatures.BIPED`（1.8m）のため初回スポーン時 **`PROXIMITY_ONLY_DIAGNOSTIC (mapped=0 unmapped=1)` → `FOLLOW SKIPPED`**。
+  - **NeoForge 1.21.1 手動検証（全8項目機能合格）**: 25/25 登録（Forge 一致）、両側 `ATTACHED`＋**両側 `FOLLOW BOUND (STRICT_GEOMETRY_PROXIMITY) mapped=1 unmapped=0`**、ガードブレイク2回、`REJECT_EXTERNAL_OWNER=0` / `QUARANTINED=0` / `OWNER_UNAVAILABLE=0`。
+  - **NeoForge ログ監査で検出した既存軽微不具合（未修正・要承認）**: `ExecutionTaskState.java:182` の `real.registryName().toString()` で `registryName()==null` 時に NPE（`HookGuard` で捕捉・継続）。
+- **調査完了（実装未承認・待機中）**:
+  - **Netherite Monstrosity 脚変形異常 → `BIND`**: `ModelPartHumanoidMeshAdapter` が `SkinningSubdivision` 未呼び出し（1ボーン `24×29×19 px` 脚が膝中間頂点なしでせん断）＋外側偏心（`[-19..+5] px`）による `KNEE`/`ANKLE` 外側変位。本体・発光レイヤーは `aeca8ca` で一致済み。
+  - **Dedicated Server Part 追従不一致 → プロトコル拡張案提出済み（実装未着手）**: 既存 OP2/nonce/fingerprint `RendererDiscoveryUpload` へ `EXTENDED_HUMANOID` 単位の 17 関節 `(x,y,z)`（204 bytes/型、計 ~4.5 KB）を追加し、サーバー自身が `HumanoidArmatureFactory` で構築する案。閾値緩和なし。
+- **承認待ち項目**: ① Dedicated Server 関節座標同期プロトコル拡張の実装承認、② `ExecutionTaskState.java:182` null ガード修正承認、③ 複数クライアント検証要否・MULTIPART 完了判断。**BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は未承認。**
