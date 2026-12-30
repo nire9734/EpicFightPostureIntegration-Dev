@@ -4,7 +4,11 @@ import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.EpicFightPostureIntegration;
 import dev.nire9734.epicfightposture.PostureServerConfig;
 import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileContracts;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileKind;
 import dev.nire9734.epicfightposture.compat.profile.BodyProfilePipeline;
+import dev.nire9734.epicfightposture.compat.profile.CompatClassification;
+import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.HumanoidArmatureFactory;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -197,6 +201,20 @@ public final class HumanoidBackendRegistry {
                     );
                     continue;
                 }
+            }
+
+            // Enforce body-profile contract in code: only HUMANOID classified to EXTENDED_HUMANOID
+            // may enter this registration pipeline. Vanilla SPIDER remains independent.
+            CompatClassification classification = BodyProfileContracts.classify(
+                    ModelBackendKind.fromBackendId(prepared.backendId()), prepared.profile());
+            if (!classification.accepted()
+                    || classification.profile() != BodyProfileKind.HUMANOID
+                    || !"EXTENDED_HUMANOID".equals(BodyProfileContracts.toLegacyCategory(classification))) {
+                REJECTIONS.put(entityId, classification.reason());
+                if (oursAlready) {
+                    VanillaHumanoidCompat.rejectRuntimeCompatibility(entityType);
+                }
+                continue;
             }
 
             // Even an EFPI-owned target can lose its physical provider during

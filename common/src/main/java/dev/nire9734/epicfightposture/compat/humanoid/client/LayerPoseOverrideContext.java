@@ -258,9 +258,11 @@ public final class LayerPoseOverrideContext {
         }
 
         private ModelPlan buildModelPlan(Object model, SkeletonKey key) throws Exception {
-            if (model instanceof HierarchicalModel<?> hierarchicalModel) {
-                ModelPartSourceRigAdapter.Capture capture = ModelPartSourceRigAdapter.capture(
-                        hierarchicalModel,
+            if (model instanceof EntityModel<?> entityModel
+                    && (model instanceof HierarchicalModel<?>
+                        || ModelPartSourceRigAdapter.extractPublicRoots(entityModel).isPresent())) {
+                ModelPartSourceRigAdapter.Capture capture = ModelPartSourceRigAdapter.captureEntityModel(
+                        entityModel,
                         key
                 );
                 HumanoidSemanticAnalysis analysis = ConservativeHumanoidSemanticAnalyzer.INSTANCE

@@ -4,7 +4,11 @@ import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.EpicFightPostureIntegration;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileKind;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.SpiderModel;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.resources.ResourceLocation;
@@ -44,8 +48,17 @@ public final class ModelPartHumanoidClientCompat implements HumanoidRenderBacken
     public synchronized Inspection inspect(EntityType<?> entityType, EntityRenderer<?> renderer) {
         ATTACHMENTS.remove(entityType);
 
-        if (!(renderer instanceof LivingEntityRenderer<?, ?> livingRenderer)
-                || !(livingRenderer.getModel() instanceof HierarchicalModel<?> hierarchicalModel)) {
+        if (!(renderer instanceof LivingEntityRenderer<?, ?> livingRenderer)) {
+            return Inspection.unmatched();
+        }
+        EntityModel<?> entityModel = livingRenderer.getModel();
+        if (entityModel == null
+                || entityModel instanceof HumanoidModel<?>
+                || entityModel instanceof SpiderModel<?>) {
+            return Inspection.unmatched();
+        }
+        if (!(entityModel instanceof HierarchicalModel<?>)
+                && ModelPartSourceRigAdapter.extractPublicRoots(entityModel).isEmpty()) {
             return Inspection.unmatched();
         }
 
@@ -55,9 +68,9 @@ public final class ModelPartHumanoidClientCompat implements HumanoidRenderBacken
         }
 
         try {
-            SkeletonKey key = new SkeletonKey(entityId.toString(), hierarchicalModel.getClass().getName());
+            SkeletonKey key = new SkeletonKey(entityId.toString(), entityModel.getClass().getName());
             ModelPartHumanoidMeshAdapter.Result result = RuntimeMeshOwnership.callOwned(
-                    () -> ModelPartHumanoidMeshAdapter.analyseAndBake(hierarchicalModel, key)
+                    () -> ModelPartHumanoidMeshAdapter.analyseAndBakeEntityModel(entityModel, key)
             );
             if (!result.supported() || result.descriptor() == null || result.mesh() == null) {
                 LOGGER.debug("EFPI ModelPart humanoid rejected {}: {}", entityId, result.reason());
@@ -88,6 +101,7 @@ public final class ModelPartHumanoidClientCompat implements HumanoidRenderBacken
 
             return Inspection.supported(new PreparedHumanoidModel(
                     id(),
+                    BodyProfileKind.HUMANOID,
                     entityType,
                     entityId,
                     mesh,

@@ -54,6 +54,7 @@
     "client.GeckoItemArmorLayerContextMixin",
     "client.GlDebug1005SuppressionMixin",
     "client.IronsHumanoidRendererCapeMixin",
+    "client.HierarchicalModelLayerMeshMixin",
     "client.LionfishAdvancedModelBoxLayerPoseMixin",
     "client.LionfishBasicEntityModelLayerMeshMixin",
     "client.LivingEntityRendererScaleInvoker",

@@ -50,6 +50,7 @@
     "NeoForgeLayerRenderTypeCaptureMixin",
     "NeoForgeOutlineBufferSourceMixin",
     "NeoForgeModelPartLayerPoseMixin",
+    "NeoForgeHierarchicalModelLayerMeshMixin",
     "NeoForgeLionfishAdvancedModelBoxLayerPoseMixin",
     "NeoForgeLionfishBasicEntityModelLayerMeshMixin",
     "NeoForgeExecutionHudRangeMixin",

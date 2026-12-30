@@ -35,6 +35,10 @@ import yesman.epicfight.api.client.event.EpicFightClientEventHooks;
 import yesman.epicfight.api.client.event.types.registry.RegisterPatchedRenderersEvent;
 import yesman.epicfight.api.client.model.SkinnedMesh;
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.HumanoidArmatureFactory;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileContracts;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileKind;
+import dev.nire9734.epicfightposture.compat.profile.CompatClassification;
+import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import yesman.epicfight.gameasset.Armatures;
 import yesman.epicfight.api.client.model.transformer.HumanoidModelBaker;
 
@@ -219,6 +223,13 @@ public final class NeoForgeHumanoidRendererRegistration {
                     NeoForgeOptionalBackendBridge.inspectWithReason(type, sourceRenderer);
             NeoForgePreparedRig prepared = inspection.prepared();
             if (prepared == null) return RegistrationAttempt.rejected(inspection.rejection());
+            // Enforce body-profile contract in code: extended pipeline admits HUMANOID only.
+            CompatClassification classification = BodyProfileContracts.classify(
+                    ModelBackendKind.fromBackendId(prepared.backend()), BodyProfileKind.HUMANOID);
+            if (!classification.accepted()
+                    || !"EXTENDED_HUMANOID".equals(BodyProfileContracts.toLegacyCategory(classification))) {
+                return RegistrationAttempt.rejected(classification.reason());
+            }
             var skeleton = prepared.skeleton();
             stage = "armature_preparation";
             var armature = HumanoidArmatureFactory.accessor(

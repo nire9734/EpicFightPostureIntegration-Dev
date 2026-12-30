@@ -10,6 +10,7 @@ import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HierarchicalModel;
 import net.minecraft.client.model.geom.ModelPart;
 import org.joml.Vector3f;
@@ -41,11 +42,16 @@ public final class ModelPartHumanoidMeshAdapter {
     private static final Map<Class<?>, VertexFields> VERTEX_FIELDS = new HashMap<>();
 
     public static Result analyseAndBake(HierarchicalModel<?> model, SkeletonKey key) {
+        return analyseAndBakeEntityModel(model, key);
+    }
+
+    /** Analyses and bakes any EntityModel whose public ModelPart roots pass safe graph validation. */
+    public static Result analyseAndBakeEntityModel(EntityModel<?> model, SkeletonKey key) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(key, "key");
         try {
-            ModelPartSourceRigAdapter.Capture capture = ModelPartSourceRigAdapter.capture(model, key);
-            BodyProfilePipeline.Outcome outcome = BodyProfilePipeline.defaultHumanoidPipeline()
+            ModelPartSourceRigAdapter.Capture capture = ModelPartSourceRigAdapter.captureEntityModel(model, key);
+            BodyProfilePipeline.Outcome outcome = BodyProfilePipeline.defaultPipeline()
                     .evaluate(ModelBackendKind.MODEL_PART, capture.snapshot());
             if (!outcome.accepted()
                     || !(outcome.artifact() instanceof HumanoidBodyProfileDetector.HumanoidRigArtifact rig)) {

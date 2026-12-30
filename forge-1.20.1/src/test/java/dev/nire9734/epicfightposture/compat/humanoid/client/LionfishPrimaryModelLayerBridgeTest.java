@@ -1,9 +1,13 @@
 package dev.nire9734.epicfightposture.compat.humanoid.client;
 
+import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.world.entity.Entity;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -49,6 +53,35 @@ class LionfishPrimaryModelLayerBridgeTest {
         assertNotNull(snapshot);
 
         root.hidden = true;
+        assertFalse(LionfishPrimaryModelLayerBridge.visibilityMatches(snapshot));
+    }
+
+    @Test
+    void hierarchicalModelReusesPrimaryMeshOnlyWhileVisibleAndDrawnMatch() {
+        ModelPart child = new ModelPart(List.of(), Map.of());
+        ModelPart root = new ModelPart(List.of(), Map.of("leg", child));
+        HierarchicalModel<Entity> model = new HierarchicalModel<>() {
+            @Override
+            public ModelPart root() {
+                return root;
+            }
+
+            @Override
+            public void setupAnim(Entity entity, float a, float b, float c, float d, float e) {
+            }
+        };
+
+        LionfishPrimaryModelLayerBridge.VisibilitySnapshot snapshot =
+                LionfishPrimaryModelLayerBridge.captureVisibility(model);
+        assertNotNull(snapshot);
+        assertTrue(LionfishPrimaryModelLayerBridge.visibilityMatches(snapshot));
+
+        child.visible = false;
+        assertFalse(LionfishPrimaryModelLayerBridge.visibilityMatches(snapshot));
+        child.visible = true;
+        assertTrue(LionfishPrimaryModelLayerBridge.visibilityMatches(snapshot));
+
+        child.skipDraw = true;
         assertFalse(LionfishPrimaryModelLayerBridge.visibilityMatches(snapshot));
     }
 

@@ -9,7 +9,11 @@ import dev.nire9734.epicfightposture.compat.humanoid.skeleton.RigidTransform;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonQuat;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
+import net.minecraft.client.model.AgeableListModel;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.SpiderModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
 import org.joml.Matrix3f;
@@ -17,7 +21,11 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector4f;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -25,17 +33,266 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /** Converts Minecraft HierarchicalModel/ModelPart bind rigs into EFPI's common source rig. */
 public final class ModelPartSourceRigAdapter {
     private static final float SCALE_EPSILON = 1.0E-5F;
     private static final float GEOMETRY_EPSILON = 1.0E-5F;
+    private static final int MAX_MODEL_PART_DEPTH = 32;
+    private static final int MAX_MODEL_PART_COUNT = 512;
+    private static volatile Field modelPartChildrenField;
+    private static volatile boolean modelPartChildrenLookupAttempted;
 
     public static Capture capture(HierarchicalModel<?> model, SkeletonKey key) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(key, "key");
         ModelPart root = Objects.requireNonNull(model.root(), "HierarchicalModel root");
         return captureRoot(root, key);
+    }
+
+    /**
+     * Safely extracts public, non-overlapping, acyclic {@link ModelPart} roots
+     * from either a {@link HierarchicalModel} or a non-{@code HierarchicalModel}
+     * {@link EntityModel} that exposes an explicit public root API (zero-arg
+     * {@code root(): ModelPart}, {@code parts()}/{@code getParts()}, or public
+     * zero-arg {@code ModelPart} getters on the model subclass).
+     *
+     * <p>Vanilla {@link HumanoidModel} and {@link SpiderModel} are intentionally
+     * excluded so dedicated vanilla backends remain unambiguous. Private fields
+     * on arbitrary model classes are never guessed or reflected.</p>
+     */
+    public static Optional<Map<String, ModelPart>> extractPublicRoots(EntityModel<?> model) {
+        if (model == null || model instanceof HumanoidModel<?> || model instanceof SpiderModel<?>) {
+            return Optional.empty();
+        }
+        try {
+            if (model instanceof HierarchicalModel<?> hierarchical) {
+                ModelPart root = hierarchical.root();
+                if (root == null || !validateRootGraph(Map.of("root", root))) {
+                    return Optional.empty();
+                }
+                return Optional.of(Map.of("root", root));
+            }
+
+            LinkedHashMap<String, ModelPart> roots = collectPublicRoots(model);
+            if (roots.isEmpty() || !validateRootGraph(roots)) {
+                return Optional.empty();
+            }
+            return Optional.of(Collections.unmodifiableMap(roots));
+        } catch (Throwable ignored) {
+            return Optional.empty();
+        }
+    }
+
+    /** Captures any supported {@link EntityModel} whose public roots pass graph validation. */
+    public static Capture captureEntityModel(EntityModel<?> model, SkeletonKey key) {
+        Objects.requireNonNull(model, "model");
+        Objects.requireNonNull(key, "key");
+        if (model instanceof HierarchicalModel<?> hierarchical) {
+            return capture(hierarchical, key);
+        }
+        Map<String, ModelPart> roots = extractPublicRoots(model)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "EntityModel exposes no safe public ModelPart roots: " + model.getClass().getName()));
+        if (roots.size() == 1) {
+            return captureRoot(roots.values().iterator().next(), key);
+        }
+        return captureNamedRoots(roots, key);
+    }
+
+    private static LinkedHashMap<String, ModelPart> collectPublicRoots(EntityModel<?> model)
+            throws ReflectiveOperationException {
+        LinkedHashMap<String, ModelPart> roots = new LinkedHashMap<>();
+        Class<?> type = model.getClass();
+
+        // 1. Duck-typed public zero-arg root(): ModelPart
+        Method rootMethod = findPublicZeroArg(type, "root");
+        if (rootMethod != null && ModelPart.class.isAssignableFrom(rootMethod.getReturnType())) {
+            Object value = rootMethod.invoke(model);
+            if (value instanceof ModelPart part) {
+                roots.put("root", part);
+                return roots;
+            }
+            return new LinkedHashMap<>();
+        }
+
+        // 2. Public zero-arg parts() / getParts() returning Map<String, ModelPart> or Iterable<ModelPart>
+        for (String name : new String[]{"parts", "getParts"}) {
+            Method method = findPublicZeroArg(type, name);
+            if (method == null) {
+                continue;
+            }
+            Object value = method.invoke(model);
+            if (value instanceof Map<?, ?> map && !map.isEmpty()) {
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (!(entry.getKey() instanceof String k) || k.isBlank()
+                            || !(entry.getValue() instanceof ModelPart part)) {
+                        return new LinkedHashMap<>();
+                    }
+                    if (roots.put(k, part) != null) {
+                        return new LinkedHashMap<>();
+                    }
+                }
+                return roots;
+            }
+            if (value instanceof Iterable<?> iterable) {
+                int i = 0;
+                for (Object item : iterable) {
+                    if (!(item instanceof ModelPart part)) {
+                        return new LinkedHashMap<>();
+                    }
+                    roots.put("part_" + (i++), part);
+                }
+                if (!roots.isEmpty()) {
+                    return roots;
+                }
+            }
+        }
+
+        // 3. Explicit public zero-arg ModelPart getters declared on concrete model subclasses.
+        Class<?> cursor = type;
+        while (cursor != null
+                && cursor != Object.class
+                && cursor != EntityModel.class
+                && cursor != AgeableListModel.class
+                && cursor != HierarchicalModel.class) {
+            for (Method method : cursor.getDeclaredMethods()) {
+                int mods = method.getModifiers();
+                if (!Modifier.isPublic(mods) || Modifier.isStatic(mods) || method.isSynthetic()
+                        || method.getParameterCount() != 0
+                        || !ModelPart.class.isAssignableFrom(method.getReturnType())) {
+                    continue;
+                }
+                String name = method.getName();
+                if (roots.containsKey(name)) {
+                    continue;
+                }
+                Object value = method.invoke(model);
+                if (value instanceof ModelPart part) {
+                    roots.put(name, part);
+                } else {
+                    return new LinkedHashMap<>();
+                }
+            }
+            cursor = cursor.getSuperclass();
+        }
+        return roots;
+    }
+
+    private static Method findPublicZeroArg(Class<?> type, String name) {
+        try {
+            Method method = type.getMethod(name);
+            int mods = method.getModifiers();
+            return Modifier.isPublic(mods) && !Modifier.isStatic(mods) && !method.isSynthetic()
+                    ? method
+                    : null;
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Validates that roots are non-null, uniquely keyed, pairwise disjoint,
+     * acyclic, and within strict depth/node limits before calling {@code getAllParts()}.
+     */
+    static boolean validateRootGraph(Map<String, ModelPart> roots) {
+        if (roots == null || roots.isEmpty()) {
+            return false;
+        }
+        Set<ModelPart> rootSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Map.Entry<String, ModelPart> entry : roots.entrySet()) {
+            if (entry.getKey() == null || entry.getKey().isBlank() || entry.getValue() == null) {
+                return false;
+            }
+            if (!rootSet.add(entry.getValue())) {
+                // Duplicate/shared root instance.
+                return false;
+            }
+        }
+
+        Field childrenField = findModelPartChildrenField();
+        if (childrenField == null) {
+            return false;
+        }
+
+        IdentityHashMap<ModelPart, ModelPart> ownerRoot = new IdentityHashMap<>();
+        int[] totalVisited = {0};
+        for (ModelPart root : roots.values()) {
+            Set<ModelPart> activeStack = Collections.newSetFromMap(new IdentityHashMap<>());
+            if (!dfsValidate(root, root, 0, activeStack, ownerRoot, childrenField, totalVisited)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean dfsValidate(
+            ModelPart root,
+            ModelPart node,
+            int depth,
+            Set<ModelPart> activeStack,
+            IdentityHashMap<ModelPart, ModelPart> ownerRoot,
+            Field childrenField,
+            int[] totalVisited) {
+        if (node == null || depth > MAX_MODEL_PART_DEPTH) {
+            return false;
+        }
+        if (activeStack.contains(node)) {
+            // Cycle detected in ModelPart child graph.
+            return false;
+        }
+        ModelPart previousOwner = ownerRoot.putIfAbsent(node, root);
+        if (previousOwner != null && previousOwner != root) {
+            // Cross-root overlap (ancestor/descendant or shared child between roots).
+            return false;
+        }
+        if (++totalVisited[0] > MAX_MODEL_PART_COUNT) {
+            return false;
+        }
+        activeStack.add(node);
+        try {
+            Object rawChildren = childrenField.get(node);
+            if (rawChildren instanceof Map<?, ?> map) {
+                for (Object childObj : map.values()) {
+                    if (!(childObj instanceof ModelPart child)) {
+                        return false;
+                    }
+                    if (!dfsValidate(root, child, depth + 1, activeStack, ownerRoot, childrenField, totalVisited)) {
+                        return false;
+                    }
+                }
+            }
+        } catch (IllegalAccessException ignored) {
+            return false;
+        } finally {
+            activeStack.remove(node);
+        }
+        return true;
+    }
+
+    private static Field findModelPartChildrenField() {
+        if (modelPartChildrenLookupAttempted) {
+            return modelPartChildrenField;
+        }
+        synchronized (ModelPartSourceRigAdapter.class) {
+            if (!modelPartChildrenLookupAttempted) {
+                for (Field field : ModelPart.class.getDeclaredFields()) {
+                    if (Map.class.isAssignableFrom(field.getType()) && !Modifier.isStatic(field.getModifiers())) {
+                        try {
+                            field.setAccessible(true);
+                            modelPartChildrenField = field;
+                            break;
+                        } catch (Throwable ignored) {
+                            break;
+                        }
+                    }
+                }
+                modelPartChildrenLookupAttempted = true;
+            }
+            return modelPartChildrenField;
+        }
     }
 
     /**

@@ -2,6 +2,9 @@ package dev.nire9734.epicfightposture.compat.humanoid.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.model.geom.ModelPart;
 import org.joml.Matrix4f;
 import yesman.epicfight.api.client.model.SkinnedMesh;
 import yesman.epicfight.api.model.Armature;
@@ -132,11 +135,44 @@ public final class LionfishPrimaryModelLayerBridge {
     }
 
     static VisibilitySnapshot captureVisibility(Object model) {
+        if (model instanceof HierarchicalModel<?> hierarchical) {
+            ModelPart root = hierarchical.root();
+            return root == null ? null : captureModelPartVisibility(java.util.List.of(root));
+        }
+        if (model instanceof EntityModel<?> entityModel) {
+            var roots = ModelPartSourceRigAdapter.extractPublicRoots(entityModel);
+            if (roots.isPresent() && !roots.get().isEmpty()) {
+                return captureModelPartVisibility(roots.get().values());
+            }
+        }
         Method allPartsMethod = findMethod(model.getClass(), "getAllParts");
         if (allPartsMethod != null) {
             return captureFlatVisibility(model, allPartsMethod);
         }
         return captureReflectiveVisibility(model);
+    }
+
+    private static VisibilitySnapshot captureModelPartVisibility(Iterable<ModelPart> roots) {
+        IdentityHashMap<ModelPart, ModelPartVisibility> parts = new IdentityHashMap<>();
+        java.util.ArrayDeque<ModelPart> stack = new java.util.ArrayDeque<>();
+        for (ModelPart root : roots) {
+            if (root != null) {
+                stack.push(root);
+            }
+        }
+        while (!stack.isEmpty()) {
+            ModelPart part = stack.pop();
+            if (parts.containsKey(part)) {
+                continue;
+            }
+            parts.put(part, new ModelPartVisibility(part.visible, part.skipDraw));
+            for (ModelPart child : part.getAllParts().toList()) {
+                if (child != null && !parts.containsKey(child)) {
+                    parts.put(child, new ModelPartVisibility(child.visible, child.skipDraw));
+                }
+            }
+        }
+        return parts.isEmpty() ? null : VisibilitySnapshot.forModelParts(parts);
     }
 
     private static VisibilitySnapshot captureFlatVisibility(
@@ -162,7 +198,7 @@ public final class LionfishPrimaryModelLayerBridge {
                 }
                 parts.put(part, visibility);
             }
-            return parts.isEmpty() ? null : new VisibilitySnapshot(parts);
+            return parts.isEmpty() ? null : VisibilitySnapshot.forLionfish(parts);
         } catch (Throwable failure) {
             return null;
         }
@@ -186,7 +222,7 @@ public final class LionfishPrimaryModelLayerBridge {
             for (Object root : roots) {
                 capturePartVisibility(root, parts);
             }
-            return parts.isEmpty() ? null : new VisibilitySnapshot(parts);
+            return parts.isEmpty() ? null : VisibilitySnapshot.forLionfish(parts);
         } catch (Throwable failure) {
             return null;
         }
@@ -195,6 +231,16 @@ public final class LionfishPrimaryModelLayerBridge {
     static boolean visibilityMatches(VisibilitySnapshot expected) {
         if (expected == null) {
             return false;
+        }
+        if (expected.modelParts != null) {
+            for (Map.Entry<ModelPart, ModelPartVisibility> entry : expected.modelParts.entrySet()) {
+                ModelPart part = entry.getKey();
+                ModelPartVisibility snap = entry.getValue();
+                if (part.visible != snap.visible || part.skipDraw != snap.skipDraw) {
+                    return false;
+                }
+            }
+            return true;
         }
         for (Map.Entry<Object, PartVisibility> entry : expected.parts.entrySet()) {
             PartVisibility current = readPartVisibility(entry.getKey());
@@ -292,10 +338,25 @@ public final class LionfishPrimaryModelLayerBridge {
 
     static final class VisibilitySnapshot {
         private final IdentityHashMap<Object, PartVisibility> parts;
+        private final IdentityHashMap<ModelPart, ModelPartVisibility> modelParts;
 
-        private VisibilitySnapshot(IdentityHashMap<Object, PartVisibility> parts) {
-            this.parts = new IdentityHashMap<>(parts);
+        private VisibilitySnapshot(
+                IdentityHashMap<Object, PartVisibility> parts,
+                IdentityHashMap<ModelPart, ModelPartVisibility> modelParts) {
+            this.parts = parts;
+            this.modelParts = modelParts;
         }
+
+        private static VisibilitySnapshot forLionfish(IdentityHashMap<Object, PartVisibility> parts) {
+            return new VisibilitySnapshot(new IdentityHashMap<>(parts), null);
+        }
+
+        private static VisibilitySnapshot forModelParts(IdentityHashMap<ModelPart, ModelPartVisibility> modelParts) {
+            return new VisibilitySnapshot(null, new IdentityHashMap<>(modelParts));
+        }
+    }
+
+    private record ModelPartVisibility(boolean visible, boolean skipDraw) {
     }
 
     private record PartVisibility(boolean showModel, boolean hidden) {
