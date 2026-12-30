@@ -27,6 +27,12 @@ public final class MultipartRuntimeController {
     public static final double NEUTRAL_MAX_HORIZ_SPEED_SQ = 0.01;
     public static final double NEUTRAL_MAX_PART_DRIFT = 0.15;
     public static final int NEUTRAL_MIN_STABLE_TICKS = 2;
+    /**
+     * Consecutive ticks (2.0s) a live entity may remain in owner MISSING/UNKNOWN
+     * before escalating from transient hold (e.g. world-leave teardown) to
+     * terminal quarantine.
+     */
+    public static final long OWNER_UNAVAILABLE_QUARANTINE_TICKS = 40L;
 
     public record TrackKey(boolean clientSide, long levelToken, String levelKey, UUID parentUuid) {}
 
@@ -76,6 +82,7 @@ public final class MultipartRuntimeController {
     private final Map<TrackKey, WeakReference<Object>> admittedEntities = new ConcurrentHashMap<>();
     private final Map<TrackKey, FollowState> followStates = new ConcurrentHashMap<>();
     private final Map<TrackKey, WeakReference<Object>> followEntities = new ConcurrentHashMap<>();
+    private final Map<TrackKey, Long> ownerUnavailableSinceTick = new ConcurrentHashMap<>();
 
     // Collision-free monotonic tokens replacing System.identityHashCode for Level, Part, and Armature identity.
     private final AtomicLong nextToken = new AtomicLong(1L);
@@ -115,8 +122,40 @@ public final class MultipartRuntimeController {
     public boolean markQuarantined(TrackKey key) {
         if (key == null) return false;
         admittedEntities.remove(key);
+        ownerUnavailableSinceTick.remove(key);
         clearFollow(key);
         return quarantined.add(key);
+    }
+
+    public boolean hasOwnerUnavailable() {
+        return !ownerUnavailableSinceTick.isEmpty();
+    }
+
+    public boolean isOwnerUnavailable(TrackKey key) {
+        return key != null && ownerUnavailableSinceTick.containsKey(key);
+    }
+
+    /**
+     * Records a tick where patch ownership is {@code MISSING} or {@code UNKNOWN}.
+     * Always pauses part follow immediately (fail-closed) and returns {@code true}
+     * once the unavailable duration reaches {@link #OWNER_UNAVAILABLE_QUARANTINE_TICKS},
+     * distinguishing normal 1–2 tick world-leave teardown from persistent loss.
+     */
+    public boolean recordOwnerUnavailable(TrackKey key, long nowTick) {
+        if (key == null) return false;
+        pauseFollowForHold(key);
+        Long since = ownerUnavailableSinceTick.get(key);
+        if (since == null || nowTick < since) {
+            ownerUnavailableSinceTick.put(key, nowTick);
+            return false;
+        }
+        return (nowTick - since) >= OWNER_UNAVAILABLE_QUARANTINE_TICKS;
+    }
+
+    public void clearOwnerUnavailable(TrackKey key) {
+        if (key != null) {
+            ownerUnavailableSinceTick.remove(key);
+        }
     }
 
     public void markAdmitted(TrackKey key, Object entityInstance, boolean trackFollow) {
@@ -333,6 +372,7 @@ public final class MultipartRuntimeController {
         failedAttach.remove(key);
         quarantined.remove(key);
         admittedEntities.remove(key);
+        ownerUnavailableSinceTick.remove(key);
         observer.invalidate(key.clientSide(), observerGen(key), key.levelKey(), key.parentUuid());
     }
 
@@ -343,6 +383,7 @@ public final class MultipartRuntimeController {
         failedAttach.removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         quarantined.removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         admittedEntities.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
+        ownerUnavailableSinceTick.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         followStates.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         followEntities.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         synchronized (instanceTokens) {
@@ -354,6 +395,7 @@ public final class MultipartRuntimeController {
         failedAttach.clear();
         quarantined.clear();
         admittedEntities.clear();
+        ownerUnavailableSinceTick.clear();
         followStates.clear();
         followEntities.clear();
         observer.clearAll();
@@ -363,7 +405,8 @@ public final class MultipartRuntimeController {
     }
 
     public int trackedEntityCount() {
-        return admittedEntities.size() + quarantined.size() + failedAttach.size() + followStates.size() + followEntities.size();
+        return admittedEntities.size() + quarantined.size() + failedAttach.size()
+                + ownerUnavailableSinceTick.size() + followStates.size() + followEntities.size();
     }
 
     public static double wrapDegrees(double deg) {

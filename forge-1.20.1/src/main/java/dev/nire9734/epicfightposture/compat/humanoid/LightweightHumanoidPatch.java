@@ -80,7 +80,8 @@ public final class LightweightHumanoidPatch extends LivingEntityPatch<LivingEnti
     private boolean compatibilityEnabled() {
         return this.original != null
                 && VanillaHumanoidCompat.isCompatibilityEnabled(this.original.getType())
-                && !ForgeMultipartParentBridge.isQuarantined(this.original);
+                && !ForgeMultipartParentBridge.isQuarantined(this.original)
+                && !ForgeMultipartParentBridge.isOwnerUnavailable(this.original);
     }
 }
 

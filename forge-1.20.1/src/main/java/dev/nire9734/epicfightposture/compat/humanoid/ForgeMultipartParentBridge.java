@@ -109,10 +109,18 @@ public final class ForgeMultipartParentBridge {
     }
 
     public static boolean isQuarantined(LivingEntity entity) {
-        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || entity == null) {
+        if (entity == null || !CONTROLLER.hasQuarantined()) {
             return false;
         }
         return CONTROLLER.isQuarantined(keyOf(entity));
+    }
+
+    /** O(1) fast check used by {@link LightweightHumanoidPatch} while ownership is temporarily unavailable. */
+    public static boolean isOwnerUnavailable(LivingEntity entity) {
+        if (entity == null || !CONTROLLER.hasOwnerUnavailable()) {
+            return false;
+        }
+        return CONTROLLER.isOwnerUnavailable(keyOf(entity));
     }
 
     public static boolean evaluateDiagnostic(LivingEntity parent, boolean externallyOwned) {
@@ -223,18 +231,28 @@ public final class ForgeMultipartParentBridge {
             return;
         }
         EpicFightPatchOwnership.State ownerState = EpicFightPatchOwnership.state(entity.getType());
+        long nowTick = entity.level().getGameTime();
         if (ownerState == EpicFightPatchOwnership.State.MISSING
                 || ownerState == EpicFightPatchOwnership.State.UNKNOWN) {
-            // World-leave / registry-teardown clears CUSTOM_CAPABILITIES (State.MISSING) before
-            // the final tick completes. Do NOT misclassify that as a foreign mod takeover
-            // (REJECT_EXTERNAL_OWNER -> QUARANTINED); fail closed by pausing follow only.
-            CONTROLLER.pauseFollowForHold(key);
-            if (PatchAdmissionDiagnostics.first("multipart-owner-missing " + key.clientSide() + " " + key.parentUuid() + " " + ownerState)) {
-                LOGGER.info("EFPI MULTIPART DIAG HOLD_OWNER_UNAVAILABLE side={} type={} uuid={} owner={}; follow paused without false external-owner quarantine",
+            // World-leave / registry-teardown clears CUSTOM_CAPABILITIES (State.MISSING) briefly.
+            // Pause follow & gate patch overrides immediately (fail-closed) without a false
+            // REJECT_EXTERNAL_OWNER alarm. If unavailable persists >= 40 ticks (2.0s) in live
+            // gameplay, escalate to terminal QUARANTINED with full EFPI state cleanup.
+            boolean escalate = CONTROLLER.recordOwnerUnavailable(key, nowTick);
+            if (escalate && entity instanceof Mob mob
+                    && EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class) instanceof LightweightHumanoidPatch existing) {
+                if (CONTROLLER.markQuarantined(key)) {
+                    quarantineCleanup(mob, existing, key.clientSide());
+                    LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} owner={} decision=OWNER_UNAVAILABLE_TIMEOUT; disabled overrides and released EFPI state",
+                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(), nowTick, ownerState);
+                }
+            } else if (PatchAdmissionDiagnostics.first("multipart-owner-missing " + key.clientSide() + " " + key.parentUuid() + " " + ownerState)) {
+                LOGGER.info("EFPI MULTIPART DIAG HOLD_OWNER_UNAVAILABLE side={} type={} uuid={} owner={}; follow and overrides paused",
                         key.clientSide() ? "CLIENT" : "SERVER", entity.getType(), key.parentUuid(), ownerState);
             }
             return;
         }
+        CONTROLLER.clearOwnerUnavailable(key);
         EvalOutcome outcome = evaluateOutcome(entity, ownerState);
         if (outcome == null || !(entity instanceof Mob mob)) {
             return;

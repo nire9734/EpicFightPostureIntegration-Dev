@@ -231,14 +231,23 @@ public final class NeoForgeMultipartParentBridge {
         }
         boolean ownedByEfpi = NeoForgeAutoCompatibility.isOwnedByEfpi(entity.getType());
         boolean foreignOwner = NeoForgeAutoCompatibility.isExternallyPatched(entity.getType());
+        long nowTick = entity.level().getGameTime();
         if (!ownedByEfpi && !foreignOwner) {
-            CONTROLLER.pauseFollowForHold(key);
-            if (PatchAdmissionDiagnostics.first("neo-multipart-owner-missing " + key.clientSide() + " " + key.parentUuid())) {
-                LOGGER.info("EFPI NEOFORGE MULTIPART HOLD_OWNER_UNAVAILABLE side={} type={} uuid={}; follow paused without false external-owner quarantine",
+            boolean escalate = CONTROLLER.recordOwnerUnavailable(key, nowTick);
+            if (escalate && entity instanceof Mob mob
+                    && EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class) instanceof NeoForgeLightweightHumanoidPatch<?> existing) {
+                if (CONTROLLER.markQuarantined(key)) {
+                    quarantineCleanup(mob, existing, key.clientSide());
+                    LOGGER.warn("EFPI NEOFORGE MULTIPART QUARANTINED side={} type={} uuid={} tick={} decision=OWNER_UNAVAILABLE_TIMEOUT",
+                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(), nowTick);
+                }
+            } else if (PatchAdmissionDiagnostics.first("neo-multipart-owner-missing " + key.clientSide() + " " + key.parentUuid())) {
+                LOGGER.info("EFPI NEOFORGE MULTIPART HOLD_OWNER_UNAVAILABLE side={} type={} uuid={}; follow and overrides paused",
                         key.clientSide() ? "CLIENT" : "SERVER", entity.getType(), key.parentUuid());
             }
             return;
         }
+        CONTROLLER.clearOwnerUnavailable(key);
         EvalOutcome outcome = evaluateOutcome(entity, foreignOwner);
         if (outcome == null || !(entity instanceof Mob mob)) {
             return;

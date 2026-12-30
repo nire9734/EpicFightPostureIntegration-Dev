@@ -246,4 +246,35 @@ class MultipartRuntimeControllerTest {
             else System.setProperty(MultipartParentPolicy.PRODUCTION_CANDIDATE_PROPERTY, prevProd);
         }
     }
+
+    @Test
+    void holdsTransientOwnerLossAndEscalatesPersistentLossToQuarantine() {
+        var ctrl = new MultipartRuntimeController();
+        Object level = new Object();
+        var key = ctrl.keyOf(false, level, "minecraft:overworld", UUID.randomUUID());
+
+        // Transient 1-tick world-leave loss: holds & gates overrides without escalating.
+        assertFalse(ctrl.recordOwnerUnavailable(key, 100L));
+        assertTrue(ctrl.isOwnerUnavailable(key));
+        assertFalse(ctrl.recordOwnerUnavailable(key, 120L));
+
+        // Restoring ownership clears timer immediately.
+        ctrl.clearOwnerUnavailable(key);
+        assertFalse(ctrl.isOwnerUnavailable(key));
+
+        // Clock rewind resets start tick safely.
+        assertFalse(ctrl.recordOwnerUnavailable(key, 200L));
+        assertFalse(ctrl.recordOwnerUnavailable(key, 150L));
+        assertFalse(ctrl.recordOwnerUnavailable(key, 189L));
+
+        // Persistent >= 40 ticks escalates to quarantine cleanly.
+        assertTrue(ctrl.recordOwnerUnavailable(key, 190L));
+        assertTrue(ctrl.markQuarantined(key));
+        assertTrue(ctrl.isQuarantined(key));
+        assertFalse(ctrl.isOwnerUnavailable(key));
+
+        // Cleanup removes all tracked state.
+        ctrl.onLevelUnload(false, level);
+        assertEquals(0, ctrl.trackedEntityCount());
+    }
 }
