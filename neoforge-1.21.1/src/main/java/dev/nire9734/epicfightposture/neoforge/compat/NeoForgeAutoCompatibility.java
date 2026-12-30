@@ -546,13 +546,24 @@ public final class NeoForgeAutoCompatibility {
                         ARMATURE_STATE.removeDelta(id)));
     }
 
+    /** Returns the current authoritative approval generation for this type. */
+    public static synchronized long armatureGeneration(EntityType<?> type) {
+        if (type == null) return 0L;
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return id == null ? 0L : ARMATURE_STATE.generation(id);
+    }
+
     /**
      * Single unified follow-eligibility evaluation for both Server and Client
-     * (M-28 / M-29 / M-30 / M-31). Uses instance-cached full deformation contracts
-     * so repeated ticks never recompute SHA-256 or walk joint matrices.
+     * (M-28 / M-29 / M-30 / M-31 + per-entity S2C follow gate).
      */
     public static synchronized SyncedArmatureState.FollowDecision evaluateFollowEligibility(
             EntityType<?> type, Armature liveArm, boolean clientSide) {
+        return evaluateFollowEligibility(type, liveArm, clientSide, -1, null);
+    }
+
+    public static synchronized SyncedArmatureState.FollowDecision evaluateFollowEligibility(
+            EntityType<?> type, Armature liveArm, boolean clientSide, int entityId, java.util.UUID entityUuid) {
         if (type == null) {
             return new SyncedArmatureState.FollowDecision(
                     false, SyncedArmatureState.EntityRole.STALE_EXISTING, "NULL_ENTITY_TYPE");
@@ -567,11 +578,11 @@ public final class NeoForgeAutoCompatibility {
                     return new SyncedArmatureState.FollowDecision(
                             false, SyncedArmatureState.EntityRole.STALE_EXISTING, "INVALID_LIVE_ARMATURE");
                 }
-                if (!dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.isSynced()) {
+                if (!SyncedArmatureStatus.CLIENT.isSynced()) {
                     return new SyncedArmatureState.FollowDecision(
                             false, SyncedArmatureState.EntityRole.UNVERIFIED_REMOTE, "NO_SERVER_STATE_SYNC");
                 }
-                var remote = dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.entry(id);
+                var remote = SyncedArmatureStatus.CLIENT.entry(id);
                 if (remote == null) {
                     return new SyncedArmatureState.FollowDecision(
                             false, SyncedArmatureState.EntityRole.UNVERIFIED_REMOTE, "MISSING_SERVER_STATE");
@@ -585,14 +596,22 @@ public final class NeoForgeAutoCompatibility {
                     };
                     return new SyncedArmatureState.FollowDecision(false, role, remote.status().name());
                 }
-                String expectedKey = "remote:" + id + ":"
-                        + dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.lastRevision()
+                // Client MUST pass its own live Armature contract verification even when server allows.
+                String expectedKey = "remote:" + id + ":" + SyncedArmatureStatus.CLIENT.lastRevision()
                         + ":" + remote.contractHash();
                 boolean matched = SyncedArmatureValidator.matchesCachedContractHash(
                         liveArm, expectedKey, remote.contractHash());
                 if (!matched) {
                     return new SyncedArmatureState.FollowDecision(
                             false, SyncedArmatureState.EntityRole.STALE_EXISTING, "CLIENT_CONTRACT_MISMATCH");
+                }
+                // Per-entity S2C follow gate: prevents divergence when Server holds a stale rig on this entity.
+                if (!dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT
+                        .isAllowed(entityId, entityUuid, remote.generation())) {
+                    String deny = dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT
+                            .denyReason(entityId, entityUuid, remote.generation());
+                    return new SyncedArmatureState.FollowDecision(
+                            false, SyncedArmatureState.EntityRole.STALE_EXISTING, deny);
                 }
                 return new SyncedArmatureState.FollowDecision(
                         true, SyncedArmatureState.EntityRole.CURRENT_MATCH,

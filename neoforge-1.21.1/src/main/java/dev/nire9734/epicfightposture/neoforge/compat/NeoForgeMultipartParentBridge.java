@@ -51,6 +51,32 @@ public final class NeoForgeMultipartParentBridge {
     public static final String DIAGNOSTIC_FOLLOW_PROPERTY = "efpi.diagnosticMultipartFollow";
 
     private static final MultipartRuntimeController CONTROLLER = new MultipartRuntimeController();
+    private static final dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.ServerTracker SERVER_FOLLOW_GATE =
+            new dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.ServerTracker();
+
+    /** Sends the current per-entity follow gate immediately when a player starts tracking. */
+    public static void onStartTracking(net.minecraft.server.level.ServerPlayer player, LivingEntity entity) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || player == null
+                || !(entity instanceof Mob mob) || entity.level() == null || entity.level().isClientSide()) {
+            return;
+        }
+        if (!NeoForgeAutoCompatibility.isStructuralMultipart(mob.getClass())) {
+            return;
+        }
+        EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+        if (!(patch instanceof NeoForgeLightweightHumanoidPatch<?> humanoid)) {
+            return;
+        }
+        long gen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
+        boolean allowed = mob.isAlive() && !mob.isRemoved()
+                && NeoForgeAutoCompatibility.evaluateFollowEligibility(
+                        mob.getType(), humanoid.getArmature(), false, mob.getId(), mob.getUUID()).allowed();
+        var msg = SERVER_FOLLOW_GATE.prepareUpdate(mob.getId(), mob.getUUID(), gen, allowed, true);
+        if (msg != null) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(
+                    player, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(msg));
+        }
+    }
 
     private record EvalOutcome(
             MultipartParentPolicy.EligibilityDecision decision,
@@ -296,12 +322,30 @@ public final class NeoForgeMultipartParentBridge {
             MultipartRuntimeController.TrackKey key, Mob mob, NeoForgeLightweightHumanoidPatch<?> patch, boolean clientSide) {
         if (!mob.isAlive() || mob.isRemoved()) {
             CONTROLLER.clearFollow(key);
+            if (clientSide) {
+                dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.remove(mob.getId(), mob.getUUID());
+            } else {
+                var deny = SERVER_FOLLOW_GATE.prepareDenyAndForget(mob.getId(), mob.getUUID());
+                if (deny != null) {
+                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
+                            mob, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(deny));
+                }
+            }
             return;
         }
         Armature arm = patch.getArmature();
-        // M-25 / M-28 / M-29: single unified follow-eligibility evaluation for both Server and Client.
-        // Compares the actual live patch Armature directly against the authoritative rig (synced or canonical).
-        var followDecision = NeoForgeAutoCompatibility.evaluateFollowEligibility(mob.getType(), arm, clientSide);
+        // M-25 / M-28 / M-29 / M-30 / M-31 + per-entity S2C gate.
+        var followDecision = NeoForgeAutoCompatibility.evaluateFollowEligibility(
+                mob.getType(), arm, clientSide, mob.getId(), mob.getUUID());
+        if (!clientSide) {
+            long approvalGen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
+            var gateMsg = SERVER_FOLLOW_GATE.prepareUpdate(
+                    mob.getId(), mob.getUUID(), approvalGen, followDecision.allowed(), false);
+            if (gateMsg != null) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
+                        mob, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(gateMsg));
+            }
+        }
         if (!followDecision.allowed()) {
             CONTROLLER.clearFollow(key);
             if (PatchAdmissionDiagnostics.first("neo-multipart-follow-ineligible " + clientSide + " "
@@ -472,16 +516,30 @@ public final class NeoForgeMultipartParentBridge {
     public static void onEntityLeave(Entity entity) {
         if (entity == null || entity.level() == null) return;
         Level level = entity.level();
+        if (level.isClientSide()) {
+            dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.remove(entity.getId(), entity.getUUID());
+        } else {
+            var deny = SERVER_FOLLOW_GATE.prepareDenyAndForget(entity.getId(), entity.getUUID());
+            if (deny != null) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
+                        entity, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(deny));
+            }
+        }
         CONTROLLER.onEntityLeave(level.isClientSide(), level,
                 level.dimension().location().toString(), entity.getUUID());
     }
 
     public static void onLevelUnload(Level level) {
         if (level == null) return;
+        if (level.isClientSide()) {
+            dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.clear();
+        }
         CONTROLLER.onLevelUnload(level.isClientSide(), level);
     }
 
     public static void clearAll() {
+        SERVER_FOLLOW_GATE.clear();
+        dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.clear();
         CONTROLLER.clearAll();
     }
 }

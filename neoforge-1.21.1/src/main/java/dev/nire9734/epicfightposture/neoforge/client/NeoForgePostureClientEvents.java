@@ -22,6 +22,7 @@ public final class NeoForgePostureClientEvents {
     @SubscribeEvent
     public static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
         dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
+        dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.clear();
         NeoForgeAutoCompatibility.recoverClientRegistrationsOnWorldJoin();
     }
 
@@ -31,6 +32,7 @@ public final class NeoForgePostureClientEvents {
         dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
         ClientExecutionProtection.clear();
         dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
+        dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.clear();
         NeoForgeServerSettings.clearRemoteSnapshot();
         ServerVersionNotice.clear();
         dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.clearAll();
@@ -40,6 +42,7 @@ public final class NeoForgePostureClientEvents {
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             ClientExecutionProtection.clear();
+            dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.clear();
             dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
             if (event.getLevel() instanceof net.minecraft.world.level.Level level) {
                 dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onLevelUnload(level);

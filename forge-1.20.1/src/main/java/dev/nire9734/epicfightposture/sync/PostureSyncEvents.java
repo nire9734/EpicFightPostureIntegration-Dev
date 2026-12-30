@@ -108,6 +108,7 @@ public final class PostureSyncEvents {
         HookGuard.run("start tracking", () -> {
             if (ExecutionVictimProtection.active(livingEntity))
                 BridgeNetwork.sendPlayer(player, new ExecutionProtectionPacket(livingEntity.getId(), livingEntity.getUUID(), true));
+            dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.onStartTracking(player, livingEntity);
             Snapshot snapshot = snapshot(livingEntity, true);
             if (snapshot != null) {
                 BridgeNetwork.sendPlayer(player, packet(livingEntity, snapshot, true));

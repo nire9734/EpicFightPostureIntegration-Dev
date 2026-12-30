@@ -467,13 +467,24 @@ public final class VanillaHumanoidCompat {
                         armatureState.removeDelta(id)));
     }
 
+    /** Returns the current authoritative approval generation for this type. */
+    public static synchronized long armatureGeneration(EntityType<?> type) {
+        if (type == null) return 0L;
+        ResourceLocation id = EntityType.getKey(type);
+        return id == null ? 0L : armatureState.generation(id);
+    }
+
     /**
      * Single unified follow-eligibility evaluation for both Server and Client
-     * (M-28 / M-29 / M-30 / M-31). Uses instance-cached full deformation contracts
-     * so repeated ticks never recompute SHA-256 or walk joint matrices.
+     * (M-28 / M-29 / M-30 / M-31 + per-entity S2C follow gate).
      */
     public static synchronized SyncedArmatureState.FollowDecision evaluateFollowEligibility(
             EntityType<?> type, Armature liveArm, boolean clientSide) {
+        return evaluateFollowEligibility(type, liveArm, clientSide, -1, null);
+    }
+
+    public static synchronized SyncedArmatureState.FollowDecision evaluateFollowEligibility(
+            EntityType<?> type, Armature liveArm, boolean clientSide, int entityId, java.util.UUID entityUuid) {
         if (type == null) {
             return new SyncedArmatureState.FollowDecision(
                     false, SyncedArmatureState.EntityRole.STALE_EXISTING, "NULL_ENTITY_TYPE");
@@ -507,6 +518,7 @@ public final class VanillaHumanoidCompat {
                     return new SyncedArmatureState.FollowDecision(
                             false, role, remote.status().name());
                 }
+                // Client MUST pass its own live Armature contract verification even when server allows.
                 String expectedKey = "remote:" + id + ":" + SyncedArmatureStatus.CLIENT.lastRevision()
                         + ":" + remote.contractHash();
                 boolean matched = SyncedArmatureValidator.matchesCachedContractHash(
@@ -514,6 +526,12 @@ public final class VanillaHumanoidCompat {
                 if (!matched) {
                     return new SyncedArmatureState.FollowDecision(
                             false, SyncedArmatureState.EntityRole.STALE_EXISTING, "CLIENT_CONTRACT_MISMATCH");
+                }
+                // Per-entity S2C follow gate: prevents divergence when Server holds a stale rig on this entity.
+                if (!EntityFollowGate.CLIENT.isAllowed(entityId, entityUuid, remote.generation())) {
+                    String deny = EntityFollowGate.CLIENT.denyReason(entityId, entityUuid, remote.generation());
+                    return new SyncedArmatureState.FollowDecision(
+                            false, SyncedArmatureState.EntityRole.STALE_EXISTING, deny);
                 }
                 return new SyncedArmatureState.FollowDecision(
                         true, SyncedArmatureState.EntityRole.CURRENT_MATCH,

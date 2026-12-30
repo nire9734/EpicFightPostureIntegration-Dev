@@ -75,13 +75,22 @@ public final class BridgeNetwork {
                 .decoder(SyncedArmatureStatusPacket::decode)
                 .consumerMainThread(SyncedArmatureStatusPacket::handle)
                 .add();
+        channel.messageBuilder(EntityFollowGatePacket.class, 8, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(EntityFollowGatePacket::encode)
+                .decoder(EntityFollowGatePacket::decode)
+                .consumerMainThread(EntityFollowGatePacket::handle)
+                .add();
         ExecutionVictimProtection.installSync((victim, active) -> channel.send(
                 PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> victim),
                 new ExecutionProtectionPacket(victim.getId(), victim.getUUID(), active)));
     }
 
     public static void sendTracking(Entity entity, PostureSyncPacket packet) {
-        if (channel != null && entity != null) {
+        sendTrackingPacket(entity, packet);
+    }
+
+    public static void sendTrackingPacket(Entity entity, Object packet) {
+        if (channel != null && entity != null && packet != null) {
             channel.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> entity), packet);
         }
     }

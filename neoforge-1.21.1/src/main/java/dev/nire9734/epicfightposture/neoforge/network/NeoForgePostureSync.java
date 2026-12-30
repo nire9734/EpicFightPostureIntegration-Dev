@@ -80,6 +80,7 @@ public final class NeoForgePostureSync {
                 !(event.getTarget() instanceof LivingEntity mob)) return;
         if (ExecutionVictimProtection.active(mob))
             PacketDistributor.sendToPlayer(player, new ExecutionProtectionPayload(mob.getId(), mob.getUUID(), true));
+        dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onStartTracking(player, mob);
         PostureEngine.SyncState state = NeoForgePostureServerEvents.stateForTracking(mob);
         if (state != null) {
             Snapshot snapshot = new Snapshot(state.current(), state.max(), state.broken());

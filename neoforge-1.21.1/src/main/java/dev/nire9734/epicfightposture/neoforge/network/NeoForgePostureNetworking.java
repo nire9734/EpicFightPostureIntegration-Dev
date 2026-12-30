@@ -4,6 +4,7 @@ import dev.nire9734.epicfightposture.NetworkProtocol;
 import dev.nire9734.epicfightposture.client.ClientPostureStore;
 import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
 import dev.nire9734.epicfightposture.client.ServerVersionNotice;
+import dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate;
 import dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus;
 import dev.nire9734.epicfightposture.neoforge.NeoForgeServerSettings;
 import dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility;
@@ -41,6 +42,9 @@ public final class NeoForgePostureNetworking {
         registrar.playToClient(
                 SyncedArmatureStatusPayload.TYPE, SyncedArmatureStatusPayload.STREAM_CODEC,
                 (payload, context) -> SyncedArmatureStatus.CLIENT.apply(payload.message()));
+        registrar.playToClient(
+                EntityFollowGatePayload.TYPE, EntityFollowGatePayload.STREAM_CODEC,
+                (payload, context) -> EntityFollowGate.CLIENT.apply(payload.message()));
         registrar.playToClient(
                 NeoForgeRendererScanRequest.TYPE, NeoForgeRendererScanRequest.STREAM_CODEC,
                 (packet, context) -> NeoForgeRendererDiscoveryClient.replyToServer(packet.nonce()));
