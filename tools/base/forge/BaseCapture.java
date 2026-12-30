@@ -9,6 +9,7 @@ import dev.nire9734.epicfightposture.compat.humanoid.client.HumanoidBackendRegis
 import dev.nire9734.epicfightposture.compat.humanoid.client.LionfishSourceRigAdapter;
 import dev.nire9734.epicfightposture.compat.humanoid.client.ModelPartSourceRigAdapter;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.HumanoidArmatureFactory;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HierarchicalModel;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -46,6 +47,7 @@ import yesman.epicfight.api.client.model.SkinnedMesh;
 import yesman.epicfight.api.client.model.Mesh;
 import yesman.epicfight.api.client.model.Meshes;
 import yesman.epicfight.gameasset.Armatures;
+import yesman.epicfight.gameasset.Animations;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 import yesman.epicfight.client.ClientEngine;
@@ -68,14 +70,17 @@ public final class BaseCapture {
         "minecraft:enderman", "minecraft:iron_golem", "minecraft:spider", "cataclysm:ignis",
         "cataclysm:maledictus", "cataclysm:scylla", "cataclysm:coral_golem", "cataclysm:netherite_monstrosity");
     private static volatile Map<String, Selection> selections;
-    private static boolean starting, completed;
+    private static final Map<String, MultipartObservation.Snapshot> earlyClientParts = new HashMap<>();
+    private static volatile Map<String, MultipartObservation.Snapshot> settledServerParts;
+    private static boolean starting, completed, settling;
     private static int ticksInWorld;
 
     private record Selection(int entityId, String serverPatch, boolean multipart, boolean structuralMultipart,
                              boolean executionTarget, boolean assassinationEligible,
                              AssetAccessor<? extends StaticAnimation> guard,
                              AssetAccessor<? extends StaticAnimation> execution,
-                             AssetAccessor<? extends StaticAnimation> assassination) {}
+                             AssetAccessor<? extends StaticAnimation> assassination,
+                             MultipartObservation.Snapshot serverParts) {}
 
     private record SourceRig(String id, Armature armature, SkinnedMesh mesh, ResourceLocation texture) {}
 
@@ -110,7 +115,28 @@ public final class BaseCapture {
                     }
                 });
             }
-            if (ticksInWorld >= 145 && selections != null) {
+            if (selections != null && ticksInWorld >= 145 && !settling) {
+                settling = true;
+                observedEntities(mc).forEach((id, entity) -> {
+                    if (selections.get(id).serverParts != null) earlyClientParts.put(id, MultipartObservation.capture(entity));
+                });
+                var playerId = mc.player.getUUID();
+                var server = mc.getSingleplayerServer();
+                server.execute(() -> {
+                    var parts = new HashMap<String, MultipartObservation.Snapshot>();
+                    var player = server.getPlayerList().getPlayer(playerId);
+                    if (player != null) {
+                        selections.forEach((id, initial) -> {
+                            if (initial.serverParts != null
+                                    && player.serverLevel().getEntity(initial.entityId) instanceof LivingEntity entity) {
+                                parts.put(id, MultipartObservation.capture(entity));
+                            }
+                        });
+                    }
+                    settledServerParts = Map.copyOf(parts);
+                });
+            }
+            if (ticksInWorld >= 165 && settledServerParts != null) {
                 capture(mc, Path.of(output));
                 completed = true;
                 System.out.println("[EFPI-BASE] capture complete");
@@ -135,14 +161,16 @@ public final class BaseCapture {
             var type = ForgeRegistries.ENTITY_TYPES.getValue(new ResourceLocation(id));
             if (type == null || !(type.create(level) instanceof LivingEntity entity)) continue;
             entity.setInvulnerable(true);
-            if (entity instanceof Mob mob) mob.setNoAi(true);
+            // Leave native child positioning active in Multipart observations.
+            if (entity instanceof Mob mob && !entity.isMultipartEntity()) mob.setNoAi(true);
             entity.moveTo(player.getX() + (i % 5 - 2) * 5, player.getY(), player.getZ() + 8 + (i / 5) * 8);
             if (!level.addFreshEntity(entity)) continue;
             var patch = EpicFightCapabilities.getEntityPatch(entity, LivingEntityPatch.class);
             boolean structural = AutomaticPatchSafety.hasCustomMultipartContract(entity.getClass(), Entity.class);
             if (patch == null || patch.getArmature() == null || executor == null) {
+                var parts = structural && entity.isMultipartEntity() ? MultipartObservation.capture(entity) : null;
                 results.put(id, new Selection(entity.getId(), patch == null ? "" : patch.getClass().getName(), entity.isMultipartEntity(),
-                    structural, false, false, null, null, null));
+                    structural, false, false, null, null, null, parts));
                 continue;
             }
             try {
@@ -152,24 +180,29 @@ public final class BaseCapture {
                     ExecutionHandler.isTargetSupported(executor, patch), ExecutionHandler.canAssassinate(executor, patch),
                     patch.getHitAnimation(StunType.NEUTRALIZE),
                     execution == null ? null : execution.executedAnimation(),
-                    assassination == null ? null : assassination.executedAnimation()));
+                    assassination == null ? null : assassination.executedAnimation(), null));
             } catch (RuntimeException | LinkageError e) {
                 System.out.println("[EFPI-BASE] server selection " + id + " " + e);
                 results.put(id, new Selection(entity.getId(), patch.getClass().getName(), entity.isMultipartEntity(), structural,
-                    false, false, patch.getHitAnimation(StunType.NEUTRALIZE), null, null));
+                    false, false, patch.getHitAnimation(StunType.NEUTRALIZE), null, null, null));
             }
         }
         return results;
     }
 
-    private static void capture(Minecraft mc, Path output) throws IOException {
-        if (selections.isEmpty()) throw new IllegalStateException("no server observations");
-        Files.createDirectories(output);
+    private static Map<String, LivingEntity> observedEntities(Minecraft mc) {
         var entities = new HashMap<String, LivingEntity>();
         for (Entity entity : mc.level.entitiesForRendering()) {
             String id = EntityType.getKey(entity.getType()).toString();
             if (entity instanceof LivingEntity living && selections.containsKey(id) && selections.get(id).entityId == entity.getId()) entities.put(id, living);
         }
+        return entities;
+    }
+
+    private static void capture(Minecraft mc, Path output) throws IOException {
+        if (selections.isEmpty()) throw new IllegalStateException("no server observations");
+        Files.createDirectories(output);
+        var entities = observedEntities(mc);
         var inventory = new LinkedHashMap<String, Object>();
         for (String id : TARGETS) {
             var row = new LinkedHashMap<String, Object>();
@@ -248,6 +281,28 @@ public final class BaseCapture {
         row.put("patchedRenderer", renderer == null ? "" : renderer.getClass().getName());
         if (patch == null || patch.getArmature() == null || renderer == null) {
             row.put("result", "no_attached_armature_mesh_pair");
+            if (patch == null && selection.serverParts != null && selection.serverPatch.isEmpty()) {
+                var client = MultipartObservation.capture(entity);
+                var early = earlyClientParts.get(id);
+                var settled = settledServerParts.get(id);
+                row.put("multipartServerEarly", selection.serverParts);
+                row.put("multipartServer", settled);
+                row.put("multipartClientEarly", early);
+                row.put("multipartClient", client);
+                boolean shapeVerified = client.matchesTopology(early) && client.matchesTopology(settled)
+                    && client.matchesTopology(selection.serverParts);
+                row.put("multipartTopologyVerified", shapeVerified);
+                if (shapeVerified && data.containsKey("sourceDraw") && prepared != null && prepared.skeleton().isPresent()
+                        && renderer != null && VanillaHumanoidCompat.isRegisteredByEfpi(key)
+                        && !VanillaHumanoidCompat.isExternallyPatched(key)) {
+                    try {
+                        captureDetachedMultipart(mc, output, data, prepared);
+                        row.put("result", "multipart_visual_diagnostic");
+                    } catch (RuntimeException | LinkageError e) {
+                        row.put("multipartPreviewReason", e.toString());
+                    }
+                }
+            }
             if (data.containsKey("sourceDraw")) save(output, stem, data, row);
             return;
         }
@@ -272,14 +327,7 @@ public final class BaseCapture {
         addClip(clips, references, "guard_break", selection.guard, patch, renderer, arm, mesh, true);
         addClip(clips, references, "execution", selection.execution, patch, renderer, arm, mesh, selection.executionTarget);
         addClip(clips, references, "assassination", selection.assassination, patch, renderer, arm, mesh, selection.assassinationEligible);
-        for (var reference : references.values()) {
-            @SuppressWarnings("unchecked")
-            var fields = (Map<String, Object>) reference;
-            String file = (String) fields.get("texture");
-            if (!saveTexture(mc, output, new ResourceLocation((String) fields.get("textureId")), file)) {
-                fields.remove("texture");
-            }
-        }
+        saveReferenceTextures(mc, output, references);
         data.put("references", references);
         data.put("clips", clips);
         save(output, stem, data, row);
@@ -292,6 +340,46 @@ public final class BaseCapture {
             actions.put(action, result);
         });
         row.put("actions", actions);
+    }
+
+    private static void captureDetachedMultipart(Minecraft mc, Path output, Map<String, Object> data,
+                                                 dev.nire9734.epicfightposture.compat.humanoid.client.PreparedHumanoidModel prepared)
+            throws IOException {
+        var armature = HumanoidArmatureFactory.create("multipart_preview",
+            prepared.skeleton().orElseThrow(), Armatures.BIPED.get());
+        var mesh = prepared.mesh().get();
+        var clips = new LinkedHashMap<String, Object>();
+        var references = new LinkedHashMap<String, Object>();
+        // Use the lightweight humanoid patch's neutralize asset in the detached view.
+        // No patch, animator dispatch, damage, packets, or renderer switch are applied to the observed entity.
+        addClip(clips, references, "guard_break", Animations.BIPED_COMMON_NEUTRALIZED,
+            null, null, armature, mesh, false);
+        var guard = (Map<?, ?>) clips.get("guard_break");
+        if (!guard.containsKey("frames") || !guard.containsKey("sourceFrames")) {
+            throw new IllegalStateException("detached neutralize sample unavailable: " + guard.get("reason"));
+        }
+        saveReferenceTextures(mc, output, references);
+        var joints = new ArrayList<Object>();
+        joint(armature.rootJoint, -1, joints);
+        var bind = frame(mesh, armature, new Pose(), true);
+        data.put("mesh", mesh(mesh));
+        data.put("joints", joints);
+        data.put("bind", bind);
+        data.put("live", bind);
+        data.put("references", references);
+        data.put("clips", clips);
+        data.put("captureMode", "detached_multipart");
+    }
+
+    private static void saveReferenceTextures(Minecraft mc, Path output, Map<String, Object> references) throws IOException {
+        for (var reference : references.values()) {
+            @SuppressWarnings("unchecked")
+            var fields = (Map<String, Object>) reference;
+            String file = (String) fields.get("texture");
+            if (!saveTexture(mc, output, new ResourceLocation((String) fields.get("textureId")), file)) {
+                fields.remove("texture");
+            }
+        }
     }
 
     private static boolean saveTexture(Minecraft mc, Path output, ResourceLocation texture, String file) throws IOException {
@@ -468,8 +556,8 @@ public final class BaseCapture {
             for (int i = 0; i < frames; i++) {
                 float time = Math.min(duration, i / 60f);
                 if (i > 0 && time <= Math.min(duration, (i - 1) / 60f)) break;
-                var pose = anim.getPoseByTime(patch, time, 0);
-                renderer.setJointTransforms(patch, arm, pose, 0);
+                var pose = patch == null ? clip.getPoseInTime(time) : anim.getPoseByTime(patch, time, 0);
+                if (renderer != null) renderer.setJointTransforms(patch, arm, pose, 0);
                 var frame = new LinkedHashMap<>(frame(mesh, arm, pose, i % 60 == 0));
                 frame.put("time", time);
                 sampled.add(frame);

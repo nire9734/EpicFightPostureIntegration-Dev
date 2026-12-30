@@ -145,10 +145,12 @@ def quality(data):
             seams.append((joint, anchor, distance, a, b))
     owners = {vertex: owner for owner, vertices in regions.items() for vertex in vertices}
     bind_crossings, bind_truncated = region_crossings(rest, faces, owners)
-    result = {"nativeBindError": verify(points, weights, bind),
-              "nativeLivePoseError": verify(points, weights, data["live"]),
+    detached = data.get("captureMode") == "detached_multipart"
+    result = {"captureMode": "detached_multipart" if detached else "attached",
+              "nativeBindError": verify(points, weights, bind),
+              "nativeLivePoseError": None if detached else verify(points, weights, data["live"]),
               "bindDraw": verify_draw(points, weights, data["mesh"], bind),
-              "liveDraw": verify_draw(points, weights, data["mesh"], data["live"]),
+              "liveDraw": None if detached else verify_draw(points, weights, data["mesh"], data["live"]),
               "bindCrossings": len(bind_crossings), "bindCrossingBudgetExceeded": bind_truncated, "clips": {}}
     for action, clip in data["clips"].items():
         frames = clip.get("frames")
@@ -268,13 +270,16 @@ def build(capture, output):
                     frame.pop("nativeDraw", None)
         inline_textures(capture, model)
         models[target] = model
-    errors = [v["nativeBindError"] for v in report.values()] + [v["nativeLivePoseError"] for v in report.values()]
+    errors = [v[key] for v in report.values() for key in ("nativeBindError", "nativeLivePoseError")
+              if v[key] is not None]
     errors += [c["peaks"]["nativeVertexError"]["value"] for v in report.values() for c in v["clips"].values()]
     comparison = [v[key] for v in report.values() for key in ("bindDraw", "liveDraw") if v[key] is not None]
     draw_errors = [d[field] for d in comparison for field in ("positionError", "uvError")]
     draw_errors += [c["peaks"][field]["value"] for v in report.values() for c in v["clips"].values()
                     for field in ("nativeDrawPositionError", "nativeDrawUvError") if field in c["peaks"]]
-    print(f"targets={len(inventory)} nativePairs={len(report)} sampledClips={sum(len(v['clips']) for v in report.values())}"
+    detached_count = sum(v["captureMode"] == "detached_multipart" for v in report.values())
+    print(f"targets={len(inventory)} nativePairs={len(report) - detached_count} detachedPairs={detached_count}"
+          f" sampledClips={sum(len(v['clips']) for v in report.values())}"
           f" replayVertexMax={max(errors, default=0):.6g} replayDrawMax={max(draw_errors, default=0):.6g}")
     if not report or max(errors) > 1e-4 or max(draw_errors, default=0) > 1e-4:
         raise ValueError("native replay verification failed or absent")

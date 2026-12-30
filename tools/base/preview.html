@@ -65,7 +65,7 @@ footer{padding:6px 12px;font-size:11px;color:#b4bfcd;background:#0d1117;border-t
 <p id="status" aria-live="polite"></p>
 <main>
 <section class="panel" data-view="source"><h2>EF Source</h2><canvas aria-label="EF Source"></canvas><p class="notice" hidden></p></section>
-<section class="panel" data-view="animated"><h2>3.4.1 アニメーション</h2><canvas aria-label="3.4.1 アニメーション"></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="animated"><h2 id="animated-title">3.4.1 アニメーション</h2><canvas aria-label="3.4.1 アニメーション"></canvas><p class="notice" hidden></p></section>
 <section class="panel" data-view="original"><h2>元Renderer（静止）</h2><canvas aria-label="元Rendererの静止姿勢"></canvas><p class="notice" hidden></p></section>
 </main>
 <footer>全パネル共通のカメラ・倍率・地面。Spaceで再生／停止、←／→でコマ送り、ドラッグで回転、ホイールで拡大縮小。</footer>
@@ -141,8 +141,11 @@ function chooseClip(){
   status.replaceChildren(name);
   const patch=(row.clientPatch||row.serverPatch||"").split(".").at(-1);
   const details=[patch,row.backend||row.backendRejection,selection?.animation];
-  if(selection&&!selection.selectionEligible) details.push("診断用クリップ");
-  if(!model?.mesh&&row.structuralMultipart) details.push("Multipart により Patch 未装着");
+  const detached=model?.captureMode==="detached_multipart";
+  el("animated-title").textContent=detached?"3.4.1 診断用・未装着":"3.4.1 アニメーション";
+  if(detached) details.push("隔離プレビュー・実戦再生未許可");
+  else if(selection&&!selection.selectionEligible) details.push("診断用クリップ");
+  if(row.structuralMultipart&&!row.clientPatch) details.push("Multipart により Patch 未装着");
   if(details.some(Boolean)) status.append("｜"+details.filter(Boolean).join(" · "));
   invalidate();
 }
