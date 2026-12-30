@@ -7,18 +7,20 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Stateful, loader-independent lifecycle observer enforcing
- * {@link MultipartParentPolicy} across consecutive ticks per
- * {@code (levelKey, parentUuid, generation)}.
+ * {@link MultipartParentPolicy} across strictly consecutive ticks per
+ * {@code (clientSide, levelGeneration, levelKey, parentUuid)}.
  *
- * <p>Handles entity ID reuse, dimension/world changes, disconnects, and deaths
- * without ever granting general production permission: callers pass the
- * desired {@link MultipartParentPolicy.AdmissionMode} explicitly.</p>
+ * <p>M-01: Stability only increments on strictly consecutive ticks
+ * ({@code current.tick() == prev.lastTick() + 1}). Tick gaps or clock rewinds
+ * reset stability to 1.<br>
+ * M-02: Integrated-server Client and Server sides and distinct {@code Level}
+ * instances are completely isolated.<br>
+ * Never grants general production permission automatically.</p>
  */
 public final class MultipartParentObserver {
-    private record TrackKey(String levelKey, UUID parentUuid) {}
+    private record TrackKey(boolean clientSide, int levelGeneration, String levelKey, UUID parentUuid) {}
 
     private record Entry(
-            int generation,
             int parentEntityId,
             int consecutiveStableTicks,
             long lastTick,
@@ -41,6 +43,7 @@ public final class MultipartParentObserver {
 
     public MultipartParentPolicy.EligibilityDecision observe(
             MultipartParentPolicy.AdmissionMode mode,
+            boolean clientSide,
             String levelKey,
             UUID parentUuid,
             MultipartParentPolicy.GenerationSnapshot current,
@@ -53,20 +56,23 @@ public final class MultipartParentObserver {
         Objects.requireNonNull(parentUuid, "parentUuid");
         Objects.requireNonNull(current, "current");
 
-        TrackKey key = new TrackKey(levelKey, parentUuid);
+        TrackKey key = new TrackKey(clientSide, current.generation(), levelKey, parentUuid);
         Entry prev = entries.get(key);
         MultipartParentPolicy.GenerationSnapshot prevSnap = null;
         int nextStable = 1;
 
-        if (prev != null
-                && prev.generation() == current.generation()
-                && prev.parentEntityId() == current.parentEntityId()) {
+        if (prev != null && prev.parentEntityId() == current.parentEntityId()) {
             prevSnap = prev.snapshot();
-            if (current.tick() > prev.lastTick()
+            if (current.tick() == prev.lastTick() + 1
                     && prevSnap.sortedPartIds().equals(current.sortedPartIds())) {
+                // Strictly consecutive tick with identical topology.
                 nextStable = prev.consecutiveStableTicks() + 1;
             } else if (current.tick() == prev.lastTick()) {
+                // Idempotent re-observation within the same tick.
                 nextStable = prev.consecutiveStableTicks();
+            } else {
+                // Tick gap, clock rewind, or topology change -> restart stability count.
+                nextStable = 1;
             }
         }
 
@@ -98,26 +104,28 @@ public final class MultipartParentObserver {
         };
 
         if (terminalOrInvalid) {
-            entries.put(key, new Entry(current.generation(), current.parentEntityId(), 0, current.tick(), enriched, decision));
+            entries.put(key, new Entry(current.parentEntityId(), 0, current.tick(), enriched, decision));
         } else {
-            entries.put(key, new Entry(current.generation(), current.parentEntityId(), nextStable, current.tick(), enriched, decision));
+            entries.put(key, new Entry(current.parentEntityId(), nextStable, current.tick(), enriched, decision));
         }
         return decision;
     }
 
-    public int consecutiveStableTicks(String levelKey, UUID parentUuid) {
-        Entry entry = entries.get(new TrackKey(levelKey, parentUuid));
+    public int consecutiveStableTicks(boolean clientSide, int levelGeneration, String levelKey, UUID parentUuid) {
+        Entry entry = entries.get(new TrackKey(clientSide, levelGeneration, levelKey, parentUuid));
         return entry == null ? 0 : entry.consecutiveStableTicks();
     }
 
-    public void invalidate(String levelKey, UUID parentUuid) {
+    public void invalidate(boolean clientSide, int levelGeneration, String levelKey, UUID parentUuid) {
         if (levelKey == null || parentUuid == null) return;
-        entries.remove(new TrackKey(levelKey, parentUuid));
+        entries.remove(new TrackKey(clientSide, levelGeneration, levelKey, parentUuid));
     }
 
-    public void clearLevel(String levelKey) {
+    public void clearLevel(boolean clientSide, int levelGeneration, String levelKey) {
         if (levelKey == null) return;
-        entries.keySet().removeIf(k -> levelKey.equals(k.levelKey()));
+        entries.keySet().removeIf(k -> k.clientSide() == clientSide
+                && k.levelGeneration() == levelGeneration
+                && levelKey.equals(k.levelKey()));
     }
 
     public void clearAll() {

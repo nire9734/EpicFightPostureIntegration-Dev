@@ -106,6 +106,26 @@ final class ForgeExistingPatchRefresh {
         return new RendererDiscoveryRuntime.LiveRefresh(updated, failed);
     }
 
+    /**
+     * Refreshes a single already-spawned mob using the same ownership checks and
+     * atomic rollback guarantees as {@link #refresh}.
+     */
+    public static boolean refreshSingle(Mob mob, ServerLevel level) {
+        if (mob == null || level == null || mob.isRemoved()) return false;
+        if (!resolveReflection()) return false;
+        if (!VanillaHumanoidCompat.isCompatibilityEnabled(mob.getType())) return false;
+        if (EpicFightPatchOwnership.state(mob.getType()) != EpicFightPatchOwnership.State.OWNED) return false;
+        EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+        if (existing != null && existing.getClass() != GlobalMobPatch.class) return false;
+        try {
+            return install(mob, level, existing);
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            LOGGER.warn("EFPI could not attach a live Epic Fight patch to {} ({})",
+                    mob.getType(), mob.getUUID(), exception);
+            return false;
+        }
+    }
+
     private static boolean install(Mob mob, ServerLevel level, EntityPatch<?> previousPatch)
             throws ReflectiveOperationException {
         EntityPatchProvider provider = new EntityPatchProvider(mob);

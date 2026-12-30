@@ -167,6 +167,10 @@ public final class VanillaHumanoidCompat {
         return EpicFightPatchOwnership.state(type) == EpicFightPatchOwnership.State.OWNED;
     }
 
+    public static boolean isStructuralMultipart(Class<?> entityClass) {
+        return entityClass != null && STRUCTURAL_MULTIPART.get(entityClass);
+    }
+
     /** True when Epic Fight or another mod already owned a patch before EFPI registration. */
     public static boolean isExternallyPatched(ResourceLocation id) {
         return id != null && externallyPatched.contains(id);
@@ -536,7 +540,8 @@ public final class VanillaHumanoidCompat {
         if (!allowed && decision == AutomaticPatchSafety.AttachmentDecision.STRUCTURAL_MULTIPART
                 && entity instanceof LivingEntity living
                 && PostureServerConfig.canPrepareAutomaticPatch(EntityType.getKey(entity.getType()))
-                && ForgeMultipartParentBridge.evaluateDiagnostic(living, false)) {
+                && ForgeMultipartParentBridge.evaluateDiagnostic(living,
+                        EpicFightPatchOwnership.state(living.getType()) != EpicFightPatchOwnership.State.OWNED)) {
             allowed = true;
         }
         traceFactory(entity, decision, allowed);

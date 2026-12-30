@@ -13,6 +13,10 @@ allprojects {
             property 'efpi.base.output', new File(runRoot, 'capture').absolutePath
             jvmArg '-Xmx2G'
             jvmArg '-XX:ActiveProcessorCount=4'
+            if (p.hasProperty('efpiDiagnosticMultipart')) {
+                property 'efpi.diagnosticMultipartParent', 'true'
+                property 'efpi.runtimeDiagnostics', 'true'
+            }
         }
         if (p.hasProperty('efpiBaseMods')) {
             p.repositories { flatDir { dirs p.file(p.property('efpiBaseMods')) } }

@@ -66,6 +66,7 @@ public final class CommonEvents {
     public static void onLivingTick(LivingEvent.LivingTickEvent event) {
         HookGuard.run("tick", () -> {
             LivingEntity entity = event.getEntity();
+            dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.tickDiagnostic(entity);
             ExecutionVictimProtection.tick(entity);
             if (PostureManager.tick(entity)) {
                 PostureSyncEvents.syncPeriodic(entity);
