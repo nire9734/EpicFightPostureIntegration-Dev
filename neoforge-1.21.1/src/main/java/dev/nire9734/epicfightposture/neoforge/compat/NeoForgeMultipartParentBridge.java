@@ -11,6 +11,7 @@ import dev.nire9734.epicfightposture.NeoForgePostureServerEvents;
 import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
 import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
 import dev.nire9734.epicfightposture.client.ClientPostureStore;
+import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.SyncedArmatureValidator;
 import dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -50,6 +51,7 @@ public final class NeoForgeMultipartParentBridge {
     public static final String DIAGNOSTIC_FOLLOW_PROPERTY = "efpi.diagnosticMultipartFollow";
 
     private static final MultipartRuntimeController CONTROLLER = new MultipartRuntimeController();
+    private static final Map<Object, Long> PATCH_ARMATURE_GEN = new java.util.WeakHashMap<>();
 
     private record EvalOutcome(
             MultipartParentPolicy.EligibilityDecision decision,
@@ -297,7 +299,39 @@ public final class NeoForgeMultipartParentBridge {
             CONTROLLER.clearFollow(key);
             return;
         }
+        // M-25: never continue Part-following against a conflicted, invalid, or combat-deferred skeleton.
+        if (!clientSide && !NeoForgeAutoCompatibility.isSkeletonFollowEligible(mob.getType())) {
+            CONTROLLER.clearFollow(key);
+            if (PatchAdmissionDiagnostics.first("neo-multipart-follow-ineligible " + key.parentUuid()
+                    + " " + NeoForgeAutoCompatibility.armatureStateEntry(mob.getType()))) {
+                var entry = NeoForgeAutoCompatibility.armatureStateEntry(mob.getType());
+                LOGGER.warn("EFPI NEOFORGE MULTIPART FOLLOW PAUSED side=SERVER type={} uuid={} status={} requestedHash={} appliedHash={}",
+                        mob.getType(), key.parentUuid(),
+                        entry == null ? "UNKNOWN" : entry.status(),
+                        entry == null ? "unknown" : entry.requestedHash(),
+                        entry == null ? "unknown" : entry.appliedHash());
+            }
+            return;
+        }
         Armature arm = patch.getArmature();
+        // M-27: record generation at first observation of this patch instance and reject stale live rigs.
+        long currentGen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
+        long patchRecordedGen;
+        synchronized (PATCH_ARMATURE_GEN) {
+            patchRecordedGen = PATCH_ARMATURE_GEN.computeIfAbsent(patch, unused -> currentGen);
+        }
+        var stateEntryCheck = NeoForgeAutoCompatibility.armatureStateEntry(mob.getType());
+        if (!clientSide && stateEntryCheck != null && stateEntryCheck.isSyncedApplied() && arm != null) {
+            float liveDelta = SyncedArmatureValidator.maxBindJointDelta(arm, stateEntryCheck.appliedPositions());
+            if (!Float.isFinite(liveDelta) || liveDelta > dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions.MATCH_EPSILON) {
+                CONTROLLER.clearFollow(key);
+                if (PatchAdmissionDiagnostics.first("neo-multipart-follow-stale " + key.parentUuid() + " " + currentGen)) {
+                    LOGGER.warn("EFPI NEOFORGE MULTIPART FOLLOW PAUSED side=SERVER type={} uuid={} reason=STALE_ENTITY_ARMATURE liveBindDelta={} patchGen={} currentGen={}",
+                            mob.getType(), key.parentUuid(), liveDelta, patchRecordedGen, currentGen);
+                }
+                return;
+            }
+        }
         PartEntity<?>[] rawParts = mob.getParts();
         if (arm == null || rawParts == null || rawParts.length == 0) {
             CONTROLLER.clearFollow(key);
@@ -359,10 +393,23 @@ public final class NeoForgeMultipartParentBridge {
                 MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET
         );
         if (outcome.boundNow() && outcome.binding() != null && CONTROLLER.shouldLogBound(key)) {
-            LOGGER.info("EFPI NEOFORGE MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={} skelHash={}",
+            var liveSig = SyncedArmatureValidator.describeLiveArmature(arm);
+            var stateEntry = NeoForgeAutoCompatibility.armatureStateEntry(mob.getType());
+            var role = NeoForgeAutoCompatibility.armatureEntityRole(mob.getType(), patchRecordedGen);
+            String liveBindDelta = "n/a";
+            if (stateEntry != null && stateEntry.appliedPositions() != null) {
+                float delta = SyncedArmatureValidator.maxBindJointDelta(arm, stateEntry.appliedPositions());
+                liveBindDelta = Float.isFinite(delta) ? String.format(Locale.ROOT, "%.4f", delta) : "inf";
+            }
+            LOGGER.info("EFPI NEOFORGE MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={} role={} skelStatus={} requestedHash={} appliedHash={} skelHash={} patchJoints={} patchHierarchy={} patchPosHash={} liveBindDelta={} patchGen={}",
                     outcome.binding().evidence(), clientSide ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
                     outcome.binding().bindings().size(), outcome.binding().unmappedPartIds().size(),
-                    CONTROLLER.neutralStableTicks(key), NeoForgeAutoCompatibility.armatureHash(mob.getType()));
+                    CONTROLLER.neutralStableTicks(key), role,
+                    stateEntry == null ? (clientSide ? "CLIENT_PREPARED" : "CANONICAL") : stateEntry.status(),
+                    stateEntry == null ? "canonical" : stateEntry.requestedHash(),
+                    stateEntry == null ? NeoForgeAutoCompatibility.armatureHash(mob.getType()) : stateEntry.appliedHash(),
+                    NeoForgeAutoCompatibility.armatureHash(mob.getType()),
+                    liveSig.jointCount(), liveSig.hierarchyHash(), liveSig.positionHash(), liveBindDelta, skelGen);
         } else if (outcome.rejectedProductionEvidence()
                 && PatchAdmissionDiagnostics.first("neo-multipart-prod-follow-reject " + key.clientSide() + " " + key.parentUuid())) {
             LOGGER.warn("EFPI NEOFORGE MULTIPART FOLLOW SKIPPED in PRODUCTION mode: insufficient evidence={} side={} type={} uuid={}",

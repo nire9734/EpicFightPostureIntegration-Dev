@@ -54,9 +54,20 @@ public final class HumanoidDiscoveryServer {
     public static void onPermissionsChanged(PermissionsChangedEvent event) {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER
                 || event.isCanceled()
-                || event.getOldLevel() >= REQUIRED_PERMISSION_LEVEL
-                || event.getNewLevel() < REQUIRED_PERMISSION_LEVEL
                 || !(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        // M-26: immediately revoke pending nonce/uploads when OP permission is lost.
+        if (event.getOldLevel() >= REQUIRED_PERMISSION_LEVEL
+                && event.getNewLevel() < REQUIRED_PERMISSION_LEVEL) {
+            SESSIONS.clear(player.getUUID());
+            UPLOADS.clear(player.getUUID());
+            LOGGER.info("EFPI cancelled pending renderer discovery session for demoted operator {}",
+                    player.getGameProfile().getName());
+            return;
+        }
+        if (event.getOldLevel() >= REQUIRED_PERMISSION_LEVEL
+                || event.getNewLevel() < REQUIRED_PERMISSION_LEVEL) {
             return;
         }
         requestScan(player);
@@ -152,6 +163,7 @@ public final class HumanoidDiscoveryServer {
                     }
                     return built.valid();
                 },
+                VanillaHumanoidCompat::hasPendingArmatureUpdate,
                 id -> {
                     EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(id);
                     return type != null && type != EntityType.PLAYER;

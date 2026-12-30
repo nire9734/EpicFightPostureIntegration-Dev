@@ -96,6 +96,30 @@ public final class RendererDiscoveryReportProcessor {
             Predicate<ResourceLocation> validEntity,
             BiPredicate<ResourceLocation, RendererDiscoveryRuntime.Kind> register,
             Function<Set<ResourceLocation>, RendererDiscoveryRuntime.LiveRefresh> refreshLoadedMobs) {
+        return process(operator, fingerprint, inspected, vanilla, extended, spider,
+                skeletons, entityDimensions, validateArmature, id -> false,
+                validEntity, register, refreshLoadedMobs);
+    }
+
+    /**
+     * M-24-aware ingestion overload: {@code hasPendingUpdate} prevents deferred
+     * combat updates from being treated as settled or skipped by no-op caching.
+     */
+    public static synchronized Outcome process(
+            UUID operator,
+            String fingerprint,
+            Set<ResourceLocation> inspected,
+            Set<ResourceLocation> vanilla,
+            Set<ResourceLocation> extended,
+            Set<ResourceLocation> spider,
+            Map<ResourceLocation, HumanoidJointPositions> skeletons,
+            Function<ResourceLocation, float[]> entityDimensions,
+            BiPredicate<ResourceLocation, HumanoidJointPositions> validateArmature,
+            Predicate<ResourceLocation> hasPendingUpdate,
+            Predicate<ResourceLocation> validEntity,
+            BiPredicate<ResourceLocation, RendererDiscoveryRuntime.Kind> register,
+            Function<Set<ResourceLocation>, RendererDiscoveryRuntime.LiveRefresh> refreshLoadedMobs) {
+        Predicate<ResourceLocation> pendingCheck = hasPendingUpdate == null ? id -> false : hasPendingUpdate;
         long bootstrapGeneration = RendererDiscoveryStore.bootstrapGeneration();
         long currentRegistryGeneration = registryGeneration.get();
         if (lastBootstrapGeneration != bootstrapGeneration
@@ -177,7 +201,8 @@ public final class RendererDiscoveryReportProcessor {
             LOGGER.warn("EFPI detected conflicting or missing synced skeletons for {}; custom armatures withheld: {}",
                     newSkelConflicts.size(), newSkelConflicts);
         }
-        if (!retryRequired && lastVerified != null && previous.equals(current)
+        boolean anyPending = current.extendedHumanoid().stream().anyMatch(pendingCheck);
+        if (!retryRequired && !anyPending && lastVerified != null && previous.equals(current)
                 && lastVerified.equals(current)
                 && previousSkeletons.equals(currentSkeletons)
                 && lastVerifiedSkeletons.equals(currentSkeletons)) {
@@ -193,7 +218,8 @@ public final class RendererDiscoveryReportProcessor {
         RendererDiscoveryRuntime.ActivationUpdate activation =
                 RendererDiscoveryRuntime.activateTrackingChanges(previous, current, (id, kind) -> {
                     boolean skeletonChanged = kind == RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID
-                            && !java.util.Objects.equals(skelBefore.get(id), currentSkeletons.get(id));
+                            && (!java.util.Objects.equals(skelBefore.get(id), currentSkeletons.get(id))
+                                || pendingCheck.test(id));
                     return (canReuse && !skeletonChanged
                             && RendererDiscoveryRuntime.contains(trustedBefore, id, kind))
                             || safelyRegister(register, id, kind);
@@ -206,7 +232,8 @@ public final class RendererDiscoveryReportProcessor {
         } else {
             refreshTypes = new HashSet<>(RendererDiscoveryRuntime.newlyApprovedTypes(previous, current));
             for (ResourceLocation id : current.extendedHumanoid()) {
-                if (!java.util.Objects.equals(previousSkeletons.get(id), currentSkeletons.get(id))) {
+                if (!java.util.Objects.equals(previousSkeletons.get(id), currentSkeletons.get(id))
+                        || pendingCheck.test(id)) {
                     refreshTypes.add(id);
                 }
             }
@@ -214,9 +241,19 @@ public final class RendererDiscoveryReportProcessor {
         RendererDiscoveryRuntime.LiveRefresh refresh = refreshTypes.isEmpty()
                 ? new RendererDiscoveryRuntime.LiveRefresh(0, 0)
                 : safelyRefresh(refreshLoadedMobs, refreshTypes);
-        retryRequired = activation.skipped() > 0 || refresh.failed() > 0;
+        // M-24: never record a combat-deferred update as applied/settled.
+        boolean stillPending = current.extendedHumanoid().stream().anyMatch(pendingCheck);
+        Map<ResourceLocation, HumanoidJointPositions> appliedSkeletons = new java.util.HashMap<>(currentSkeletons);
+        if (stillPending) {
+            for (ResourceLocation id : current.extendedHumanoid()) {
+                if (pendingCheck.test(id)) {
+                    appliedSkeletons.remove(id);
+                }
+            }
+        }
+        retryRequired = activation.skipped() > 0 || refresh.failed() > 0 || stillPending;
         lastVerified = current;
-        lastVerifiedSkeletons = currentSkeletons;
+        lastVerifiedSkeletons = Map.copyOf(appliedSkeletons);
         lastReady = activation.ready();
         RendererDiscoveryShared.OperatorNotice notice = RendererDiscoveryShared.changeNotice(
                 activation.newlyReady(), RendererDiscoveryRuntime.withdrawnTargets(previous, current),

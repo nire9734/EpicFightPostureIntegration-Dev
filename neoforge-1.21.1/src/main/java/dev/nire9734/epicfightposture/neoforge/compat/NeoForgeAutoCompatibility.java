@@ -9,6 +9,7 @@ import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
 import dev.nire9734.epicfightposture.compat.humanoid.HumanoidJointPositions;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryRuntime;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryStore;
+import dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureState;
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.SyncedArmatureValidator;
 import dev.nire9734.epicfightposture.neoforge.NeoForgeServerSettings;
 import net.minecraft.server.MinecraftServer;
@@ -61,6 +62,7 @@ public final class NeoForgeAutoCompatibility {
     private static final Map<EntityType<?>, Set<Object>> PREVIOUS_FACTORIES = new IdentityHashMap<>();
     private static final Map<EntityType<?>, AssetAccessor<? extends Armature>> RUNTIME_ARMATURES = new IdentityHashMap<>();
     private static final Map<EntityType<?>, String> RUNTIME_ARMATURE_HASHES = new IdentityHashMap<>();
+    private static final SyncedArmatureState ARMATURE_STATE = new SyncedArmatureState();
     private static final ClassValue<Boolean> STRUCTURAL_MULTIPART = new ClassValue<>() {
         @Override protected Boolean computeValue(Class<?> type) {
             return MoreHitboxesMultipartCompatibility.hasCustomMultipartContract(type, Entity.class, Mob.class);
@@ -181,16 +183,26 @@ public final class NeoForgeAutoCompatibility {
                         HumanoidJointPositions synced = RendererDiscoveryStore.approvedSkeleton(id);
                         if (synced != null) {
                             var dims = type.getDimensions();
-                            if (synced.validateForEntity(dims.width(), dims.height()) == null) {
+                            String dimErr = synced.validateForEntity(dims.width(), dims.height());
+                            if (dimErr == null) {
                                 var built = SyncedArmatureValidator.buildAndValidate(id, synced, Armatures.BIPED.get());
                                 if (built.valid()) {
                                     selected = built.accessor();
                                     RUNTIME_ARMATURES.put(type, selected);
                                     RUNTIME_ARMATURE_HASHES.put(type, built.hash());
-                                    LOGGER.info("EFPI synced armature registered side=SERVER id={} hash={} joints={}",
-                                            id, built.hash(), HumanoidJointPositions.JOINT_COUNT);
+                                    ARMATURE_STATE.recordApplied(id, built.hash(), synced);
+                                    LOGGER.info("EFPI synced armature restored side=SERVER id={} hash={} gen={} joints={}",
+                                            id, built.hash(), ARMATURE_STATE.generation(id), HumanoidJointPositions.JOINT_COUNT);
+                                } else {
+                                    ARMATURE_STATE.recordRejectedInvalid(id, false, built.error());
+                                    LOGGER.warn("EFPI rejected NeoForge persisted synced armature for {}: {}", id, built.error());
                                 }
+                            } else {
+                                ARMATURE_STATE.recordRejectedInvalid(id, false, dimErr);
+                                LOGGER.warn("EFPI rejected NeoForge persisted synced armature for {}: {}", id, dimErr);
                             }
+                        } else if (RendererDiscoveryStore.skeletonConflicts().contains(id)) {
+                            ARMATURE_STATE.recordWithheldConflict(id, false, "persisted_conflict");
                         }
                     }
                     Armatures.registerEntityTypeArmature(type, selected);
@@ -288,14 +300,19 @@ public final class NeoForgeAutoCompatibility {
         }
 
         AssetAccessor<? extends Armature> armatureOverride = null;
-        String targetHash = "canonical";
+        HumanoidJointPositions appliedPositions = null;
+        String requestedHash = "canonical";
         if (kind == RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID) {
             HumanoidJointPositions synced = RendererDiscoveryStore.approvedSkeleton(id);
             if (synced != null) {
+                requestedHash = synced.canonicalHash();
                 var dims = type.getDimensions();
                 String dimErr = synced.validateForEntity(dims.width(), dims.height());
                 if (dimErr != null) {
                     LOGGER.warn("EFPI refused NeoForge synced armature for {}: {}", id, dimErr);
+                    boolean combatDeferred = server != null && OWNED.contains(type)
+                            && hasActiveCombatEntity(server, type);
+                    ARMATURE_STATE.recordRejectedInvalid(id, combatDeferred, dimErr);
                     return false;
                 }
                 String currentHash = RUNTIME_ARMATURE_HASHES.get(type);
@@ -303,50 +320,125 @@ public final class NeoForgeAutoCompatibility {
                         && RUNTIME_ARMATURES.containsKey(type)
                         && isOwnedByEfpi(type)) {
                     armatureOverride = RUNTIME_ARMATURES.get(type);
-                    targetHash = currentHash;
+                    appliedPositions = synced;
                 } else if (server != null && OWNED.contains(type)
                         && hasActiveCombatEntity(server, type)) {
-                    if (PatchAdmissionDiagnostics.first("neo-armature-defer " + id + " " + synced.canonicalHash())) {
-                        LOGGER.info("EFPI deferred NeoForge synced armature update for {} (hash={}) while entity is in active combat",
-                                id, synced.canonicalHash());
+                    // M-24: record explicitly as DEFERRED_IN_COMBAT (never as applied success!).
+                    ARMATURE_STATE.recordDeferred(id, requestedHash, "active_combat_new_or_updated");
+                    if (PatchAdmissionDiagnostics.first("neo-armature-defer " + id + " " + requestedHash)) {
+                        LOGGER.info("EFPI deferred NeoForge synced armature update for {} (requestedHash={} appliedHash={}) while entity is in active combat",
+                                id, requestedHash, ARMATURE_STATE.appliedHash(id));
                     }
-                    TRUSTED_DEDICATED.put(type, kind);
-                    return true;
+                    return false;
                 } else {
                     var built = SyncedArmatureValidator.buildAndValidate(id, synced, Armatures.BIPED.get());
                     if (!built.valid()) {
                         LOGGER.warn("EFPI refused NeoForge synced armature build for {}: {}", id, built.error());
+                        boolean combatDeferred = server != null && OWNED.contains(type)
+                                && hasActiveCombatEntity(server, type);
+                        ARMATURE_STATE.recordRejectedInvalid(id, combatDeferred, built.error());
                         return false;
                     }
                     armatureOverride = built.accessor();
-                    targetHash = built.hash();
+                    appliedPositions = synced;
                 }
-            } else {
-                if (RendererDiscoveryStore.skeletonConflicts().contains(id)
-                        && PatchAdmissionDiagnostics.first("neo-armature-conflict " + id)) {
-                    LOGGER.warn("EFPI withheld NeoForge custom armature for {} due to conflicting or missing synced skeletons", id);
+            } else if (RendererDiscoveryStore.skeletonConflicts().contains(id)) {
+                // M-25: disqualify follow immediately; defer reverting live Armature if in combat.
+                boolean combatDeferred = server != null && RUNTIME_ARMATURES.containsKey(type)
+                        && hasActiveCombatEntity(server, type);
+                ARMATURE_STATE.recordWithheldConflict(id, combatDeferred, "op_skeleton_conflict_or_missing");
+                if (PatchAdmissionDiagnostics.first("neo-armature-conflict " + id)) {
+                    LOGGER.warn("EFPI withheld NeoForge custom armature for {} due to conflicting or missing synced skeletons (deferred={})",
+                            id, combatDeferred);
                 }
-                if (server != null && RUNTIME_ARMATURES.containsKey(type) && hasActiveCombatEntity(server, type)) {
-                    TRUSTED_DEDICATED.put(type, kind);
-                    return true;
+                if (combatDeferred) {
+                    return false;
                 }
+            } else if (server != null && RUNTIME_ARMATURES.containsKey(type) && hasActiveCombatEntity(server, type)) {
+                ARMATURE_STATE.recordDeferred(id, "canonical", "revoke_or_clear_deferred");
+                return false;
             }
         }
 
         boolean registered = registerVerifiedRuntimeHumanoid(type, armatureOverride);
         if (registered) {
             TRUSTED_DEDICATED.put(type, kind);
-            if (armatureOverride != null) {
+            if (armatureOverride != null && appliedPositions != null) {
+                String targetHash = appliedPositions.canonicalHash();
                 String prevHash = RUNTIME_ARMATURE_HASHES.put(type, targetHash);
+                ARMATURE_STATE.recordApplied(id, requestedHash, appliedPositions);
                 if (!targetHash.equals(prevHash)) {
-                    LOGGER.info("EFPI synced armature registered side=SERVER id={} hash={} joints={}",
-                            id, targetHash, HumanoidJointPositions.JOINT_COUNT);
+                    LOGGER.info("EFPI synced armature applied side=SERVER id={} hash={} gen={} joints={}",
+                            id, targetHash, ARMATURE_STATE.generation(id), HumanoidJointPositions.JOINT_COUNT);
                 }
             } else {
                 RUNTIME_ARMATURE_HASHES.remove(type);
+                if (kind == RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID
+                        && !RendererDiscoveryStore.skeletonConflicts().contains(id)) {
+                    ARMATURE_STATE.recordApplied(id, "canonical", null);
+                }
             }
         }
         return registered;
+    }
+
+    /** M-24: retries deferred Armature updates once entities exit combat (zero cost when idle). */
+    public static synchronized void tickPendingArmatureUpdates(MinecraftServer server) {
+        if (FMLEnvironment.dist != Dist.DEDICATED_SERVER || server == null
+                || !server.isSameThread() || !ARMATURE_STATE.hasAnyPending()) {
+            return;
+        }
+        if (server.getTickCount() % 20 != 0) {
+            return;
+        }
+        for (ResourceLocation id : ARMATURE_STATE.pendingIds()) {
+            EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+            if (type == null) {
+                ARMATURE_STATE.clear(id);
+                continue;
+            }
+            if (hasActiveCombatEntity(server, type)) {
+                continue;
+            }
+            if (!RendererDiscoveryStore.isRuntimeApproved(id, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID)) {
+                ARMATURE_STATE.recordApplied(id, "canonical", null);
+                RUNTIME_ARMATURE_HASHES.remove(type);
+                continue;
+            }
+            boolean applied = registerTrustedDedicatedTarget(server, id, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID);
+            if (applied) {
+                LOGGER.info("EFPI deferred NeoForge synced armature resolved side=SERVER id={} status={} appliedHash={} gen={}",
+                        id, ARMATURE_STATE.status(id), ARMATURE_STATE.appliedHash(id), ARMATURE_STATE.generation(id));
+            }
+        }
+    }
+
+    public static synchronized boolean hasPendingArmatureUpdate(ResourceLocation id) {
+        return ARMATURE_STATE.hasPendingUpdate(id);
+    }
+
+    public static synchronized boolean isSkeletonFollowEligible(EntityType<?> type) {
+        if (type == null) return false;
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return id != null && ARMATURE_STATE.isFollowEligible(id);
+    }
+
+    public static synchronized SyncedArmatureState.Entry armatureStateEntry(EntityType<?> type) {
+        if (type == null) return null;
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return id == null ? null : ARMATURE_STATE.entry(id);
+    }
+
+    public static synchronized SyncedArmatureState.EntityRole armatureEntityRole(EntityType<?> type, long patchGen) {
+        if (type == null) return SyncedArmatureState.EntityRole.EXISTING;
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return id == null ? SyncedArmatureState.EntityRole.EXISTING : ARMATURE_STATE.entityRole(id, patchGen);
+    }
+
+    public static synchronized long armatureGeneration(EntityType<?> type) {
+        if (type == null) return 0L;
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+        return id == null ? 0L : ARMATURE_STATE.generation(id);
     }
 
     /** Records the client's verified canonical 17-joint hash for Server/Client consistency checks. */

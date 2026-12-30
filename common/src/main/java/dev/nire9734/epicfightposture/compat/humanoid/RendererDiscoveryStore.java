@@ -40,7 +40,20 @@ public final class RendererDiscoveryStore {
     private static volatile Set<ResourceLocation> runtimeApproved = Set.of();
     private static volatile ActiveTargets runtimeApprovedKinds = ActiveTargets.empty();
     private static volatile Map<ResourceLocation, HumanoidJointPositions> runtimeApprovedSkeletons = Map.of();
+    private static volatile Map<ResourceLocation, SkeletonConsensus> runtimeSkeletonConsensus = Map.of();
     private static volatile Set<ResourceLocation> runtimeSkeletonConflicts = Set.of();
+
+    /**
+     * Explicit consensus record separating the deterministically chosen agreed
+     * coordinates from the maximum pairwise disagreement tolerated under
+     * {@link HumanoidJointPositions#MATCH_EPSILON} (M-27).
+     */
+    public record SkeletonConsensus(
+            HumanoidJointPositions agreed,
+            float maxDisagreement,
+            int agreeingReports,
+            boolean exactMatch) {
+    }
 
     /** Promotes the previous process's pending lists before Epic Fight patch registration. */
     public static synchronized ActiveTargets bootstrap(String serverFingerprint, Path configDirectory) {
@@ -261,6 +274,7 @@ public final class RendererDiscoveryStore {
         result.addAll(state.pendingSpider);
         runtimeApproved = Set.copyOf(result);
         runtimeApprovedSkeletons = Map.copyOf(state.pendingSkeletons);
+        runtimeSkeletonConsensus = Map.copyOf(state.pendingConsensus);
         runtimeSkeletonConflicts = Set.copyOf(state.skeletonConflicts);
     }
 
@@ -271,6 +285,11 @@ public final class RendererDiscoveryStore {
 
     public static HumanoidJointPositions approvedSkeleton(ResourceLocation id) {
         return id == null ? null : runtimeApprovedSkeletons.get(id);
+    }
+
+    /** Returns the consensus metadata (agreed hash, maxDisagreement, exactMatch) for this entity ID. */
+    public static SkeletonConsensus approvedSkeletonConsensus(ResourceLocation id) {
+        return id == null ? null : runtimeSkeletonConsensus.get(id);
     }
 
     /** Extended humanoid IDs whose operator reports disagreed or had missing skeleton data. */
@@ -325,6 +344,7 @@ public final class RendererDiscoveryStore {
         }
 
         Map<ResourceLocation, HumanoidJointPositions> pendingSkeletons = new HashMap<>();
+        Map<ResourceLocation, SkeletonConsensus> pendingConsensus = new HashMap<>();
         Set<ResourceLocation> skeletonConflicts = new HashSet<>();
         var sortedReports = state.reports.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
@@ -333,6 +353,7 @@ public final class RendererDiscoveryStore {
             int extendedReports = 0;
             int skeletonPresent = 0;
             HumanoidJointPositions baseline = null;
+            float maxDelta = 0.0F;
             boolean disagreed = false;
             for (Map.Entry<String, Report> entry : sortedReports) {
                 Report report = entry.getValue();
@@ -347,8 +368,14 @@ public final class RendererDiscoveryStore {
                 skeletonPresent++;
                 if (baseline == null) {
                     baseline = candidate;
-                } else if (!baseline.matches(candidate, HumanoidJointPositions.MATCH_EPSILON)) {
-                    disagreed = true;
+                } else {
+                    float delta = baseline.maxJointDelta(candidate);
+                    if (delta > maxDelta) {
+                        maxDelta = delta;
+                    }
+                    if (delta > HumanoidJointPositions.MATCH_EPSILON) {
+                        disagreed = true;
+                    }
                 }
             }
             if (skeletonPresent == 0) {
@@ -358,6 +385,13 @@ public final class RendererDiscoveryStore {
                 skeletonConflicts.add(id);
             } else {
                 pendingSkeletons.put(id, baseline);
+                pendingConsensus.put(id, new SkeletonConsensus(
+                        baseline, maxDelta, skeletonPresent, maxDelta == 0.0F));
+                if (maxDelta > 0.0F) {
+                    LOGGER.info("EFPI CONSENSUS_ROUNDED id={} agreedHash={} maxDelta={} reports={} tolerance={}",
+                            id, baseline.canonicalHash(), maxDelta, skeletonPresent,
+                            HumanoidJointPositions.MATCH_EPSILON);
+                }
             }
         }
 
@@ -366,6 +400,7 @@ public final class RendererDiscoveryStore {
         state.pendingSpider = pendingSpider;
         state.conflicts = conflicts;
         state.pendingSkeletons = pendingSkeletons;
+        state.pendingConsensus = pendingConsensus;
         state.skeletonConflicts = skeletonConflicts;
     }
 
@@ -694,6 +729,7 @@ public final class RendererDiscoveryStore {
         Set<ResourceLocation> pendingSpider = new HashSet<>();
         Set<ResourceLocation> conflicts = new HashSet<>();
         Map<ResourceLocation, HumanoidJointPositions> pendingSkeletons = new HashMap<>();
+        Map<ResourceLocation, SkeletonConsensus> pendingConsensus = new HashMap<>();
         Set<ResourceLocation> skeletonConflicts = new HashSet<>();
         final Map<String, Report> reports = new HashMap<>();
 

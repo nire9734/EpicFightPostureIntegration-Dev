@@ -80,9 +80,17 @@ public final class NeoForgeRendererDiscoveryServer {
     private static synchronized void onPermissionsChanged(PermissionsChangedEvent event) {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER
                 || event.isCanceled()
-                || event.getOldLevel() >= REQUIRED_PERMISSIONS
-                || event.getNewLevel() < REQUIRED_PERMISSIONS
                 || !(event.getEntity() instanceof ServerPlayer player)) return;
+        // M-26: immediately revoke pending nonce/uploads when OP permission is lost.
+        if (event.getOldLevel() >= REQUIRED_PERMISSIONS && event.getNewLevel() < REQUIRED_PERMISSIONS) {
+            SESSIONS.clear(player.getUUID());
+            UPLOADS.clear(player.getUUID());
+            LOGGER.info("EFPI cancelled pending NeoForge renderer discovery session for demoted operator {}",
+                    player.getGameProfile().getName());
+            return;
+        }
+        if (event.getOldLevel() >= REQUIRED_PERMISSIONS
+                || event.getNewLevel() < REQUIRED_PERMISSIONS) return;
         requestScan(player);
     }
 
@@ -153,6 +161,7 @@ public final class NeoForgeRendererDiscoveryServer {
                     }
                     return built.valid();
                 },
+                NeoForgeAutoCompatibility::hasPendingArmatureUpdate,
                 id -> {
                     EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
                     return type != null && type != EntityType.PLAYER;

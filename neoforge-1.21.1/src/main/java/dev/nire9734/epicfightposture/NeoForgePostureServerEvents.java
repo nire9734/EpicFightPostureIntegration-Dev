@@ -64,9 +64,13 @@ public final class NeoForgePostureServerEvents {
                 event -> HookGuard.run("damage", () -> onDamage(event)));
         NeoForge.EVENT_BUS.addListener(EntityTickEvent.Post.class,
                 event -> HookGuard.run("tick", () -> onTick(event)));
-        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class,
-                event -> HookGuard.run("guard break sound flush", () -> GuardBreakSounds.flush(
-                        event.getServer())));
+        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> {
+            HookGuard.run("guard break sound flush", () -> GuardBreakSounds.flush(
+                    event.getServer()));
+            HookGuard.run("neoforge deferred synced armature retry", () ->
+                    dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility
+                            .tickPendingArmatureUpdates(event.getServer()));
+        });
         NeoForge.EVENT_BUS.addListener(LevelTickEvent.Post.class,
                 event -> HookGuard.run("neoforge multipart post-tick follow", () ->
                         dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.tickPostEntityFollow(event.getLevel())));
