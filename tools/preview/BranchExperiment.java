@@ -205,7 +205,14 @@ final class BranchExperiment {
                  Map<String,String> reference,Map<String,List<MatchPair>> result,WindowConsensus consensus) {
         if (Boolean.getBoolean("efpi.ordered")) {
             var kinds=new ArrayList<>(List.of("ORDER","OWN","PARTIAL","EXPAND"));
-            if (consensus!=null) kinds.addAll(List.of("VOTE2","VOTE3","PROTECT"));
+            if (consensus!=null) {
+                kinds.addAll(List.of("VOTE2","VOTE3","PROTECT"));
+                if (Boolean.getBoolean("efpi.joint")) {
+                    var options=consensus.hypotheses(2,rig,source.rig());
+                    System.out.println("HYPOTHESES "+target.modelId()+" "+mode+" kept="+options.size());
+                    // VOTE2 and PROTECT already solve these masks separately below.
+                }
+            }
             for (String kind:kinds) {
                 Set<String> voted=switch (kind) {
                     case "VOTE2" -> consensus.mask(2);

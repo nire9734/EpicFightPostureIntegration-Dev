@@ -470,6 +470,16 @@ public final class PreviewExporter {
                     json.append(",\"ok\":false,\"reason\":\"").append(esc(artB == null ? "null fit" : artB.result().reason())).append("\"}");
                     continue;
                 }
+                if (Boolean.getBoolean("efpi.joint")) {
+                    if (!diagOnly) okPairs++;
+                    if (Arrays.asList(System.getProperty("efpi.pairs","").split(",")).contains(key)) {
+                        var trial=new JointTrial(key,artB,sr);
+                        for (var dc:rb.denseClips) for (int t=0;t<dc.models().size();t+=5)
+                            trial.frame(sourcePose(sr,dc,t),t%20==0);
+                        trial.run(target,true);
+                    }
+                    continue;
+                }
                 var quality = qualityOutput == null ? null : new MotionQualityReport(qualityOutput, key, artB.fittedMesh());
                 if (quality != null) quality.probe(sr, target, artB);
                 var pivotTrial = quality != null && key.equals(System.getProperty("efpi.authoredPivotPair"))
@@ -548,6 +558,10 @@ public final class PreviewExporter {
         }
         json.append("}}");
 
+        if (Boolean.getBoolean("efpi.joint")) {
+            System.out.printf("MATRIX established=%d held=%d%n",okPairs,heldPairs);
+            return;
+        }
         String html = TEMPLATE.replace("__EFPI_DATA__", json.toString());
         Files.createDirectories(outPath.getParent());
         Files.writeString(outPath, html, StandardCharsets.UTF_8);

@@ -92,6 +92,10 @@ public final class RepeatedLimbCheck {
         var target=new Rig(joints);
         var votes=new WindowConsensus();
         for (int i=0;i<5;i++) votes.add(organs,moving);
+        var hypotheses=votes.hypotheses(2,target,reference(4,2));
+        if (hypotheses.size()!=(activeSibling?1:2) || !hypotheses.contains(organs))
+            throw new AssertionError("lost accessory alternative");
+        System.out.println("HYPOTHESES activeSibling="+activeSibling+" kept="+hypotheses.size());
         int released=organs.size()-votes.guard(2,target,reference(4,2)).size();
         System.out.printf("ACCESSORY activeSibling=%s falseRelease=%d/8%n",activeSibling,released);
         // Characterize the known ambiguity, not an acceptance test for correctness.
@@ -114,6 +118,8 @@ public final class RepeatedLimbCheck {
             Rig target=null;
             for (int span:new int[]{16,24}) for (int start=0;start+span<=32;start+=8)
                 target=run(true,true,false,fork,fork,span,start,votes);
+            if (!votes.hypotheses(2,target,reference(4,2)).contains(Set.of()))
+                throw new AssertionError("lost limb alternative");
             int full=votes.guard(2,target,reference(4,2)).size();
             int narrow=votes.guard(2,target,reference(2,2)).size();
             int shallow=votes.guard(2,target,reference(4,1)).size();

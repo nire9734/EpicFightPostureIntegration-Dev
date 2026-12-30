@@ -79,6 +79,10 @@ final class SurfaceRebuild {
                 if (r==control || r.seams.isEmpty()) continue;
                 var check=new FixedContact(fit.fittedMesh(),assemble(List.of(r.mesh),Set.of(r.a,r.b)).fittedMesh(),
                     fit.sourceToTargetPart());
+                if (!check.complete() && Boolean.getBoolean("efpi.joint")) {
+                    System.out.println("UNTRACEABLE "+label+" "+r.a+" "+r.method);
+                    continue;
+                }
                 for (var pose:train) { r.sample(pose); check.sample(pose); }
                 double loss=check.regression(), drift=Math.abs(r.response/control.response-1);
                 double cost=r.gap+control.gap*(.5*r.stretch+drift)+loss;

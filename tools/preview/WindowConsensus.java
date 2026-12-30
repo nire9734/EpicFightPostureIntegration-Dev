@@ -76,6 +76,14 @@ final class WindowConsensus {
         return result;
     }
 
+    // Each set is an exclusion mask, not an assignment. Keep both when a reference
+    // fork fits but observed mobile competitors do not settle the ambiguity.
+    List<Set<String>> hypotheses(int threshold,Rig target,Rig reference) {
+        var organs=mask(threshold);
+        var limbs=guard(threshold,target,reference);
+        return organs.equals(limbs)?List.of(organs):List.of(organs,limbs);
+    }
+
     private static String parent(Rig rig,String id) {
         return rig.byId().get(id).parentId().orElse(null);
     }

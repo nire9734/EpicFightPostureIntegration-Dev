@@ -516,6 +516,19 @@ public final class CataclysmABPreviewExporter {
                 var alternatives = evidence.compare(bipedSrc,tgt,nameMap,testBMatches);
                 if (Boolean.getBoolean("efpi.rebuild")) {
                     var original=buildArt(tgt,actions,alternatives.get("NAME_HOLD"),sRegs);
+                    if (Boolean.getBoolean("efpi.joint")) {
+                        var trial=new JointTrial(boss,original,bipedRig);
+                        for (var dc:denseClips) {
+                            boolean training=!dc.label().startsWith("EXECUTION ");
+                            for (int t=0;t<dc.models().size();t+=training?10:5) {
+                                var model=new LinkedHashMap<String,AffineTransform>();
+                                for (int j=0;j<dc.jointOrder().size();j++) model.put(dc.jointOrder().get(j),dc.models().get(t).get(j));
+                                trial.frame(Pose.fromModel(bipedRig,model),training);
+                            }
+                        }
+                        trial.run(tgt,true);
+                        continue;
+                    }
                     var patch=new SurfaceRebuild(boss,tgt,original);
                     if (Boolean.getBoolean("efpi.localWeights")) {
                         var train=new ArrayList<Pose>();

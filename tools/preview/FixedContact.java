@@ -5,7 +5,7 @@ import java.util.*;
 
 /** Follow old bind points on the rebuilt triangle fans. No distance-based snapping. */
 final class FixedContact {
-    private record Point(int a,int b,int c,double u,double v) {
+    record Point(int a,int b,int c,double u,double v) {
         Vec3 position(List<CpuSkinner.Vertex> verts) {
             return verts.get(a).position().scale(1-u-v).add(verts.get(b).position().scale(u)).add(verts.get(c).position().scale(v));
         }
@@ -41,13 +41,14 @@ final class FixedContact {
     }
 
     private static Vec3 bind(Mesh mesh,int i) { return mesh.vertices().get(i).position(); }
-    private Point find(String owner,Vec3 p,Map<String,String> bindings) {
+    Point find(String owner,Vec3 p,Map<String,String> bindings) {
         // Prefer the original region. Cross the cut only inside the very same target part.
         for (int pass=0;pass<2;pass++) for (var face:after.faces()) {
             String id=face.ownerJoint().value().orElseThrow();
             if (pass==0 ? !id.equals(owner) : !bindings.containsKey(owner) ||
                 !bindings.get(owner).equals(bindings.get(id))) continue;
             var ids=face.indices();
+            for (int i:ids) if (bind(after,i).subtract(p).length()<1e-9) return new Point(i,i,i,0,0);
             for (int k=2;k<ids.size();k++) {
                 int a=ids.get(0),b=ids.get(k-1),c=ids.get(k);
                 var origin=bind(after,a);
@@ -84,6 +85,8 @@ final class FixedContact {
         }
         return result;
     }
+
+    boolean complete() { return missing==0 && !links.isEmpty(); }
 
     double regression() {
         if (missing!=0 || oldPeak.isEmpty()) throw new IllegalStateException("missing contacts");
