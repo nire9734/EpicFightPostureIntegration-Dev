@@ -1,0 +1,291 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+group = project.mod_group_id
+version = project.mod_version
+
+base {
+    archivesName = "epicfight-posture-integration-neoforge-${minecraft_version}"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+    // Shared tests reference Minecraft types directly; use the same modding
+    // dependencies without launching a game or a test server.
+    addModdingDependenciesTo(sourceSets.test)
+
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${project.mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+// Both loaders compile the same physical portable sources from ../common.
+// Include filters prevent loading the Forge-specific or NeoForge adapter code.
+sourceSets {
+    main {
+        resources.srcDir('../common/src/main/resources')
+        java {
+            srcDir('../common/src/main/java')
+            include 'dev/nire9734/epicfightposture/PostureBalance.java'
+            include 'dev/nire9734/epicfightposture/PostureTuning.java'
+            include 'dev/nire9734/epicfightposture/PostureInputs.java'
+            include 'dev/nire9734/epicfightposture/NetworkProtocol.java'
+            include 'dev/nire9734/epicfightposture/SpecialRenderFailures.java'
+            include 'dev/nire9734/epicfightposture/HookGuard.java'
+            include 'dev/nire9734/epicfightposture/ParryBreakEvent.java'
+            include 'dev/nire9734/epicfightposture/ParryRepelScope.java'
+            include 'dev/nire9734/epicfightposture/ExecutionRangePolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionRange.java'
+            include 'dev/nire9734/epicfightposture/ExecutionInputAuthority.java'
+            include 'dev/nire9734/epicfightposture/ExecutionInputPolicy.java'
+            include 'dev/nire9734/epicfightposture/client/ExecutionInputRouter.java'
+            include 'dev/nire9734/epicfightposture/AssassinationDiagnostics.java'
+            include 'dev/nire9734/epicfightposture/compat/AssassinationTargetTolerance.java'
+            include 'dev/nire9734/epicfightposture/GuardPosturePolicy.java'
+            include 'dev/nire9734/epicfightposture/CompatibilityImpactPolicy.java'
+            include 'dev/nire9734/epicfightposture/AutomaticPatchSafety.java'
+            include 'dev/nire9734/epicfightposture/MoreHitboxesMultipartCompatibility.java'
+            include 'dev/nire9734/epicfightposture/PatchAdmissionDiagnostics.java'
+            include 'dev/nire9734/epicfightposture/ExecutionTaskState.java'
+            include 'dev/nire9734/epicfightposture/ExecutionDamagePolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionDiagnostics.java'
+            include 'dev/nire9734/epicfightposture/GuardBreakSoundBatch.java'
+            include 'dev/nire9734/epicfightposture/GuardBreakSounds.java'
+            include 'dev/nire9734/epicfightposture/ExecutionDamageTracker.java'
+            include 'dev/nire9734/epicfightposture/ExecutionEffectDiagnostics.java'
+            include 'dev/nire9734/epicfightposture/ExecutionEffectTrace.java'
+            include 'dev/nire9734/epicfightposture/ExecutionEffectPolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionEffectRules.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVisualSpawnRules.java'
+            include 'dev/nire9734/epicfightposture/ExecutionGoalStartPolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionGoalStartRules.java'
+            include 'dev/nire9734/epicfightposture/ExecutionAttackSpawnOwner.java'
+            include 'dev/nire9734/epicfightposture/CataclysmDamageProbeVersion.java'
+            include 'dev/nire9734/epicfightposture/CataclysmParryCompatibility.java'
+            include 'dev/nire9734/epicfightposture/ExecutionDefenseAuthorization.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeDefenseAdapter.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeDefenseDecision.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeDefenseOrigin.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVictimProtection.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVictimWindow.java'
+            include 'dev/nire9734/epicfightposture/GuardBreakControlWindow.java'
+            include 'dev/nire9734/epicfightposture/GuardBreakPlayback.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVictimDamagePolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeAiScope.java'
+            include 'dev/nire9734/epicfightposture/ExecutionIndependentActions.java'
+            include 'dev/nire9734/epicfightposture/ExecutionActionOrigin.java'
+            include 'dev/nire9734/epicfightposture/ExecutionRidePolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionRideSafety.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVelocityPolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionAttackParticles.java'
+            include 'dev/nire9734/epicfightposture/client/ClientExecutionProtection.java'
+            include 'dev/nire9734/epicfightposture/client/ClientPlaybackTraceWindow.java'
+            include 'dev/nire9734/epicfightposture/client/ClientSpecialPlaybackDiagnostics.java'
+            include 'dev/nire9734/epicfightposture/PatchInitialization.java'
+            include 'dev/nire9734/epicfightposture/PostureConfigEntries.java'
+            include 'dev/nire9734/epicfightposture/ServerSettingsBudget.java'
+            include 'dev/nire9734/epicfightposture/PostureConfigDescriptions.java'
+            include 'dev/nire9734/epicfightposture/PostureConfigPolicy.java'
+            include 'dev/nire9734/epicfightposture/PostureDeathSafety.java'
+            include 'dev/nire9734/epicfightposture/PostureRuntimeState.java'
+            include 'dev/nire9734/epicfightposture/PostureEngine.java'
+            include 'dev/nire9734/epicfightposture/PostureDebugCommands.java'
+            include 'dev/nire9734/epicfightposture/PostureCommandRayPolicy.java'
+            include 'dev/nire9734/epicfightposture/ExecutionStartObservation.java'
+            include 'dev/nire9734/epicfightposture/ExecutionYawLease.java'
+            include 'dev/nire9734/epicfightposture/ExecutionYawProtection.java'
+            include 'dev/nire9734/epicfightposture/ExecutionPlayerHeading.java'
+            include 'dev/nire9734/epicfightposture/NeutralizeWatchdog.java'
+            include 'dev/nire9734/epicfightposture/PvpPostureEngine.java'
+            include 'dev/nire9734/epicfightposture/EpicFightPvpHost.java'
+            include 'dev/nire9734/epicfightposture/EpicFightDefenseHooks.java'
+            include 'dev/nire9734/epicfightposture/PvpStaminaPolicy.java'
+            include 'dev/nire9734/epicfightposture/PostureHost.java'
+            include 'dev/nire9734/epicfightposture/PostureSettings.java'
+            include 'dev/nire9734/epicfightposture/PostureExecutionEligibility.java'
+            include 'dev/nire9734/epicfightposture/ResurrectionExecutionArbitration.java'
+            include 'dev/nire9734/epicfightposture/PostureCoverageReport.java'
+            include 'dev/nire9734/epicfightposture/NeoForgeEntityAttributeAdapter.java'
+            include 'dev/nire9734/epicfightposture/NeoForgePostureServerEvents.java'
+            include 'dev/nire9734/epicfightposture/NeoForgeCompatibilityDamage.java'
+            include 'dev/nire9734/epicfightposture/NeoForgeMissingHumanoidNeutralize.java'
+            include 'dev/nire9734/epicfightposture/client/ClientPostureStore.java'
+            include 'dev/nire9734/epicfightposture/client/ServerVersionNotice.java'
+            include 'dev/nire9734/epicfightposture/client/SpecialRenderGuard.java'
+            include 'dev/nire9734/epicfightposture/client/PostureHudPolicy.java'
+            include 'dev/nire9734/epicfightposture/client/PostureHudGeometry.java'
+            include 'dev/nire9734/epicfightposture/neoforge/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryShared.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryStore.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryRuntime.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoverySessions.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryUpload.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/OperatorNoticeText.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryReportProcessor.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/ModSetFingerprint.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/rig/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/client/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/retarget/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/skeleton/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java'
+            // Procedural spider victim clip is loader-neutral and shared with Forge.
+            include 'dev/nire9734/epicfightposture/animation/ProceduralSpiderExecutionAnimation.java'
+            include 'dev/nire9734/epicfightposture/animation/GolemAnimations.java'
+            include 'dev/nire9734/epicfightposture/compat/golem/**'
+        }
+    }
+    test {
+        java {
+            srcDir('../common/src/test/java')
+            srcDir('src/test/java')
+            include 'dev/nire9734/epicfightposture/PostureBalanceTest.java'
+            include 'dev/nire9734/epicfightposture/PostureInputsTest.java'
+            include 'dev/nire9734/epicfightposture/GuardPosturePolicyTest.java'
+            include 'dev/nire9734/epicfightposture/PostureConfigEntriesTest.java'
+            include 'dev/nire9734/epicfightposture/ServerSettingsBudgetTest.java'
+            include 'dev/nire9734/epicfightposture/AutomaticPatchSafetyTest.java'
+            include 'dev/nire9734/epicfightposture/PatchInitializationTest.java'
+            include 'dev/nire9734/epicfightposture/AutomaticPatchPreparationPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/PostureDeathSafetyTest.java'
+            include 'dev/nire9734/epicfightposture/PostureRuntimeStateTest.java'
+            include 'dev/nire9734/epicfightposture/PostureEngineTest.java'
+            include 'dev/nire9734/epicfightposture/GuardBreakSoundBatchTest.java'
+            include 'dev/nire9734/epicfightposture/PostureCommandRayPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionStartObservationTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionDamagePolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionEffectTraceTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionEffectPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionGoalStartPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionDefenseAuthorizationTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeDefenseDecisionTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeDefenseOriginTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVictimWindowTest.java'
+            include 'dev/nire9734/epicfightposture/GuardBreakControlWindowTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVictimDamagePolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionNativeAiScopeTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionActionOriginTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionRidePolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionVelocityPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionAttackParticlesTest.java'
+            include 'dev/nire9734/epicfightposture/client/ClientExecutionProtectionTest.java'
+            include 'dev/nire9734/epicfightposture/client/ClientPlaybackTraceWindowTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionYawLeaseTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionPlayerHeadingTest.java'
+            include 'dev/nire9734/epicfightposture/NeutralizeWatchdogTest.java'
+            include 'dev/nire9734/epicfightposture/PvpPostureEngineTest.java'
+            include 'dev/nire9734/epicfightposture/PostureCoverageReportTest.java'
+            include 'dev/nire9734/epicfightposture/client/PostureHudPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/client/ClientPostureStoreTest.java'
+            include 'dev/nire9734/epicfightposture/client/ServerVersionNoticeTest.java'
+            include 'dev/nire9734/epicfightposture/SpecialRenderFailuresTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionRangePolicyTest.java'
+            include 'dev/nire9734/epicfightposture/ExecutionInputPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/compat/golem/GolemAttackerRigPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/compat/golem/GolemCategoryFallbackPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/compat/AssassinationTargetToleranceTest.java'
+            include 'dev/nire9734/epicfightposture/HookGuardTest.java'
+            include 'dev/nire9734/epicfightposture/ParryRepelScopeTest.java'
+            include 'dev/nire9734/epicfightposture/ResurrectionExecutionArbitrationTest.java'
+            include 'dev/nire9734/epicfightposture/PostureExecutionEligibilityTest.java'
+            include 'dev/nire9734/epicfightposture/client/SpecialRenderGuardTest.java'
+            include 'dev/nire9734/epicfightposture/client/PostureHudGeometryTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoverySharedTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoverySessionsTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryUploadTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryBudgetTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryReportRulesTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryStoreTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryRuntimeTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RendererDiscoveryReportProcessorTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/ModSetFingerprintTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/rig/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/retarget/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/skeleton/**'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/client/RendererCoverageFormatterTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/client/IsolatedLayerPoseTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/client/RigFixtureCaptureTest.java'
+            include 'dev/nire9734/epicfightposture/NeoForgeAssassinationStateTest.java'
+            include 'dev/nire9734/epicfightposture/NeoForgeCompatibilityDamageTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/AutoCompatibilityRulesTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/NeoForgeRigContractTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/NeoForgeServerSettingsTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/NeoForgeSpecialRenderPolicyTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/models/NeoForgeLionfishAdmissionTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/client/NeoForgeBackendSelectionTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/models/NeoForgeLayerUtilityTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/models/NeoForgePoseNormalTest.java'
+            include 'dev/nire9734/epicfightposture/neoforge/compat/models/NeoForgeGeckoArmorCacheKeyTest.java'
+        }
+        resources.srcDir('../common/src/test/resources')
+    }
+}
+
+repositories {
+    maven { url = 'https://www.cursemaven.com' }
+}
+
+// Match the official 1.21.1 ModDevGradle MDK: load required mod JARs in
+// development runs without bundling them into EFPI's distribution.
+configurations {
+    runtimeClasspath.extendsFrom localRuntime
+}
+
+dependencies {
+    compileOnly "curse.maven:epic-fight-mod-${epic_fight_project}:${epic_fight_file}"
+    compileOnly "curse.maven:combat-evolution-${combat_evolution_project}:${combat_evolution_file}"
+    compileOnly "curse.maven:geckolib-${geckolib_project}:${geckolib_file}"
+    compileOnly "curse.maven:lionfish-api-${lionfish_project}:${lionfish_file}"
+    localRuntime "curse.maven:epic-fight-mod-${epic_fight_project}:${epic_fight_file}"
+    localRuntime "curse.maven:combat-evolution-${combat_evolution_project}:${combat_evolution_file}"
+
+    // compileOnly mod dependencies are not inherited by the JUnit source set.
+    testImplementation "curse.maven:epic-fight-mod-${epic_fight_project}:${epic_fight_file}"
+    testImplementation "curse.maven:combat-evolution-${combat_evolution_project}:${combat_evolution_file}"
+    testImplementation platform('org.junit:junit-bom:5.10.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    // Gradle 9 no longer supplies the JUnit Platform launcher implicitly.
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    def replacements = [
+        mod_id: mod_id,
+        mod_name: mod_name,
+        mod_version: mod_version,
+        mod_authors: mod_authors,
+        mod_license: mod_license,
+        mod_display_url: mod_display_url,
+        mod_issue_tracker_url: mod_issue_tracker_url
+    ]
+    inputs.properties(replacements)
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand(replacements)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+

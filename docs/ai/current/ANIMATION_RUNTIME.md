@@ -2,7 +2,7 @@
 
 [現行仕様の目次](ARCHITECTURE.md) ｜ [開発状況](../../../HANDOFF.md)
 
-確認基準: `base-3.4.1` / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。現行コードを要約。リンク先は固定ソースであり変更時は最新版を確認する。
+確認基準: 旧 `base-3.4.1` の固定実装 / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。現行コードを要約。リンク先は固定ソースであり変更時は最新版を確認する。
 
 ## 1. Postureを持てる条件
 

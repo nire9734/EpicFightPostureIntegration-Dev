@@ -2,7 +2,7 @@
 
 > 現行コードの起動・検証は [VALIDATION](current/VALIDATION.md) と [BASE_341](BASE_341.md) を参照。以下の4.0.0用コマンドは旧研究再現専用。
 
-現行 `base-3.4.1` の起動・検証は [BASE_341](BASE_341.md) を参照。以下は保全済み研究ブランチ `4.0.0` の再現手順。
+現行 main の作業規約は [AGENTS](../../AGENTS.md)、起動・検証は [BASE_341](BASE_341.md) を参照。以下は旧4.0.0当時の記録で、ブランチ操作・CI・進捗は現行に適用しない。再現する場合は別clone/worktreeで[固定研究コード](https://github.com/nire9734/EpicFightPostureIntegration-Dev/tree/b6842911435082b4080937c6b0bcb6de527cba9a)（タグ保全後は対応タグも可）をcheckoutし、当時の[HANDOFF](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/a6d6dcdfb0ed6befaefc0ed31ec430498ce6e272/HANDOFF.md)を参照する。以下の旧ブランチ名・文書専用mainのコマンドはそのまま実行しない。
 
 ## 1. 正本・作業範囲
 - 開発状態の正本は Dev repo の `4.0.0`（実装）と `main`（文書）。[AGENTS](../../AGENTS.md)・[HANDOFF](../../HANDOFF.md) を最初に読む。承認範囲・正式進捗・CI固定SHAはHANDOFFを正とする。チャット、AIメモ、PC固有設定は正本ではない。3.5.0/公開repo/第三者資産/未承認の本番処理は変更しない。

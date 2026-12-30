@@ -2,7 +2,7 @@
 
 [現行仕様の目次](ARCHITECTURE.md) ｜ [開発状況](../../../HANDOFF.md)
 
-確認基準: `base-3.4.1` / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。本文はこの時点の実装とBASE/MULTIPARTの実測を整理したもの。実装・診断・未検証・提案を区別する。リンクは確認時の固定ソースで、変更時は最新HEADの該当メソッドも読む。
+確認基準: 旧 `base-3.4.1` の固定実装 / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。本文はこの時点の実装とBASE/MULTIPARTの実測を整理したもの。実装・診断・未検証・提案を区別する。リンクは確認時の固定ソースで、変更時は最新HEADの該当メソッドも読む。
 
 ## まず理解すること
 
@@ -71,9 +71,9 @@ flowchart TD
 
 ## ブランチと文書の正本
 
-- Dev main: 規約・最新状態・現行仕様・研究記録（コード実装の置き場ではない）。
-- Dev base-3.4.1: 現行コード。公開3.4.1から継続し、リリース版は未定。
-- Dev 4.0.0/3.5.0: 保全。4.0.0進捗13/41は現行工程へ引き継がない。
+- Dev main: 現行コード・規約・最新状態・現行仕様・研究記録の正本。公開3.4.1から継続し、リリース版は未定。
+- 短命作業ブランチ: feature/*、fix/*、research/* 等。統合と保全はAGENTSに従う。
+- 旧4.0.0/3.5.0: [研究索引](../RESEARCH_INDEX.md) の固定SHAで参照。4.0.0進捗13/41は現行工程へ引き継がない。
 - 公開リポジトリ/CurseForge: 別承認で公開。
 
 [旧4.0.0設計](../DESIGN.md)、[旧工程](../ROADMAP.md)、[旧ソース索引](../SOURCE_MAP.md) は研究履歴。現行仕様・作業指示ではない。

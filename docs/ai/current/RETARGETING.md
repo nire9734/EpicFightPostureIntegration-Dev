@@ -2,7 +2,7 @@
 
 [現行仕様の目次](ARCHITECTURE.md) ｜ [開発状況](../../../HANDOFF.md)
 
-確認基準: `base-3.4.1` / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。本文はこの時点の実装とBASE/MULTIPARTの実測を整理したもの。実装・診断・未検証・提案を区別する。リンクは確認時の固定ソースで、変更時は最新HEADの該当メソッドも読む。
+確認基準: 旧 `base-3.4.1` の固定実装 / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。本文はこの時点の実装とBASE/MULTIPARTの実測を整理したもの。実装・診断・未検証・提案を区別する。リンクは確認時の固定ソースで、変更時は最新HEADの該当メソッドも読む。
 
 ## 現在の方式
 

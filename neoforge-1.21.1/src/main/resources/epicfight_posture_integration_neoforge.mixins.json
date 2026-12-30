@@ -1,0 +1,61 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.nire9734.epicfightposture.neoforge.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ParryDetectionMixin",
+    "ParryRepelMixin",
+    "NormalGuardDetectionMixin",
+    "NeoForgeSpiderExecutionMixin",
+    "NeoForgeGolemExecutionMixin",
+    "NeoForgeExecutionRangeMixin",
+    "PvpStaminaRegenerationMixin",
+    "ExecutionTaskRegistrationMixin",
+    "ExecutionTaskStartMixin",
+    "ExecutionDamageStrikeMixin",
+    "ExecutionDamageNativeCallMixin",
+    "ResurrectionExecutionMixin",
+    "ExecutionVictimAiMixin",
+    "ControlledAttackerPlayerHurtMixin",
+    "GuardBreakPlaybackEpochMixin",
+    "GuardBreakSoundObservationMixin",
+    "ExecutionIndependentTickMixin",
+    "ExecutionRideMixin",
+    "ExecutionIndependentVelocityMixin",
+    "ExecutionIndependentServerEffectsMixin",
+    "CataclysmScyllaDamageProbeMixin",
+    "CataclysmScyllaParryMixin",
+    "ExecutionEffectSoundEntityMixin",
+    "ExecutionEffectSoundLevelMixin",
+    "ExecutionVictimGoalMixin",
+    "ExecutionYawProtectionMixin",
+    "ExecutionSkillInputMixin",
+    "ExecutionPlayerHeadingMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "client": [
+    "ExecutionEffectClientEventMixin",
+    "ExecutionIndependentClientEffectsMixin",
+    "NeoForgeHealthBarMixin",
+    "NeoForgeComputeShaderProviderRuntimeMeshMixin",
+    "NeoForgeEntityRenderDispatcherAccessor",
+    "NeoForgeLivingRendererScaleInvoker",
+    "NeoForgeGeoArmorRendererInvoker",
+    "NeoForgeGeckoItemArmorLayerContextMixin",
+    "NeoForgeIronsHumanoidRendererCapeMixin",
+    "NeoForgeLivingEntityRendererLayersAccessor",
+    "NeoForgeLayerRenderTypeCaptureMixin",
+    "NeoForgeOutlineBufferSourceMixin",
+    "NeoForgeModelPartLayerPoseMixin",
+    "NeoForgeLionfishAdvancedModelBoxLayerPoseMixin",
+    "NeoForgeLionfishBasicEntityModelLayerMeshMixin",
+    "NeoForgeExecutionHudRangeMixin",
+    "NeoForgeExecutionKeyRangeMixin"
+  ]
+}
+
+
+
