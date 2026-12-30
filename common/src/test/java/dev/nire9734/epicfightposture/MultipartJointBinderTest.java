@@ -191,10 +191,11 @@ class MultipartJointBinderTest {
         assertEquals(MultipartJointBinder.BindingEvidence.MESH_HINT_VERIFIED, meshBound.evidence());
         assertTrue(meshBound.isProductionFollowEligible());
 
-        // No hints, strictly within baseReach & body envelope, non-degenerate, zero unmapped -> GEOMETRY_ANATOMY_VERIFIED
+        // No hints, strictly within baseReach & body envelope, non-degenerate, zero unmapped -> STRICT_GEOMETRY_PROXIMITY
+        // (strict geometric proximity/containment only, NOT semantic or mesh-ownership proof)
         var geomBound = MultipartJointBinder.bind(
                 SKEL_GEN, 4.0, origin, 180.0, clearPart, joints, Map.of()).orElseThrow();
-        assertEquals(MultipartJointBinder.BindingEvidence.GEOMETRY_ANATOMY_VERIFIED, geomBound.evidence());
+        assertEquals(MultipartJointBinder.BindingEvidence.STRICT_GEOMETRY_PROXIMITY, geomBound.evidence());
         assertTrue(geomBound.isProductionFollowEligible());
 
         // Degenerate zero-thickness part -> downgraded to PROXIMITY_ONLY_DIAGNOSTIC (NOT production eligible)

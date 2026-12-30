@@ -171,18 +171,19 @@ public final class MultipartJointBinder {
      * <ul>
      *   <li>{@link #MESH_HINT_VERIFIED}: every bound part matches an external
      *       Mesh/Skin-Weight owner hint with zero unmapped parts.</li>
-     *   <li>{@link #GEOMETRY_ANATOMY_VERIFIED}: no mesh hints available (e.g.
+     *   <li>{@link #STRICT_GEOMETRY_PROXIMITY}: no mesh hints available (e.g.
      *       Dedicated Server without wire sync), yet every part has positive
      *       non-degenerate bounds, sits strictly within {@code baseReach} of a
      *       unique nearest joint and within the parent body envelope, and zero
-     *       parts remain unmapped.</li>
-     *   <li>{@link #PROXIMITY_ONLY_DIAGNOSTIC}: diagnostic fallback only;
+     *       parts remain unmapped. Note: this is a strict geometric proximity
+     *       and containment check, NOT a semantic body-region or mesh-ownership proof.</li>
+     *   <li>{@link #PROXIMITY_ONLY_DIAGNOSTIC}: weaker diagnostic fallback only;
      *       MUST NOT be unconditionally accepted for production part follow.</li>
      * </ul>
      */
     public enum BindingEvidence {
         MESH_HINT_VERIFIED,
-        GEOMETRY_ANATOMY_VERIFIED,
+        STRICT_GEOMETRY_PROXIMITY,
         PROXIMITY_ONLY_DIAGNOSTIC
     }
 
@@ -332,7 +333,7 @@ public final class MultipartJointBinder {
         if (unmapped.isEmpty() && !bindings.isEmpty() && allMatchedMeshHints) {
             evidence = BindingEvidence.MESH_HINT_VERIFIED;
         } else if (unmapped.isEmpty() && !bindings.isEmpty() && allPassedStrictAnatomy) {
-            evidence = BindingEvidence.GEOMETRY_ANATOMY_VERIFIED;
+            evidence = BindingEvidence.STRICT_GEOMETRY_PROXIMITY;
         } else {
             evidence = BindingEvidence.PROXIMITY_ONLY_DIAGNOSTIC;
         }

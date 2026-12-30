@@ -30,9 +30,11 @@ public final class MultipartParentPolicy {
 
     /**
      * Explicit opt-in flag for verification builds testing the PRODUCTION
-     * multipart admission path (strictly requires {@code GEOMETRY_ANATOMY_VERIFIED}
-     * or {@code MESH_HINT_VERIFIED} part binding evidence). Shipped default remains
-     * {@code false} until final audit approval enables it.
+     * multipart admission path (strictly requires {@code STRICT_GEOMETRY_PROXIMITY}
+     * or {@code MESH_HINT_VERIFIED} part binding evidence; note that
+     * {@code STRICT_GEOMETRY_PROXIMITY} is strict geometric proximity/containment
+     * only and NOT semantic body-region or mesh-ownership proof). Shipped default
+     * remains {@code false} until final audit approval enables it.
      */
     public static final String PRODUCTION_CANDIDATE_PROPERTY = "efpi.enableMultipartProductionCandidate";
 

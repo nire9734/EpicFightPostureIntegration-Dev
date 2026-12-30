@@ -2,6 +2,7 @@ package dev.nire9734.epicfightposture.neoforge.compat;
 
 import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryRuntime;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -10,12 +11,21 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import org.slf4j.Logger;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import yesman.epicfight.registry.entries.EpicFightAttachmentTypes;
+import yesman.epicfight.registry.entries.EpicFightAttributes;
 import yesman.epicfight.world.capabilities.entitypatch.EntityPatch;
 import yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch;
 import yesman.epicfight.world.capabilities.provider.AttachmentEntityPatchProvider;
@@ -24,9 +34,147 @@ import yesman.epicfight.world.capabilities.provider.AttachmentEntityPatchProvide
  * Refresh the Epic Fight attachment on EFPI-owned, already-loaded mobs.
  * Only an empty attachment or Epic Fight's exact generic GlobalMobPatch fallback
  * may be replaced; all native/addon patches remain untouched.
+ *
+ * <p>In Epic Fight 21.17, {@code EpicFightAttributes$EventBus} only attaches
+ * {@code epicfight:weight} to a fixed list of vanilla mobs, while
+ * {@code LivingEntityPatch#onJoinWorld} dereferences {@code getAttribute(WEIGHT)}.
+ * When a modded mob lacks {@code WEIGHT}, {@link #refreshMob} installs it via a
+ * scoped copy of {@link AttributeSupplier} and rolls back atomically on failure.</p>
  */
 public final class NeoForgeExistingPatchRefresh {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static boolean attrReflectionAttempted;
+    private static Field supplierField;
+    private static Field attributesField;
+    private static Field toSyncField;
+    private static Field toUpdateField;
+    private static Field supplierInstancesField;
+    private static Constructor<AttributeSupplier> supplierCtor;
+
+    static final class AttributeSnapshot {
+        private final AttributeMap map;
+        private final AttributeSupplier previousSupplier;
+        private final boolean wrappedSupplier;
+        private final Holder<Attribute> weightAttr;
+        private final Map<Holder<Attribute>, AttributeInstance> instances;
+        private final Set<AttributeInstance> toSync;
+        private final Set<AttributeInstance> toUpdate;
+        private final boolean hadWeight;
+        private final AttributeInstance previousWeight;
+        private final double previousWeightBase;
+        private final boolean weightWasSync;
+        private final boolean weightWasUpdate;
+
+        AttributeSnapshot(
+                AttributeMap map,
+                AttributeSupplier previousSupplier,
+                boolean wrappedSupplier,
+                Holder<Attribute> weightAttr,
+                Map<Holder<Attribute>, AttributeInstance> instances,
+                Set<AttributeInstance> toSync,
+                Set<AttributeInstance> toUpdate,
+                boolean hadWeight,
+                AttributeInstance previousWeight,
+                double previousWeightBase,
+                boolean weightWasSync,
+                boolean weightWasUpdate) {
+            this.map = map;
+            this.previousSupplier = previousSupplier;
+            this.wrappedSupplier = wrappedSupplier;
+            this.weightAttr = weightAttr;
+            this.instances = instances;
+            this.toSync = toSync;
+            this.toUpdate = toUpdate;
+            this.hadWeight = hadWeight;
+            this.previousWeight = previousWeight;
+            this.previousWeightBase = previousWeightBase;
+            this.weightWasSync = weightWasSync;
+            this.weightWasUpdate = weightWasUpdate;
+        }
+
+        void restore() {
+            try {
+                if (wrappedSupplier && supplierField != null) {
+                    supplierField.set(map, previousSupplier);
+                }
+                if (instances != null) {
+                    AttributeInstance current = instances.get(weightAttr);
+                    if (!hadWeight) {
+                        instances.remove(weightAttr);
+                        if (current != null && toSync != null) toSync.remove(current);
+                        if (current != null && toUpdate != null) toUpdate.remove(current);
+                    } else if (previousWeight != null) {
+                        if (Double.isFinite(previousWeightBase)) {
+                            previousWeight.setBaseValue(previousWeightBase);
+                        }
+                        if (!weightWasSync && toSync != null) toSync.remove(previousWeight);
+                        if (!weightWasUpdate && toUpdate != null) toUpdate.remove(previousWeight);
+                    }
+                }
+            } catch (IllegalAccessException ignored) {
+                LOGGER.warn("EFPI NeoForge attribute rollback could not restore AttributeMap");
+            }
+        }
+    }
+
+    private static synchronized boolean resolveAttributeReflection() {
+        if (attrReflectionAttempted) {
+            return supplierField != null && supplierInstancesField != null && supplierCtor != null;
+        }
+        attrReflectionAttempted = true;
+        try {
+            supplierField = AttributeMap.class.getDeclaredField("supplier");
+            supplierField.setAccessible(true);
+            attributesField = AttributeMap.class.getDeclaredField("attributes");
+            attributesField.setAccessible(true);
+            toSyncField = AttributeMap.class.getDeclaredField("attributesToSync");
+            toSyncField.setAccessible(true);
+            toUpdateField = AttributeMap.class.getDeclaredField("attributesToUpdate");
+            toUpdateField.setAccessible(true);
+            supplierInstancesField = AttributeSupplier.class.getDeclaredField("instances");
+            supplierInstancesField.setAccessible(true);
+            supplierCtor = AttributeSupplier.class.getDeclaredConstructor(Map.class);
+            supplierCtor.setAccessible(true);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            LOGGER.warn("EFPI NeoForge AttributeMap reflection unavailable; modded mobs missing epicfight:weight cannot be auto-wrapped", ex);
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static AttributeSnapshot captureAndEnsureWeight(AttributeMap attrMap, Holder<Attribute> weightAttr) {
+        if (attrMap == null || weightAttr == null || attrMap.hasAttribute(weightAttr)) {
+            return null;
+        }
+        if (!resolveAttributeReflection()) {
+            return null;
+        }
+        try {
+            AttributeSupplier previousSupplier = (AttributeSupplier) supplierField.get(attrMap);
+            Map<Holder<Attribute>, AttributeInstance> prevDefaults =
+                    (Map<Holder<Attribute>, AttributeInstance>) supplierInstancesField.get(previousSupplier);
+            Map<Holder<Attribute>, AttributeInstance> instances =
+                    (Map<Holder<Attribute>, AttributeInstance>) attributesField.get(attrMap);
+            Set<AttributeInstance> toSync = (Set<AttributeInstance>) toSyncField.get(attrMap);
+            Set<AttributeInstance> toUpdate = (Set<AttributeInstance>) toUpdateField.get(attrMap);
+            boolean hadWeight = instances != null && instances.containsKey(weightAttr);
+            AttributeInstance prevWeight = hadWeight ? instances.get(weightAttr) : null;
+            double prevWeightBase = prevWeight != null ? prevWeight.getBaseValue() : Double.NaN;
+            boolean wasSync = prevWeight != null && toSync != null && toSync.contains(prevWeight);
+            boolean wasUpdate = prevWeight != null && toUpdate != null && toUpdate.contains(prevWeight);
+
+            Map<Holder<Attribute>, AttributeInstance> copied = new HashMap<>(prevDefaults);
+            copied.putIfAbsent(weightAttr, new AttributeInstance(weightAttr, ignored -> {}));
+            AttributeSupplier expanded = supplierCtor.newInstance(copied);
+            supplierField.set(attrMap, expanded);
+            return new AttributeSnapshot(attrMap, previousSupplier, true, weightAttr,
+                    instances, toSync, toUpdate, hadWeight, prevWeight, prevWeightBase, wasSync, wasUpdate);
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            LOGGER.warn("EFPI NeoForge could not ensure epicfight:weight on AttributeMap", ex);
+            return null;
+        }
+    }
 
     public static RendererDiscoveryRuntime.LiveRefresh refresh(MinecraftServer server,
                                                                Set<ResourceLocation> affectedTypes) {
@@ -107,12 +255,14 @@ public final class NeoForgeExistingPatchRefresh {
         }
         if (!NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType()) || mob.getData(attachment) != previous)
             throw new IllegalStateException("Provider/attachment changed before EFPI install");
+        AttributeSnapshot attrSnapshot = captureAndEnsureWeight(mob.getAttributes(), EpicFightAttributes.WEIGHT);
         mob.setData(attachment, fresh);
         try {
             initialize(patch, mob, level);
             return true;
         } catch (RuntimeException | Error exception) {
             if (mob.getData(attachment) == fresh) mob.setData(attachment, previous);
+            if (attrSnapshot != null) attrSnapshot.restore();
             throw exception;
         }
     }

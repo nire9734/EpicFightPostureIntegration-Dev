@@ -28,7 +28,9 @@ public final class ConservativeHumanoidSemanticAnalyzer implements HumanoidSeman
 
     private static final int MAX_HEAD_DISTANCE_FROM_BODY = 3;
     private static final int MAX_ARM_DISTANCE_FROM_BODY = 3;
-    private static final int MAX_LEG_DISTANCE_FROM_BODY = 4;
+    // Allows a single extra pelvis/legs wrapper hop (e.g. body -> lower_body -> pelvis -> root -> legs -> leg)
+    // while keeping shared-root, independent-branch, depth-symmetry, and upright proportion checks intact.
+    private static final int MAX_LEG_DISTANCE_FROM_BODY = 5;
     private static final int MAX_PAIR_DEPTH_DELTA = 2;
     private static final float GEOMETRY_CONFIDENCE = 0.72F;
     private static final float TORSO_ROOT_COLLAPSE_EPSILON = 1.0E-4F;

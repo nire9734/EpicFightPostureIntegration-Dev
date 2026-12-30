@@ -98,7 +98,7 @@ class MultipartRuntimeControllerTest {
         var bound = ctrl.updateFollow(key, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC,
                 s13, MultipartRuntimeControllerTest::bindJoints, MultipartRuntimeControllerTest::bindJoints, mutators, 16.0);
         assertTrue(bound.boundNow());
-        assertEquals(MultipartJointBinder.BindingEvidence.GEOMETRY_ANATOMY_VERIFIED, bound.binding().evidence());
+        assertEquals(MultipartJointBinder.BindingEvidence.STRICT_GEOMETRY_PROXIMITY, bound.binding().evidence());
 
         // M-16R2: transient HOLD_STABILIZING pauses follow updates until re-admitted
         ctrl.pauseFollowForHold(key);

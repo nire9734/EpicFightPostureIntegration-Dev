@@ -15,7 +15,10 @@ import dev.nire9734.epicfightposture.compat.profile.BodyProfilePipeline;
 import dev.nire9734.epicfightposture.compat.profile.HumanoidBodyProfileDetector;
 import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.AgeableListModel;
 import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.SpiderModel;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.world.entity.EntityType;
 
@@ -40,6 +43,8 @@ final class RigProportionAudit {
         if (done) return;
         done = true;
         List<Map<String, Object>> rows = new ArrayList<>();
+        List<Map<String, Object>> rejected = new ArrayList<>();
+        List<Map<String, Object>> otherModels = new ArrayList<>();
         BodyProfilePipeline pipeline = BodyProfilePipeline.defaultHumanoidPipeline();
 
         mc.getEntityRenderDispatcher().renderers.entrySet().stream()
@@ -49,6 +54,7 @@ final class RigProportionAudit {
                     var id = EntityType.getKey(type);
                     if (id == null || !(entry.getValue() instanceof LivingEntityRenderer<?, ?> living)) return;
                     Object model = living.getModel();
+                    if (model == null) return;
                     ModelBackendKind backend;
                     SourceRigSnapshot snapshot;
                     try {
@@ -60,14 +66,33 @@ final class RigProportionAudit {
                             backend = ModelBackendKind.LIONFISH;
                             snapshot = LionfishSourceRigAdapter.capture(am, key).snapshot();
                         } else {
+                            if (!(model instanceof HumanoidModel<?>) && !(model instanceof SpiderModel<?>)) {
+                                Map<String, Object> om = new LinkedHashMap<>();
+                                om.put("id", id.toString());
+                                om.put("modelClass", model.getClass().getName());
+                                om.put("superClass", model.getClass().getSuperclass() == null ? "null" : model.getClass().getSuperclass().getName());
+                                om.put("isAgeableListModel", model instanceof AgeableListModel<?>);
+                                otherModels.add(om);
+                            }
                             return;
                         }
                     } catch (Throwable ignored) {
+                        Map<String, Object> rej = new LinkedHashMap<>();
+                        rej.put("id", id.toString());
+                        rej.put("modelClass", model.getClass().getSimpleName());
+                        rej.put("reason", "capture_failed:" + ignored.getClass().getSimpleName() + ":" + ignored.getMessage());
+                        rejected.add(rej);
                         return;
                     }
 
                     var outcome = pipeline.evaluate(backend, snapshot);
                     if (!outcome.accepted() || !(outcome.artifact() instanceof HumanoidBodyProfileDetector.HumanoidRigArtifact art)) {
+                        Map<String, Object> rej = new LinkedHashMap<>();
+                        rej.put("id", id.toString());
+                        rej.put("backend", backend.id());
+                        rej.put("modelClass", model.getClass().getSimpleName());
+                        rej.put("reason", outcome.reason());
+                        rejected.add(rej);
                         return;
                     }
                     HumanoidSkeletonDescriptor d = art.descriptor();
@@ -152,7 +177,15 @@ final class RigProportionAudit {
             Path out = Path.of(outputDir).resolve("rig_proportion_audit.json");
             Files.createDirectories(out.getParent());
             Files.writeString(out, new GsonBuilder().setPrettyPrinting().create().toJson(rows));
-            System.out.println("[EFPI-RIG-AUDIT] wrote " + rows.size() + " accepted rigs to " + out);
+            Path rejOut = Path.of(outputDir).resolve("rig_rejected_and_other_audit.json");
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("rejectedExtendedCount", rejected.size());
+            extra.put("rejectedExtended", rejected);
+            extra.put("otherNonStandardCount", otherModels.size());
+            extra.put("otherNonStandard", otherModels);
+            Files.writeString(rejOut, new GsonBuilder().setPrettyPrinting().create().toJson(extra));
+            System.out.println("[EFPI-RIG-AUDIT] wrote " + rows.size() + " accepted, "
+                    + rejected.size() + " rejected, " + otherModels.size() + " other non-standard models");
         } catch (Throwable t) {
             System.out.println("[EFPI-RIG-AUDIT] write failed: " + t);
         }

@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConservativeHumanoidSemanticAnalyzerTest {
     @Test
@@ -105,6 +106,45 @@ class ConservativeHumanoidSemanticAnalyzerTest {
                 assertThrows(IllegalArgumentException.class,
                         () -> ConservativeHumanoidSemanticAnalyzer.INSTANCE.analyze(snapshot))
                         .getMessage());
+    }
+
+    @Test
+    void acceptsFiveHopPelvisAndLegsWrapperHierarchy() {
+        Map<String, SourceNodeSnapshot> nodes = new LinkedHashMap<>();
+        nodes.put("root", node("root", "root", null, 0.0F, 0.0F, 0.0F, null));
+        nodes.put("mid_root", node("mid_root", "mid_root", "root", 0.0F, 0.9F, 0.0F, null));
+        nodes.put("pelvis", node("pelvis", "pelvis", "mid_root", 0.0F, 0.95F, 0.0F,
+                bounds(-0.3F, 0.8F, -0.2F, 0.3F, 1.1F, 0.2F)));
+        nodes.put("lower_body", node("lower_body", "lower_body", "pelvis", 0.0F, 1.2F, 0.0F,
+                bounds(-0.3F, 1.05F, -0.2F, 0.3F, 1.4F, 0.2F)));
+        nodes.put("body", node("body", "body", "lower_body", 0.0F, 1.55F, 0.0F,
+                bounds(-0.4F, 1.35F, -0.25F, 0.4F, 1.9F, 0.25F)));
+        nodes.put("head", node("head", "head", "body", 0.0F, 2.05F, -0.1F,
+                bounds(-0.25F, 1.9F, -0.35F, 0.25F, 2.4F, 0.15F)));
+        nodes.put("right_arm", node("right_arm", "right_arm", "body", 0.5F, 1.8F, 0.0F,
+                bounds(0.4F, 1.0F, -0.15F, 0.65F, 1.85F, 0.15F)));
+        nodes.put("left_arm", node("left_arm", "left_arm", "body", -0.5F, 1.8F, 0.0F,
+                bounds(-0.65F, 1.0F, -0.15F, -0.4F, 1.85F, 0.15F)));
+        nodes.put("legs", node("legs", "legs", "mid_root", 0.0F, 0.9F, 0.0F, null));
+        nodes.put("right_leg", node("right_leg", "right_leg", "legs", 0.2F, 0.9F, 0.0F,
+                bounds(0.05F, 0.0F, -0.15F, 0.35F, 0.9F, 0.15F)));
+        nodes.put("left_leg", node("left_leg", "left_leg", "legs", -0.2F, 0.9F, 0.0F,
+                bounds(-0.35F, 0.0F, -0.15F, -0.05F, 0.9F, 0.15F)));
+
+        SourceRigSnapshot snapshot = new SourceRigSnapshot(
+                new SkeletonKey("test:five_hop_legs", "five-hop-legs"),
+                nodes,
+                bounds(-0.7F, 0.0F, -0.4F, 0.7F, 2.4F, 0.4F),
+                false
+        );
+
+        HumanoidSemanticAnalysis analysis = ConservativeHumanoidSemanticAnalyzer.INSTANCE.analyze(snapshot);
+        assertEquals("body", analysis.candidate(HumanoidJoint.CHEST).orElseThrow().sourceNodeId().orElseThrow());
+        assertEquals("right_leg", analysis.candidate(HumanoidJoint.HIP_RIGHT).orElseThrow().sourceNodeId().orElseThrow());
+        assertEquals("left_leg", analysis.candidate(HumanoidJoint.HIP_LEFT).orElseThrow().sourceNodeId().orElseThrow());
+
+        var descriptor = HumanoidSkeletonResolver.resolve(snapshot, analysis);
+        assertTrue(descriptor.metrics().headY() > descriptor.metrics().pelvisY());
     }
 
     private static SourceRigSnapshot coralGolemLikeSnapshot(
