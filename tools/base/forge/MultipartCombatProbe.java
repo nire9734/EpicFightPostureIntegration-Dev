@@ -329,6 +329,12 @@ public final class MultipartCombatProbe {
         boolean execProtSeen;
         int naturalHitCount;
         boolean naturalBreakAchieved;
+        int spacedHitCount;
+        float spacedHpLossSum;
+        float spacedPostureLossSum;
+        float spacedHpBefore;
+        float spacedPostureBefore;
+        boolean midExecKilled;
         MultipartJointBinder.BindingResult binderResult;
 
         State(ServerPlayer player, Mob mob) {
@@ -464,53 +470,66 @@ public final class MultipartCombatProbe {
                     REPORT.put("tryAssassinate", tryAssass);
                     note("ASSASSINATION boss check (EF mode): canAssassinate=" + canAssass + " tryAssassinate=" + tryAssass);
 
-                    // Move player in front of mob and attempt NATURAL posture depletion via real player hits
-                    // (uses mob.hurt with playerAttack + keeps HP above half so the boss survives until break).
+                    // Quantitative dpsCap measurement: 5 real playerAttack(19.0f) hits spaced 20 ticks (1.0s) apart
+                    // (strictly under Cataclysm dpsCap=20.0, zero formula changes).
                     player.teleportTo(mob.getX(), mob.getY(), mob.getZ() - 2.5);
                     player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, mob.getBoundingBox().getCenter());
-                    s.naturalHitCount = 0;
-                    s.naturalBreakAchieved = false;
-                    serverPhase = "NATURAL_BREAK_ATTEMPT";
+                    s.spacedHitCount = 0;
+                    s.spacedHpLossSum = 0.0f;
+                    s.spacedPostureLossSum = 0.0f;
+                    s.spacedHpBefore = mob.getHealth();
+                    var psSpaced = PostureManager.syncState(mob, true);
+                    s.spacedPostureBefore = psSpaced == null ? -1f : psSpaced.current();
+                    serverPhase = "DPS_CAP_PROBE";
                     s.phaseTicks = 0;
                 }
             }
-            case "NATURAL_BREAK_ATTEMPT" -> {
-                var psNow = PostureManager.syncState(mob, true);
-                if (psNow != null && psNow.broken()) {
-                    s.naturalBreakAchieved = true;
-                    REPORT.put("naturalBreakAchieved", true);
-                    REPORT.put("naturalBreakHits", s.naturalHitCount);
-                    note("NATURAL_BREAK achieved after " + s.naturalHitCount + " real player hits!");
-                    serverPhase = "WAIT_BREAK";
-                    s.phaseTicks = 0;
-                } else if (s.phaseTicks % 2 == 1 && s.naturalHitCount < 100) {
-                    if (mob.getHealth() < 300.0f) mob.setHealth(mob.getMaxHealth());
+            case "DPS_CAP_PROBE" -> {
+                if (s.phaseTicks == 1 && s.spacedHitCount < 5) {
+                    s.spacedHpBefore = mob.getHealth();
+                    var ps = PostureManager.syncState(mob, true);
+                    s.spacedPostureBefore = ps == null ? -1f : ps.current();
                     mob.invulnerableTime = 0;
-                    // Use real EpicFightDamageSource-compatible vanilla playerAttack hit at Cataclysm damageCap.
-                    var parts = mob.getParts();
-                    if (parts != null && parts.length > 0 && parts[0] != null) {
-                        parts[0].hurt(level.damageSources().playerAttack(player), 25.0f);
-                    } else {
-                        mob.hurt(level.damageSources().playerAttack(player), 25.0f);
+                    mob.hurt(level.damageSources().playerAttack(player), 19.0f);
+                } else if (s.phaseTicks == 5 && s.spacedHitCount < 5) {
+                    float hpLoss = s.spacedHpBefore - mob.getHealth();
+                    var ps = PostureManager.syncState(mob, true);
+                    float postLoss = ps == null ? 0f : (s.spacedPostureBefore - ps.current());
+                    s.spacedHpLossSum += hpLoss;
+                    s.spacedPostureLossSum += Math.max(0f, postLoss);
+                    s.spacedHitCount++;
+                    note(String.format("SPACED_HIT #%d (19.0f/1.0s) hpLoss=%.3f postureLoss=%.4f",
+                            s.spacedHitCount, hpLoss, postLoss));
+                } else if (s.phaseTicks >= 20) {
+                    if (s.spacedHitCount >= 5) {
+                        float avgHp = s.spacedHpLossSum / 5.0f;
+                        float avgPost = s.spacedPostureLossSum / 5.0f;
+                        float maxPost = PostureManager.syncState(mob, true) == null ? 48.44f : PostureManager.syncState(mob, true).max();
+                        double hitsToKill = avgHp > 0f ? mob.getMaxHealth() / avgHp : Double.POSITIVE_INFINITY;
+                        double hitsToBreak = avgPost > 0f ? maxPost / avgPost : Double.POSITIVE_INFINITY;
+                        Map<String, Object> dpsReport = new LinkedHashMap<>();
+                        dpsReport.put("spacedHits", 5);
+                        dpsReport.put("rawDamagePerHit", 19.0);
+                        dpsReport.put("intervalTicks", 20);
+                        dpsReport.put("avgHpLossPerHit", round(avgHp));
+                        dpsReport.put("avgPostureLossPerHit", round(avgPost));
+                        dpsReport.put("hitsToKill", round(hitsToKill));
+                        dpsReport.put("hitsToBreak", round(hitsToBreak));
+                        dpsReport.put("canBreakBeforeDeathVanillaHit", hitsToBreak < hitsToKill);
+                        REPORT.put("dpsCapQuant", dpsReport);
+                        note(String.format("DPS_CAP_QUANT avgHp=%.3f avgPost=%.4f hitsToKill=%.1f hitsToBreak=%.1f breakBeforeDeath=%s",
+                                avgHp, avgPost, hitsToKill, hitsToBreak, hitsToBreak < hitsToKill));
+                        try {
+                            var m = PostureManager.class.getDeclaredMethod("debugBreak", LivingEntity.class);
+                            m.setAccessible(true);
+                            Object res = m.invoke(null, mob);
+                            REPORT.put("debugBreakResult", String.valueOf(res));
+                            note("GUARD_BREAK fallback triggered: " + res);
+                        } catch (Throwable t) {
+                            REPORT.put("debugBreakError", t.toString());
+                        }
+                        serverPhase = "WAIT_BREAK";
                     }
-                    s.naturalHitCount++;
-                } else if (s.naturalHitCount >= 100 || s.phaseTicks > 240) {
-                    float cur = psNow == null ? -1f : psNow.current();
-                    float max = psNow == null ? -1f : psNow.max();
-                    REPORT.put("naturalBreakAchieved", false);
-                    REPORT.put("naturalBreakHits", s.naturalHitCount);
-                    REPORT.put("naturalBreakRemainingPosture", cur + "/" + max);
-                    note("NATURAL_BREAK not reached in " + s.naturalHitCount + " hits (remaining=" + cur + "/" + max + "); falling back to debugBreak");
-                    try {
-                        var m = PostureManager.class.getDeclaredMethod("debugBreak", LivingEntity.class);
-                        m.setAccessible(true);
-                        Object res = m.invoke(null, mob);
-                        REPORT.put("debugBreakResult", String.valueOf(res));
-                        note("GUARD_BREAK fallback triggered: " + res);
-                    } catch (Throwable t) {
-                        REPORT.put("debugBreakError", t.toString());
-                    }
-                    serverPhase = "WAIT_BREAK";
                     s.phaseTicks = 0;
                 }
             }
@@ -613,6 +632,15 @@ public final class MultipartCombatProbe {
                     pendingClientCheckLabel = "EXECUTION_30";
                     requestClientCheck = true;
                     note("EXECUTION mid-check tick=30 executing=" + executing + " prot=" + prot);
+                    if (executing && prot && !s.midExecKilled) {
+                        s.midExecKilled = true;
+                        mob.kill();
+                        REPORT.put("midExecKilled", true);
+                        note("MID_EXEC_DEATH triggered during active execution (executing=true prot=true)");
+                        serverPhase = "POST_DEATH";
+                        s.phaseTicks = 0;
+                        return;
+                    }
                 }
                 if ((!executing && !prot && s.phaseTicks > 20) || s.execWaitTicks > 360) {
                     REPORT.put("execProtSeen", s.execProtSeen);
