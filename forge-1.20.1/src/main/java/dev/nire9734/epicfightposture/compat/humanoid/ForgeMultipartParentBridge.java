@@ -4,7 +4,6 @@ import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.MultipartParentObserver;
 import dev.nire9734.epicfightposture.MultipartParentPolicy;
 import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -13,6 +12,7 @@ import net.minecraftforge.entity.PartEntity;
 import org.slf4j.Logger;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 import yesman.epicfight.world.capabilities.entitypatch.EntityPatch;
+import yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,30 +28,86 @@ import java.util.concurrent.ConcurrentHashMap;
  * ({@code -Defpi.diagnosticMultipartParent=true}). When disabled (the default),
  * production behavior remains completely unchanged and rejects structural
  * multipart entities conservatively.</p>
+ *
+ * <p>M-04R: Post-attach anomalies quarantine the entity (actually disabling
+ * {@link LightweightHumanoidPatch} combat/stun/render overrides) without
+ * erasing its observer entry, preventing repeated re-stabilization loops.<br>
+ * M-05: All per-entity sets ({@code FAILED_ATTACH}, {@code QUARANTINED}) are
+ * scoped by {@code (clientSide, levelGeneration, levelKey, parentUuid)}.<br>
+ * M-06: Runs live patch refresh on both Server and Client sides.</p>
  */
 public final class ForgeMultipartParentBridge {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int MAX_PARTS = 64;
     private static final MultipartParentObserver OBSERVER = new MultipartParentObserver();
-    private static final Set<UUID> FAILED_ATTACH = ConcurrentHashMap.newKeySet();
+
+    private record TrackKey(boolean clientSide, int levelGeneration, String levelKey, UUID parentUuid) {}
+
+    private record EvalOutcome(
+            MultipartParentPolicy.EligibilityDecision decision,
+            long tick,
+            int parts,
+            double maxPartDist,
+            String partOffsetSample,
+            int stable,
+            EpicFightPatchOwnership.State ownerState
+    ) {
+        boolean allowed() {
+            return decision == MultipartParentPolicy.EligibilityDecision.ALLOWED_DIAGNOSTIC_ONLY;
+        }
+
+        boolean isTransientHold() {
+            return decision == MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING;
+        }
+    }
+
+    private static final Set<TrackKey> FAILED_ATTACH = ConcurrentHashMap.newKeySet();
+    private static final Set<TrackKey> QUARANTINED = ConcurrentHashMap.newKeySet();
 
     private ForgeMultipartParentBridge() {}
 
-    /**
-     * Evaluates a structural-multipart {@link LivingEntity} parent under
-     * {@link MultipartParentPolicy.AdmissionMode#DIAGNOSTIC} only.
-     */
+    private static TrackKey keyOf(LivingEntity entity) {
+        var level = entity.level();
+        boolean clientSide = level != null && level.isClientSide();
+        int generation = level == null ? 0 : System.identityHashCode(level);
+        String levelKey = level == null ? "null" : level.dimension().location().toString();
+        return new TrackKey(clientSide, generation, levelKey, entity.getUUID());
+    }
+
+    /** True when this exact entity lifecycle instance has been quarantined for multipart anomaly. */
+    public static boolean isQuarantined(LivingEntity entity) {
+        if (!MultipartParentPolicy.isDiagnosticOptInEnabled() || entity == null) {
+            return false;
+        }
+        return QUARANTINED.contains(keyOf(entity));
+    }
+
     public static boolean evaluateDiagnostic(LivingEntity parent, boolean externallyOwned) {
         if (!MultipartParentPolicy.isDiagnosticOptInEnabled() || parent == null) {
             return false;
         }
+        EpicFightPatchOwnership.State ownerState = externallyOwned
+                ? EpicFightPatchOwnership.state(parent.getType())
+                : EpicFightPatchOwnership.State.OWNED;
+        EvalOutcome outcome = evaluateOutcome(parent, ownerState);
+        return outcome != null && outcome.allowed();
+    }
+
+    private static EvalOutcome evaluateOutcome(LivingEntity parent, EpicFightPatchOwnership.State ownerState) {
+        if (!MultipartParentPolicy.isDiagnosticOptInEnabled() || parent == null) {
+            return null;
+        }
+        TrackKey key = keyOf(parent);
+        if (QUARANTINED.contains(key)) {
+            return null;
+        }
         var level = parent.level();
-        boolean clientSide = level != null && level.isClientSide();
-        String levelKey = level == null ? "null" : level.dimension().location().toString();
         long tick = level == null ? 0L : level.getGameTime();
-        int generation = level == null ? 0 : System.identityHashCode(level);
+        boolean externallyOwned = ownerState != EpicFightPatchOwnership.State.OWNED;
 
         List<MultipartParentPolicy.PartObservation> parts = new ArrayList<>();
+        double maxDist = 0.0;
+        String offsetSample = "none";
         try {
             PartEntity<?>[] rawParts = parent.getParts();
             if (rawParts != null && rawParts.length > 0 && rawParts.length <= MAX_PARTS) {
@@ -67,13 +123,23 @@ public final class ForgeMultipartParentBridge {
                             && !child.isRemoved()
                             && !child.isMultipartEntity();
                     AABB box = child.getBoundingBox();
-                    parts.add(new MultipartParentPolicy.PartObservation(
+                    var obs = new MultipartParentPolicy.PartObservation(
                             child.getId(),
                             owned ? parent.getId() : -1,
                             owned,
                             box.minX, box.minY, box.minZ,
                             box.maxX, box.maxY, box.maxZ
-                    ));
+                    );
+                    double dist = obs.distanceFromParent(parent.getX(), parent.getY(), parent.getZ());
+                    if (dist >= maxDist) {
+                        maxDist = dist;
+                        offsetSample = String.format(java.util.Locale.ROOT, "(%.2f, %.2f, %.2f) d=%.2f owned=%s",
+                                obs.centerX() - parent.getX(),
+                                obs.centerY() - parent.getY(),
+                                obs.centerZ() - parent.getZ(),
+                                dist, owned);
+                    }
+                    parts.add(obs);
                 }
             }
         } catch (RuntimeException | LinkageError failure) {
@@ -82,7 +148,7 @@ public final class ForgeMultipartParentBridge {
 
         var snap = new MultipartParentPolicy.GenerationSnapshot(
                 tick,
-                generation,
+                key.levelGeneration(),
                 parent.getId(),
                 true,
                 parent.isAlive(),
@@ -96,32 +162,24 @@ public final class ForgeMultipartParentBridge {
 
         var decision = OBSERVER.observe(
                 MultipartParentPolicy.AdmissionMode.DIAGNOSTIC,
-                clientSide,
-                levelKey,
-                parent.getUUID(),
+                key.clientSide(),
+                key.levelKey(),
+                key.parentUuid(),
                 snap,
                 externallyOwned,
                 false, // generalProdApproved is ALWAYS false here
                 true
         );
+        int stable = OBSERVER.consecutiveStableTicks(key.clientSide(), key.levelGeneration(), key.levelKey(), key.parentUuid());
 
-        if (PatchAdmissionDiagnostics.first("multipart-diag " + clientSide + " " + parent.getUUID() + " " + decision)) {
-            LOGGER.info("EFPI MULTIPART DIAG side={} id={} uuid={} level={} tick={} parts={} stable={} decision={}",
-                    clientSide ? "CLIENT" : "SERVER", parent.getId(), parent.getUUID(), levelKey, tick, parts.size(),
-                    OBSERVER.consecutiveStableTicks(clientSide, generation, levelKey, parent.getUUID()), decision);
+        if (PatchAdmissionDiagnostics.first("multipart-diag " + key.clientSide() + " " + key.parentUuid() + " " + decision)) {
+            LOGGER.info("EFPI MULTIPART DIAG side={} id={} uuid={} level={} tick={} parts={} stable={} owner={} maxPart={} decision={}",
+                    key.clientSide() ? "CLIENT" : "SERVER", parent.getId(), key.parentUuid(), key.levelKey(), tick, parts.size(),
+                    stable, ownerState, offsetSample, decision);
         }
-        return decision == MultipartParentPolicy.EligibilityDecision.ALLOWED_DIAGNOSTIC_ONLY;
+        return new EvalOutcome(decision, tick, parts.size(), maxDist, offsetSample, stable, ownerState);
     }
 
-    /**
-     * M-03 / M-04 tick-driven observation for diagnostic opt-in only.
-     *
-     * <p>When a previously unpatched EFPI-owned structural-multipart parent
-     * reaches {@code ALLOWED_DIAGNOSTIC_ONLY} after consecutive stable ticks,
-     * attaches EFPI's lightweight patch via {@link ForgeExistingPatchRefresh#refreshSingle}.
-     * If an already-attached EFPI-owned multipart parent subsequently violates
-     * any safety invariant, logs the anomaly and invalidates its observer state.</p>
-     */
     public static void tickDiagnostic(LivingEntity entity) {
         if (!MultipartParentPolicy.isDiagnosticOptInEnabled() || entity == null || entity.level() == null) {
             return;
@@ -129,44 +187,66 @@ public final class ForgeMultipartParentBridge {
         if (!VanillaHumanoidCompat.isStructuralMultipart(entity.getClass())) {
             return;
         }
-        boolean externallyOwned = EpicFightPatchOwnership.state(entity.getType()) != EpicFightPatchOwnership.State.OWNED;
-        boolean ok = evaluateDiagnostic(entity, externallyOwned);
-        if (entity.level().isClientSide() || !(entity instanceof Mob mob) || !(entity.level() instanceof ServerLevel serverLevel)) {
+        TrackKey key = keyOf(entity);
+        if (QUARANTINED.contains(key)) {
+            return;
+        }
+        EpicFightPatchOwnership.State ownerState = EpicFightPatchOwnership.state(entity.getType());
+        EvalOutcome outcome = evaluateOutcome(entity, ownerState);
+        if (outcome == null || !(entity instanceof Mob mob)) {
             return;
         }
         EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
-        if (ok && (existing == null || existing.getClass() == yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch.class)) {
-            if (FAILED_ATTACH.contains(mob.getUUID())) {
+        if (outcome.allowed() && (existing == null || existing.getClass() == GlobalMobPatch.class)) {
+            if (FAILED_ATTACH.contains(key)) {
                 return;
             }
-            boolean refreshed = ForgeExistingPatchRefresh.refreshSingle(mob, serverLevel);
+            boolean refreshed = ForgeExistingPatchRefresh.refreshSingle(mob, entity.level());
             if (refreshed) {
-                if (PatchAdmissionDiagnostics.first("multipart-attach " + mob.getUUID())) {
-                    LOGGER.info("EFPI MULTIPART DIAG ATTACHED live patch to {} ({}) via ForgeExistingPatchRefresh",
-                            mob.getType(), mob.getUUID());
+                if (PatchAdmissionDiagnostics.first("multipart-attach " + key.clientSide() + " " + key.parentUuid())) {
+                    LOGGER.info("EFPI MULTIPART DIAG ATTACHED live patch side={} type={} uuid={} tick={} partOffset={}",
+                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
+                            outcome.tick(), outcome.partOffsetSample());
                 }
             } else {
-                FAILED_ATTACH.add(mob.getUUID());
+                FAILED_ATTACH.add(key);
             }
-        } else if (!ok && existing instanceof LightweightHumanoidPatch) {
-            if (PatchAdmissionDiagnostics.first("multipart-anomaly " + mob.getUUID() + " " + entity.level().getGameTime())) {
-                LOGGER.warn("EFPI MULTIPART DIAG ANOMALY on already-patched {} ({}); resetting observer state",
-                        mob.getType(), mob.getUUID());
+        } else if (!outcome.allowed() && existing instanceof LightweightHumanoidPatch) {
+            if (outcome.isTransientHold()) {
+                // Non-terminal tick jitter (e.g., client gameTime sync packet) should not
+                // permanently quarantine an otherwise healthy live patch.
+                if (PatchAdmissionDiagnostics.first("multipart-hold-post " + key.clientSide() + " " + key.parentUuid())) {
+                    LOGGER.info("EFPI MULTIPART DIAG POST_ATTACH_HOLD side={} type={} uuid={} tick={} parts={} stable={} owner={} partOffset={} decision={}",
+                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
+                            outcome.tick(), outcome.parts(), outcome.stable(), outcome.ownerState(),
+                            outcome.partOffsetSample(), outcome.decision());
+                }
+                return;
             }
-            onEntityLeave(mob);
+            // M-04R: terminal anomaly quarantines immediately (disabling stun/hit/render
+            // overrides) without deleting the observer entry or causing re-stabilization loops.
+            if (QUARANTINED.add(key)) {
+                LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} parts={} stable={} owner={} partOffset={} decision={}; disabling EFPI patch overrides",
+                        key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
+                        outcome.tick(), outcome.parts(), outcome.stable(), outcome.ownerState(),
+                        outcome.partOffsetSample(), outcome.decision());
+            }
         }
     }
 
     public static void onEntityLeave(Entity entity) {
         if (entity == null || entity.level() == null) return;
-        FAILED_ATTACH.remove(entity.getUUID());
         var level = entity.level();
-        OBSERVER.invalidate(level.isClientSide(), System.identityHashCode(level),
+        TrackKey key = new TrackKey(level.isClientSide(), System.identityHashCode(level),
                 level.dimension().location().toString(), entity.getUUID());
+        FAILED_ATTACH.remove(key);
+        QUARANTINED.remove(key);
+        OBSERVER.invalidate(key.clientSide(), key.levelGeneration(), key.levelKey(), key.parentUuid());
     }
 
     public static void clearAll() {
         FAILED_ATTACH.clear();
+        QUARANTINED.clear();
         OBSERVER.clearAll();
     }
 }

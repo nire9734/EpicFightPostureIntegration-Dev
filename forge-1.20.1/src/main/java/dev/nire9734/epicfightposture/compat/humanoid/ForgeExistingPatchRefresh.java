@@ -8,6 +8,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.common.capabilities.CapabilityDispatcher;
 import net.minecraftforge.common.capabilities.CapabilityProvider;
 import net.minecraftforge.common.capabilities.ICapabilityProvider;
@@ -19,6 +24,8 @@ import yesman.epicfight.world.capabilities.entitypatch.EntityPatch;
 import yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch;
 import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 import yesman.epicfight.world.capabilities.provider.EntityPatchProvider;
+import yesman.epicfight.world.entity.ai.attribute.EpicFightAttributeSupplier;
+import yesman.epicfight.world.entity.ai.attribute.EpicFightAttributes;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -42,6 +49,8 @@ final class ForgeExistingPatchRefresh {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static Field dispatcherField;
     private static Field providersField;
+    private static Field attributeSupplierField;
+    private static Field attributeMapInstancesField;
     private static boolean reflectionUnavailable;
 
     static RendererDiscoveryRuntime.LiveRefresh refresh(MinecraftServer server,
@@ -107,10 +116,11 @@ final class ForgeExistingPatchRefresh {
     }
 
     /**
-     * Refreshes a single already-spawned mob using the same ownership checks and
+     * Refreshes a single already-spawned mob on either Server or Client using
+     * the same ownership checks, Epic Fight attribute-supplier contract, and
      * atomic rollback guarantees as {@link #refresh}.
      */
-    public static boolean refreshSingle(Mob mob, ServerLevel level) {
+    public static boolean refreshSingle(Mob mob, Level level) {
         if (mob == null || level == null || mob.isRemoved()) return false;
         if (!resolveReflection()) return false;
         if (!VanillaHumanoidCompat.isCompatibilityEnabled(mob.getType())) return false;
@@ -120,65 +130,85 @@ final class ForgeExistingPatchRefresh {
         try {
             return install(mob, level, existing);
         } catch (ReflectiveOperationException | RuntimeException exception) {
-            LOGGER.warn("EFPI could not attach a live Epic Fight patch to {} ({})",
-                    mob.getType(), mob.getUUID(), exception);
+            LOGGER.warn("EFPI could not attach a live Epic Fight patch to {} ({}) side={}",
+                    mob.getType(), mob.getUUID(), level.isClientSide() ? "CLIENT" : "SERVER", exception);
             return false;
         }
     }
 
-    private static boolean install(Mob mob, ServerLevel level, EntityPatch<?> previousPatch)
+    @SuppressWarnings("unchecked")
+    private static boolean install(Mob mob, Level level, EntityPatch<?> previousPatch)
             throws ReflectiveOperationException {
-        EntityPatchProvider provider = new EntityPatchProvider(mob);
-        EntityPatch<?> candidate = provider.get();
-        if (!(candidate instanceof LightweightHumanoidPatch)
-                && !(candidate instanceof LightweightSpiderPatch)) {
-            // A changed provider registry must not cause a foreign patch to be inserted.
-            throw new IllegalStateException("EFPI registry no longer produces its lightweight patch");
+        // Ensure Epic Fight's official attribute-supplier wrapper is installed so
+        // LivingEntityPatch.onJoinWorld/combat hooks see all EF default attributes
+        // without overriding any existing attribute value.
+        AttributeMap attrMap = mob.getAttributes();
+        AttributeSupplier previousSupplier = (AttributeSupplier) attributeSupplierField.get(attrMap);
+        boolean wrappedSupplier = false;
+        boolean hadWeightInstance = false;
+        Attribute weightAttr = EpicFightAttributes.WEIGHT.get();
+        Map<Attribute, AttributeInstance> attrInstances = attributeMapInstancesField == null
+                ? null : (Map<Attribute, AttributeInstance>) attributeMapInstancesField.get(attrMap);
+        if (!(previousSupplier instanceof EpicFightAttributeSupplier)) {
+            hadWeightInstance = attrInstances != null && attrInstances.containsKey(weightAttr);
+            attributeSupplierField.set(attrMap, new EpicFightAttributeSupplier(previousSupplier));
+            wrappedSupplier = true;
         }
-        @SuppressWarnings("unchecked")
-        LivingEntityPatch<net.minecraft.world.entity.LivingEntity> patch =
-                (LivingEntityPatch<net.minecraft.world.entity.LivingEntity>) candidate;
-        // Epic Fight's construction event calls this before adding the provider.
-        patch.onConstructed(mob);
 
-        CapabilityDispatcher previousDispatcher = (CapabilityDispatcher) dispatcherField.get(mob);
+        CapabilityDispatcher previousDispatcher = null;
         ICapabilityProvider[] previousProviders = null;
-        if (previousDispatcher == null) {
-            CapabilityDispatcher appended = new CapabilityDispatcher(
-                    Map.of(new ResourceLocation("epicfight_posture_integration", "live_entity_patch"), provider),
-                    List.of());
-            dispatcherField.set(mob, appended);
-        } else {
-            previousProviders = (ICapabilityProvider[]) providersField.get(previousDispatcher);
-            if (previousProviders == null) {
-                throw new IllegalStateException("Forge capability provider array unavailable");
+        boolean dispatcherModified = false;
+        try {
+            EntityPatchProvider provider = new EntityPatchProvider(mob);
+            EntityPatch<?> candidate = provider.get();
+            if (!(candidate instanceof LightweightHumanoidPatch)
+                    && !(candidate instanceof LightweightSpiderPatch)) {
+                // A changed provider registry must not cause a foreign patch to be inserted.
+                throw new IllegalStateException("EFPI registry no longer produces its lightweight patch");
             }
-            int replacementIndex = -1;
-            if (previousPatch != null) {
-                for (int index = 0; index < previousProviders.length; index++) {
-                    if (previousProviders[index] instanceof EntityPatchProvider previousProvider
-                            && previousProvider.get() == previousPatch) {
-                        if (replacementIndex != -1) {
-                            throw new IllegalStateException("Multiple Epic Fight fallback providers found");
+            LivingEntityPatch<net.minecraft.world.entity.LivingEntity> patch =
+                    (LivingEntityPatch<net.minecraft.world.entity.LivingEntity>) candidate;
+            // Epic Fight's construction event calls this before adding the provider.
+            patch.onConstructed(mob);
+
+            previousDispatcher = (CapabilityDispatcher) dispatcherField.get(mob);
+            if (previousDispatcher == null) {
+                CapabilityDispatcher appended = new CapabilityDispatcher(
+                        Map.of(new ResourceLocation("epicfight_posture_integration", "live_entity_patch"), provider),
+                        List.of());
+                dispatcherField.set(mob, appended);
+                dispatcherModified = true;
+            } else {
+                previousProviders = (ICapabilityProvider[]) providersField.get(previousDispatcher);
+                if (previousProviders == null) {
+                    throw new IllegalStateException("Forge capability provider array unavailable");
+                }
+                int replacementIndex = -1;
+                if (previousPatch != null) {
+                    for (int index = 0; index < previousProviders.length; index++) {
+                        if (previousProviders[index] instanceof EntityPatchProvider previousProvider
+                                && previousProvider.get() == previousPatch) {
+                            if (replacementIndex != -1) {
+                                throw new IllegalStateException("Multiple Epic Fight fallback providers found");
+                            }
+                            replacementIndex = index;
                         }
-                        replacementIndex = index;
+                    }
+                    if (replacementIndex == -1) {
+                        throw new IllegalStateException("Cannot identify the original Epic Fight fallback provider");
                     }
                 }
-                if (replacementIndex == -1) {
-                    throw new IllegalStateException("Cannot identify the original Epic Fight fallback provider");
+                ICapabilityProvider[] expanded = Arrays.copyOf(previousProviders,
+                        previousProviders.length + (replacementIndex < 0 ? 1 : 0));
+                if (replacementIndex >= 0) {
+                    expanded[replacementIndex] = provider;
+                } else {
+                    expanded[previousProviders.length] = provider;
                 }
+                providersField.set(previousDispatcher, expanded);
+                dispatcherModified = true;
             }
-            ICapabilityProvider[] expanded = Arrays.copyOf(previousProviders,
-                    previousProviders.length + (replacementIndex < 0 ? 1 : 0));
-            if (replacementIndex >= 0) {
-                expanded[replacementIndex] = provider;
-            } else {
-                expanded[previousProviders.length] = provider;
-            }
-            providersField.set(previousDispatcher, expanded);
-        }
 
-        try {
             if (EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class) != candidate) {
                 throw new IllegalStateException("New Epic Fight patch is not visible to capability lookups");
             }
@@ -187,12 +217,21 @@ final class ForgeExistingPatchRefresh {
                 throw new IllegalStateException("New Epic Fight patch did not initialize");
             }
             return true;
-        } catch (RuntimeException | Error failure) {
-            // Restore the original dispatcher/array, retaining all addon capability state.
-            if (previousDispatcher == null) {
-                dispatcherField.set(mob, null);
-            } else {
-                providersField.set(previousDispatcher, previousProviders);
+        } catch (ReflectiveOperationException | RuntimeException | Error failure) {
+            // M-07 rollback: restore original capability dispatcher AND original attribute supplier/state
+            // across ALL failure paths (onConstructed, provider insertion, lookup check, and onJoinWorld).
+            if (dispatcherModified) {
+                if (previousDispatcher == null) {
+                    dispatcherField.set(mob, null);
+                } else {
+                    providersField.set(previousDispatcher, previousProviders);
+                }
+            }
+            if (wrappedSupplier) {
+                attributeSupplierField.set(attrMap, previousSupplier);
+                if (!hadWeightInstance && attrInstances != null) {
+                    attrInstances.remove(weightAttr);
+                }
             }
             throw failure;
         }
@@ -200,18 +239,37 @@ final class ForgeExistingPatchRefresh {
 
     private static synchronized boolean resolveReflection() {
         if (reflectionUnavailable) return false;
-        if (dispatcherField != null && providersField != null) return true;
+        if (dispatcherField != null && providersField != null && attributeSupplierField != null) return true;
         try {
             Field dispatcher = CapabilityProvider.class.getDeclaredField("capabilities");
             Field providers = CapabilityDispatcher.class.getDeclaredField("caps");
+            Field supplier = null;
+            Field instances = null;
+            for (Field f : AttributeMap.class.getDeclaredFields()) {
+                if (f.getType() == AttributeSupplier.class) {
+                    if (supplier != null) {
+                        throw new IllegalStateException("Ambiguous AttributeSupplier field on AttributeMap");
+                    }
+                    supplier = f;
+                } else if (f.getType() == Map.class && instances == null) {
+                    instances = f;
+                }
+            }
+            if (supplier == null) {
+                throw new NoSuchFieldException("AttributeSupplier field not found on AttributeMap");
+            }
             dispatcher.setAccessible(true);
             providers.setAccessible(true);
+            supplier.setAccessible(true);
+            if (instances != null) instances.setAccessible(true);
             dispatcherField = dispatcher;
             providersField = providers;
+            attributeSupplierField = supplier;
+            attributeMapInstancesField = instances;
             return true;
         } catch (ReflectiveOperationException | RuntimeException exception) {
             reflectionUnavailable = true;
-            LOGGER.warn("EFPI cannot safely update existing Forge mobs without capability dispatcher access", exception);
+            LOGGER.warn("EFPI cannot safely update existing Forge mobs without capability/attribute access", exception);
             return false;
         }
     }

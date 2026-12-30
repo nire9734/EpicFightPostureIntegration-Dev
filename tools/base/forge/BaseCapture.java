@@ -124,15 +124,56 @@ public final class BaseCapture {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
                     var parts = new HashMap<String, MultipartObservation.Snapshot>();
+                    var refreshed = new LinkedHashMap<>(selections);
                     var player = server.getPlayerList().getPlayer(playerId);
                     if (player != null) {
+                        var executor = EpicFightCapabilities.getEntityPatch(player, LivingEntityPatch.class);
                         selections.forEach((id, initial) -> {
                             if (initial.serverParts != null
                                     && player.serverLevel().getEntity(initial.entityId) instanceof LivingEntity entity) {
-                                parts.put(id, MultipartObservation.capture(entity));
+                                var latestParts = MultipartObservation.capture(entity);
+                                parts.put(id, latestParts);
+                                // If a diagnostic live patch attached after spawn, refresh server selection so
+                                // inventory.json reflects real serverPatch and action eligibility/assets.
+                                if (initial.serverPatch.isEmpty()) {
+                                    var livePatch = EpicFightCapabilities.getEntityPatch(entity, LivingEntityPatch.class);
+                                    if (livePatch != null && livePatch.getArmature() != null && executor != null) {
+                                        try {
+                                            var execution = ExecutionHandler.getExecutionType(executor, livePatch);
+                                            var assassination = ExecutionTypeManager.getAssassinationType(executor, livePatch);
+                                            refreshed.put(id, new Selection(
+                                                    entity.getId(),
+                                                    livePatch.getClass().getName(),
+                                                    entity.isMultipartEntity(),
+                                                    initial.structuralMultipart,
+                                                    ExecutionHandler.isTargetSupported(executor, livePatch),
+                                                    ExecutionHandler.canAssassinate(executor, livePatch),
+                                                    livePatch.getHitAnimation(StunType.NEUTRALIZE),
+                                                    execution == null ? null : execution.executedAnimation(),
+                                                    assassination == null ? null : assassination.executedAnimation(),
+                                                    latestParts
+                                            ));
+                                        } catch (RuntimeException | LinkageError e) {
+                                            System.out.println("[EFPI-BASE] server re-selection " + id + " " + e);
+                                            refreshed.put(id, new Selection(
+                                                    entity.getId(),
+                                                    livePatch.getClass().getName(),
+                                                    entity.isMultipartEntity(),
+                                                    initial.structuralMultipart,
+                                                    false,
+                                                    false,
+                                                    livePatch.getHitAnimation(StunType.NEUTRALIZE),
+                                                    null,
+                                                    null,
+                                                    latestParts
+                                            ));
+                                        }
+                                    }
+                                }
                             }
                         });
                     }
+                    selections = Map.copyOf(refreshed);
                     settledServerParts = Map.copyOf(parts);
                 });
             }
