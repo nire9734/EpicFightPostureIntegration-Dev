@@ -223,8 +223,32 @@ def quality(data):
     return result
 
 
-def build(capture, output):
+def inline_textures(capture, model):
     import base64
+
+    for entry in (model, *model.get("references", {}).values()):
+        if "texture" in entry:
+            raw = sampling_path(capture, entry["texture"]).read_bytes()
+            entry["texture"] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+
+
+def write_preview(output, inventory, models):
+    for target, model in models.items():
+        for action, clip in model.get("clips", {}).items():
+            if "source" not in clip:
+                continue
+            if clip["source"] not in model.get("references", {}):
+                raise ValueError(f"missing EF Source geometry: {target} / {action}")
+            if ([frame["time"] for frame in clip["sourceFrames"]]
+                    != [frame["time"] for frame in clip["frames"]]):
+                raise ValueError(f"EF Source timeline mismatch: {target} / {action}")
+    payload = json.dumps({"targets": inventory, "models": models}, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    template = (HERE / "preview.html").read_text(encoding="utf-8")
+    output.write_text(template.replace("__BASE_DATA__", payload), encoding="utf-8")
+
+
+def build(capture, output):
     inventory = json.loads((capture / "inventory.json").read_text(encoding="utf-8"))
     models = {}
     report = {}
@@ -242,9 +266,7 @@ def build(capture, output):
             for clip in model["clips"].values():
                 for frame in clip.get("frames", ()):
                     frame.pop("nativeDraw", None)
-        if "texture" in model:
-            raw = sampling_path(capture, model["texture"]).read_bytes()
-            model["texture"] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+        inline_textures(capture, model)
         models[target] = model
     errors = [v["nativeBindError"] for v in report.values()] + [v["nativeLivePoseError"] for v in report.values()]
     errors += [c["peaks"]["nativeVertexError"]["value"] for v in report.values() for c in v["clips"].values()]
@@ -259,10 +281,7 @@ def build(capture, output):
 
     output.mkdir(parents=True, exist_ok=True)
     (output / "quality.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
-    payload = json.dumps({"targets": inventory, "models": models}, ensure_ascii=False,
-                         separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
-    template = (HERE / "preview.html").read_text(encoding="utf-8")
-    (output / "index.html").write_text(template.replace("__BASE_DATA__", payload), encoding="utf-8")
+    write_preview(output / "index.html", inventory, models)
 
 
 def main():

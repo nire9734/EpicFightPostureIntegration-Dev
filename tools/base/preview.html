@@ -56,7 +56,7 @@ footer{padding:6px 12px;font-size:11px;color:#b4bfcd;background:#0d1117;border-t
 <label><input type="checkbox" id="bones">骨格</label>
 </div>
 <div class="controls">
-<label><input type="checkbox" id="show-bind" checked>左</label>
+<label><input type="checkbox" id="show-source" checked>左</label>
 <label><input type="checkbox" id="show-animated" checked>中央</label>
 <label><input type="checkbox" id="original" checked>右</label>
 <button id="front" type="button">正面</button><button id="side" type="button">側面</button><button id="top" type="button">上面</button><button id="reset" type="button">リセット</button>
@@ -64,7 +64,7 @@ footer{padding:6px 12px;font-size:11px;color:#b4bfcd;background:#0d1117;border-t
 </header>
 <p id="status" aria-live="polite"></p>
 <main>
-<section class="panel" data-view="bind"><h2>3.4.1 Bind Pose</h2><canvas aria-label="3.4.1 Bind Pose"></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="source"><h2>EF Source</h2><canvas aria-label="EF Source"></canvas><p class="notice" hidden></p></section>
 <section class="panel" data-view="animated"><h2>3.4.1 アニメーション</h2><canvas aria-label="3.4.1 アニメーション"></canvas><p class="notice" hidden></p></section>
 <section class="panel" data-view="original"><h2>元Renderer（静止）</h2><canvas aria-label="元Rendererの静止姿勢"></canvas><p class="notice" hidden></p></section>
 </main>
@@ -80,10 +80,10 @@ const panels=[...document.querySelectorAll(".panel")].map(section=>{
   return {section,canvas,ctx:canvas.getContext("2d"),notice:section.querySelector(".notice"),view:section.dataset.view};
 });
 const textures=new Map();
-const visibility={bind:el("show-bind"),animated:el("show-animated"),original:el("original")};
+const visibility={source:el("show-source"),animated:el("show-animated"),original:el("original")};
 const defaultCamera={yaw:0.35,pitch:0.18,zoom:1};
 const camera={...defaultCamera};
-let model,selection,frame=0,playing=false,time=0,extent=3.5,previous=performance.now(),dirty=true,frameDirty=true;
+let model,selection,reference,frame=0,playing=false,time=0,extent=3.5,previous=performance.now(),dirty=true,frameDirty=true;
 const invalidate=()=>{dirty=true;};
 
 for(const id of Object.keys(data.targets)) mob.add(new Option(id,id));
@@ -94,21 +94,18 @@ function chooseTarget(){
   for(const [id,c] of Object.entries(model?.clips ?? {})){
     if(c.frames?.length) clip.add(new Option(`${id}${c.selectionEligible?"":" (診断)"} · ${c.frames.at(-1).time.toFixed(2)} s`,id));
   }
-  if(model?.texture&&!textures.has(model.id)){
+  chooseClip();
+}
+function textureFor(entry){
+  const uri=entry?.texture;
+  if(!uri) return null;
+  if(!textures.has(uri)){
     const image=new Image();
     image.onload=invalidate;
-    image.src=model.texture;
-    textures.set(model.id,image);
+    image.src=uri;
+    textures.set(uri,image);
   }
-  extent=3.5;
-  if(model?.mesh){
-    const points=model.mesh.positions;
-    for(let i=0;i<points.length;i+=3) includeExtent(points[i],points[i+1],points[i+2]);
-  }
-  for(const draw of model?.sourceDraw ?? []){
-    for(const p of draw.vertices) includeExtent(...p);
-  }
-  chooseClip();
+  return textures.get(uri);
 }
 function includeExtent(x,y,z){
   extent=Math.max(extent,2.35*Math.hypot(x,z),1.45*Math.abs(y));
@@ -120,6 +117,19 @@ function pause(){
 function chooseClip(){
   pause();
   selection=model?.clips?.[clip.value];
+  reference=selection?.sourceFrames?.length===selection?.frames?.length && selection?.source
+    ? model.references?.[selection.source] : null;
+  textureFor(model);
+  textureFor(reference);
+  extent=3.5;
+  for(const mesh of [model?.mesh,reference?.mesh]){
+    if(!mesh) continue;
+    const points=mesh.positions;
+    for(let i=0;i<points.length;i+=3) includeExtent(points[i],points[i+1],points[i+2]);
+  }
+  for(const draw of model?.sourceDraw ?? []){
+    for(const p of draw.vertices) includeExtent(...p);
+  }
   frame=0;
   time=0;
   seek.max=Math.max(0,(selection?.frames.length??1)-1);
@@ -156,12 +166,14 @@ function path(ctx,points){
 function renderPanel(panel,sharedScale){
   const {section,canvas,ctx,notice,view}=panel;
   if(section.hidden) return;
-  const original=view==="original";
-  const available=original?model?.sourceDraw?.length:model?.mesh;
+  const original=view==="original",source=view==="source";
+  const subject=source?reference:model;
+  const available=original?model?.sourceDraw?.length:subject?.mesh;
   canvas.hidden=!available;
   notice.hidden=Boolean(available);
   if(!available){
-    notice.textContent=original?"元Rendererの記録なし":"装着済み骨格・メッシュの記録なし";
+    notice.textContent=original?"元Rendererの記録なし":
+      source?"選択クリップのEF Sourceの記録なし":"装着済み骨格・メッシュの記録なし";
     return;
   }
   const w=canvas.clientWidth,h=canvas.clientHeight;
@@ -174,7 +186,8 @@ function renderPanel(panel,sharedScale){
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,w,h);
   ctx.imageSmoothingEnabled=false;
-  const f=view==="bind"||el("bind").checked?model.bind:(selection?.frames[frame]??model.live);
+  const f=el("bind").checked?subject.bind:
+    source?selection.sourceFrames[frame]:(selection?.frames[frame]??model.live);
   const cos=Math.cos(camera.yaw),sin=Math.sin(camera.yaw);
   const lift=Math.cos(camera.pitch),tilt=Math.sin(camera.pitch);
   const project=([x,y,z])=>{
@@ -195,11 +208,12 @@ function renderPanel(panel,sharedScale){
       const polygon=draw.vertices.slice(i,i+draw.arity);
       for(let k=1;k+1<polygon.length;k++){
         const tri=[polygon[0],polygon[k],polygon[k+1]];
-        add(tri.map(project),tri.map(p=>p.slice(3,5)));
+        // Vanilla Renderer capture faces the opposite way in mesh-space.
+        add(tri.map(([x,y,z])=>project([-x,y,-z])),tri.map(p=>p.slice(3,5)));
       }
     }
   }else{
-    const mesh=model.mesh;
+    const mesh=subject.mesh;
     function skinned(i,partTransform){
       const p=[0,0,0];
       const raw=mesh.positions.slice(i*3,i*3+3);
@@ -222,7 +236,7 @@ function renderPanel(panel,sharedScale){
     }
   }
   triangles.sort((a,b)=>a.depth-b.depth);
-  const texture=el("shade").value==="texture"?textures.get(model.id):null;
+  const texture=el("shade").value==="texture"?textureFor(subject):null;
   for(const {uv,xy} of triangles){
     path(ctx,xy);
     const visible=texture?.complete&&texture.naturalWidth&&drawTexture(ctx,texture,xy,uv.map(([u,v])=>
@@ -232,7 +246,7 @@ function renderPanel(panel,sharedScale){
   }
   if(!original&&el("bones").checked){
     ctx.strokeStyle="#ffd76f";ctx.fillStyle="#fff1b7";ctx.lineWidth=2;
-    for(const j of model.joints){
+    for(const j of subject.joints){
       const a=project(move(f.model[j.id],0,0,0));
       if(j.parent>=0){
         const b=project(move(f.model[j.parent],0,0,0));
@@ -263,7 +277,7 @@ function draw(now){
   if(sizes.length){
     const sharedScale=Math.min(...sizes)/extent*camera.zoom;
     for(const panel of panels){
-      if(dirty||panel.view==="animated") renderPanel(panel,sharedScale);
+      if(dirty||panel.view!=="original") renderPanel(panel,sharedScale);
     }
   }
   dirty=false;
@@ -294,7 +308,7 @@ play.onclick=()=>{
 };
 el("prev").onclick=()=>stepFrame(-1);
 el("next").onclick=()=>stepFrame(1);
-for(const id of ["bind","floor","wire","bones","shade","show-bind","show-animated","original"]) el(id).onchange=invalidate;
+for(const id of ["bind","floor","wire","bones","shade","show-source","show-animated","original"]) el(id).onchange=invalidate;
 function preset(yaw,pitch){
   Object.assign(camera,{yaw,pitch});
   invalidate();

@@ -44,6 +44,8 @@ import yesman.epicfight.api.animation.types.StaticAnimation;
 import yesman.epicfight.api.asset.AssetAccessor;
 import yesman.epicfight.api.client.model.SkinnedMesh;
 import yesman.epicfight.api.client.model.Mesh;
+import yesman.epicfight.api.client.model.Meshes;
+import yesman.epicfight.gameasset.Armatures;
 import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 import yesman.epicfight.client.ClientEngine;
@@ -74,6 +76,8 @@ public final class BaseCapture {
                              AssetAccessor<? extends StaticAnimation> guard,
                              AssetAccessor<? extends StaticAnimation> execution,
                              AssetAccessor<? extends StaticAnimation> assassination) {}
+
+    private record SourceRig(String id, Armature armature, SkinnedMesh mesh, ResourceLocation texture) {}
 
     private BaseCapture() {}
 
@@ -227,15 +231,9 @@ public final class BaseCapture {
         data.put("id", id);
         if (original != null) {
             var texture = ((EntityRenderer) original).getTextureLocation(entity);
-            var resource = mc.getResourceManager().getResource(texture);
-            if (resource.isPresent()) {
-                try (var input = resource.orElseThrow().open()) {
-                    byte[] bytes = input.readNBytes(8 * 1024 * 1024 + 1);
-                    if (bytes.length > 8 * 1024 * 1024) throw new IOException("texture exceeds capture budget");
-                    Files.write(output.resolve(stem + ".png"), bytes);
-                    data.put("texture", stem + ".png");
-                    data.put("textureId", texture.toString());
-                }
+            if (saveTexture(mc, output, texture, stem + ".png")) {
+                data.put("texture", stem + ".png");
+                data.put("textureId", texture.toString());
             }
             try {
                 var draw = captureOriginal((EntityRenderer) original, entity, texture);
@@ -270,9 +268,19 @@ public final class BaseCapture {
         renderer.setJointTransforms(patch, arm, live, 0);
         data.put("live", frame(mesh, arm, live, true));
         var clips = new LinkedHashMap<String, Object>();
-        addClip(clips, "guard_break", selection.guard, patch, renderer, arm, mesh, true);
-        addClip(clips, "execution", selection.execution, patch, renderer, arm, mesh, selection.executionTarget);
-        addClip(clips, "assassination", selection.assassination, patch, renderer, arm, mesh, selection.assassinationEligible);
+        var references = new LinkedHashMap<String, Object>();
+        addClip(clips, references, "guard_break", selection.guard, patch, renderer, arm, mesh, true);
+        addClip(clips, references, "execution", selection.execution, patch, renderer, arm, mesh, selection.executionTarget);
+        addClip(clips, references, "assassination", selection.assassination, patch, renderer, arm, mesh, selection.assassinationEligible);
+        for (var reference : references.values()) {
+            @SuppressWarnings("unchecked")
+            var fields = (Map<String, Object>) reference;
+            String file = (String) fields.get("texture");
+            if (!saveTexture(mc, output, new ResourceLocation((String) fields.get("textureId")), file)) {
+                fields.remove("texture");
+            }
+        }
+        data.put("references", references);
         data.put("clips", clips);
         save(output, stem, data, row);
         row.put("result", "native_pair_captured");
@@ -280,9 +288,61 @@ public final class BaseCapture {
         clips.forEach((action, value) -> {
             var result = new LinkedHashMap<>((Map<String, Object>) value);
             result.remove("frames");
+            result.remove("sourceFrames");
             actions.put(action, result);
         });
         row.put("actions", actions);
+    }
+
+    private static boolean saveTexture(Minecraft mc, Path output, ResourceLocation texture, String file) throws IOException {
+        Path destination = output.resolve(file);
+        if (Files.exists(destination)) return true;
+        var resource = mc.getResourceManager().getResource(texture);
+        if (resource.isEmpty()) return false;
+        try (var input = resource.orElseThrow().open()) {
+            byte[] bytes = input.readNBytes(8 * 1024 * 1024 + 1);
+            if (bytes.length > 8 * 1024 * 1024) throw new IOException("texture exceeds capture budget");
+            Files.write(destination, bytes);
+        }
+        return true;
+    }
+
+    // These are Epic Fight's registered mesh/armature pairs, keyed by the clip's armature identity.
+    private static SourceRig sourceRig(Armature armature) {
+        if (armature == Armatures.BIPED.get()) {
+            return new SourceRig("biped", armature, Meshes.BIPED.get(),
+                new ResourceLocation("minecraft", "textures/entity/player/wide/steve.png"));
+        }
+        if (armature == Armatures.ENDERMAN.get()) {
+            return new SourceRig("enderman", armature, Meshes.ENDERMAN.get(),
+                new ResourceLocation("minecraft", "textures/entity/enderman/enderman.png"));
+        }
+        if (armature == Armatures.IRON_GOLEM.get()) {
+            return new SourceRig("iron_golem", armature, Meshes.IRON_GOLEM.get(),
+                new ResourceLocation("minecraft", "textures/entity/iron_golem/iron_golem.png"));
+        }
+        if (armature == Armatures.SPIDER.get()) {
+            return new SourceRig("spider", armature, Meshes.SPIDER.get(),
+                new ResourceLocation("minecraft", "textures/entity/spider/spider.png"));
+        }
+        return null;
+    }
+
+    private static Map<String, Object> sourceGeometry(SourceRig source) {
+        var data = new LinkedHashMap<String, Object>();
+        var joints = new ArrayList<Object>();
+        joint(source.armature.rootJoint, -1, joints);
+        data.put("joints", joints);
+        data.put("mesh", mesh(source.mesh));
+        data.put("bind", jointMatrices(source.armature, new Pose()));
+        data.put("texture", "ef_source_" + source.id + ".png");
+        data.put("textureId", source.texture.toString());
+        return data;
+    }
+
+    private static Map<String, Object> jointMatrices(Armature armature, Pose pose) {
+        return Map.of("model", Arrays.stream(armature.getPoseAsTransformMatrix(pose, false)).map(BaseCapture::matrix).toList(),
+            "skin", Arrays.stream(armature.getPoseAsTransformMatrix(pose, true)).map(BaseCapture::matrix).toList());
     }
 
     private static void save(Path output, String stem, Map<String, Object> data, Map<String, Object> row)
@@ -384,7 +444,8 @@ public final class BaseCapture {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void addClip(Map<String, Object> clips, String action, AssetAccessor<? extends StaticAnimation> asset,
+    private static void addClip(Map<String, Object> clips, Map<String, Object> references,
+                                String action, AssetAccessor<? extends StaticAnimation> asset,
                                 LivingEntityPatch patch, PatchedEntityRenderer renderer, Armature arm, SkinnedMesh mesh,
                                 boolean eligible) {
         var result = new LinkedHashMap<String, Object>();
@@ -415,6 +476,23 @@ public final class BaseCapture {
             }
             result.put("state", eligible ? "selected_sampled" : "diagnostic_selected_sampled");
             result.put("frames", sampled);
+            try {
+                var source = sourceRig(anim.getArmature().get());
+                if (source != null) {
+                    references.computeIfAbsent(source.id, ignored -> sourceGeometry(source));
+                    var sourceFrames = new ArrayList<Map<String, Object>>(sampled.size());
+                    for (var targetFrame : sampled) {
+                        float time = (float) targetFrame.get("time");
+                        var sourceFrame = new LinkedHashMap<>(jointMatrices(source.armature, clip.getPoseInTime(time)));
+                        sourceFrame.put("time", time);
+                        sourceFrames.add(sourceFrame);
+                    }
+                    result.put("source", source.id);
+                    result.put("sourceFrames", sourceFrames);
+                }
+            } catch (RuntimeException | LinkageError e) {
+                result.put("sourceReason", e.toString());
+            }
         } catch (RuntimeException | LinkageError e) {
             result.put("state", "capture_failed");
             result.put("reason", e.toString());
