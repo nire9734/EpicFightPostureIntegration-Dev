@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.EpicFightPostureIntegration;
 import dev.nire9734.epicfightposture.PostureServerConfig;
 import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfilePipeline;
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.HumanoidArmatureFactory;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -103,9 +104,9 @@ public final class HumanoidBackendRegistry {
                 }
             }
 
-            if (candidates.size() == 1) {
-                PreparedHumanoidModel prepared = candidates.get(0);
-                PREPARED.put(entityType, prepared);
+            PreparedHumanoidModel unique = BodyProfilePipeline.uniqueBackend(candidates);
+            if (unique != null) {
+                PREPARED.put(entityType, unique);
                 compatible.add(entityId);
                 compatibleTypes.add(entityType);
             } else if (candidates.size() > 1) {

@@ -2,30 +2,44 @@ package dev.nire9734.epicfightposture;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Structural and runtime safety contract for parent entities that own Forge/NeoForge
  * multipart child {@code PartEntity} hitboxes (e.g. Netherite Monstrosity).
  *
- * <p>This policy is strictly independent from body-profile recognition:
+ * <p>Strictly separated from body-profile recognition and from general production
+ * approval:
  * <ul>
  *   <li>Non-living child {@code PartEntity} instances are ALWAYS rejected.</li>
  *   <li>External/native patch ownership is NEVER overridden.</li>
- *   <li>No Mob ID allowlist or blanket bypass of {@code STRUCTURAL_MULTIPART} exists.</li>
- *   <li>Production admission stays conservatively held ({@link EligibilityDecision#HOLD_PRODUCTION_DISABLED})
- *       until live client/server verification approves enabling general multipart parents.</li>
+ *   <li>Non-finite parent/part coordinates, duplicate or self-owned part IDs,
+ *       generation changes, and topology changes are rejected.</li>
+ *   <li>{@link AdmissionMode#PRODUCTION} and {@link AdmissionMode#DIAGNOSTIC}
+ *       are strictly separate: diagnostic opt-in never enables production.</li>
  * </ul>
  */
 public final class MultipartParentPolicy {
     /** Explicit opt-in flag for isolated diagnostic verification only. */
     public static final String DIAGNOSTIC_ALLOW_PROPERTY = "efpi.diagnosticMultipartParent";
 
-    /** Sanity bound for parent-relative part AABB distance during initialization. */
+    /** Sanity bound for parent-relative part AABB distance (blocks). */
     public static final double DEFAULT_MAX_RELATIVE_OFFSET = 16.0;
 
+    /** Minimum consecutive stable ticks required before accepting a multipart parent. */
+    public static final int DEFAULT_MIN_STABLE_TICKS = 2;
+
     private MultipartParentPolicy() {}
+
+    public enum AdmissionMode {
+        PRODUCTION,
+        DIAGNOSTIC
+    }
 
     public record PartObservation(
             int entityId,
@@ -52,15 +66,21 @@ public final class MultipartParentPolicy {
 
     public record GenerationSnapshot(
             long tick,
+            int generation,
             int parentEntityId,
             boolean parentLiving,
             boolean parentAlive,
             boolean parentRemoved,
             double parentX, double parentY, double parentZ,
+            int consecutiveStableTicks,
             List<PartObservation> parts
     ) {
         public GenerationSnapshot {
             parts = parts == null ? List.of() : List.copyOf(parts);
+        }
+
+        public boolean hasFiniteParentPosition() {
+            return Double.isFinite(parentX) && Double.isFinite(parentY) && Double.isFinite(parentZ);
         }
 
         /** Deterministic topology key over owned part IDs (sorted) for change detection. */
@@ -73,12 +93,18 @@ public final class MultipartParentPolicy {
     }
 
     public enum EligibilityDecision {
+        ALLOWED_PRODUCTION,
         ALLOWED_DIAGNOSTIC_ONLY,
         HOLD_PRODUCTION_DISABLED,
+        HOLD_DIAGNOSTIC_DISABLED,
+        HOLD_STABILIZING,
         REJECT_NOT_LIVING,
         REJECT_EXTERNAL_OWNER,
         REJECT_PARENT_INACTIVE,
+        REJECT_INVALID_PARENT_POSITION,
+        REJECT_GENERATION_CHANGED,
         REJECT_NO_PARTS,
+        REJECT_DUPLICATE_PART_ID,
         REJECT_OWNERSHIP_MISMATCH,
         REJECT_INVALID_AABB,
         REJECT_OUT_OF_RANGE_OFFSET,
@@ -90,30 +116,41 @@ public final class MultipartParentPolicy {
     }
 
     /**
-     * Evaluates whether a multipart parent entity satisfies every structural,
-     * ownership, finite-bounds, and topology-stability invariant.
-     *
-     * @param current              current-tick observation of parent and owned parts
-     * @param previous             optional previous-tick observation for topology stability check
-     * @param externallyOwned      true if Epic Fight or another mod already owns the patch
-     * @param generalProdApproved  MUST remain false until general multipart approval is granted
-     * @param maxRelativeOffset    maximum allowed part center offset from parent (blocks)
+     * Evaluates whether a multipart parent satisfies every structural, generation,
+     * finite-position, ownership, finite-AABB, and topology-stability invariant
+     * under the requested {@link AdmissionMode}.
      */
     public static EligibilityDecision evaluateParent(
+            AdmissionMode mode,
             GenerationSnapshot current,
             GenerationSnapshot previous,
             boolean externallyOwned,
             boolean generalProdApproved,
-            double maxRelativeOffset
+            boolean diagnosticOptIn,
+            double maxRelativeOffset,
+            int minStableTicks
     ) {
+        Objects.requireNonNull(mode, "mode");
         Objects.requireNonNull(current, "current");
         if (!current.parentLiving()) return EligibilityDecision.REJECT_NOT_LIVING;
         if (externallyOwned) return EligibilityDecision.REJECT_EXTERNAL_OWNER;
         if (!current.parentAlive() || current.parentRemoved()) return EligibilityDecision.REJECT_PARENT_INACTIVE;
+        if (!current.hasFiniteParentPosition()) return EligibilityDecision.REJECT_INVALID_PARENT_POSITION;
+        if (current.generation() < 0) return EligibilityDecision.REJECT_GENERATION_CHANGED;
+        if (previous != null && previous.parentEntityId() == current.parentEntityId()
+                && previous.generation() != current.generation()) {
+            return EligibilityDecision.REJECT_GENERATION_CHANGED;
+        }
         if (current.parts().isEmpty()) return EligibilityDecision.REJECT_NO_PARTS;
 
+        Set<Integer> seenIds = new HashSet<>();
         for (PartObservation part : current.parts()) {
-            if (!part.isPartEntity() || part.parentEntityId() != current.parentEntityId()) {
+            if (!seenIds.add(part.entityId())) {
+                return EligibilityDecision.REJECT_DUPLICATE_PART_ID;
+            }
+            if (!part.isPartEntity()
+                    || part.entityId() == current.parentEntityId()
+                    || part.parentEntityId() != current.parentEntityId()) {
                 return EligibilityDecision.REJECT_OWNERSHIP_MISMATCH;
             }
             if (!part.hasFiniteBounds()) {
@@ -131,38 +168,65 @@ public final class MultipartParentPolicy {
             }
         }
 
-        if (!generalProdApproved) {
-            return EligibilityDecision.HOLD_PRODUCTION_DISABLED;
+        if (current.consecutiveStableTicks() < Math.max(1, minStableTicks)) {
+            return EligibilityDecision.HOLD_STABILIZING;
         }
-        return EligibilityDecision.ALLOWED_DIAGNOSTIC_ONLY;
+
+        return switch (mode) {
+            case PRODUCTION -> generalProdApproved
+                    ? EligibilityDecision.ALLOWED_PRODUCTION
+                    : EligibilityDecision.HOLD_PRODUCTION_DISABLED;
+            case DIAGNOSTIC -> diagnosticOptIn
+                    ? EligibilityDecision.ALLOWED_DIAGNOSTIC_ONLY
+                    : EligibilityDecision.HOLD_DIAGNOSTIC_DISABLED;
+        };
     }
 
     /**
-     * Deduplicates forwarded hits originating from multiple child {@code PartEntity}
-     * hitboxes within the same attack tick so posture damage or execution triggers
-     * cannot be double-applied.
+     * Deduplicates re-entrant or alternating duplicate deliveries of the SAME
+     * forwarded damage invocation (e.g. {@code Netherite_Monstrosity_Part.hurt}
+     * forwarding the exact {@code DamageSource} instance to
+     * {@code parent.attackEntityFromPart(part, source, amount * 1.5f)}).
+     *
+     * <p>Legitimate separate attacks within the same tick carry distinct
+     * {@code sourceToken}s (e.g. {@code System.identityHashCode(damageSource)}
+     * combined with source instance tracking) and are BOTH accepted.
+     * Alternating duplicates (A, B, A, B) are BOTH suppressed. Memory is bounded
+     * to a small rolling window of recent ticks.</p>
      */
     public static final class DamageForwardingGuard {
-        private long lastAcceptedTick = Long.MIN_VALUE;
-        private int lastAttackerId = Integer.MIN_VALUE;
-        private int lastParentId = Integer.MIN_VALUE;
+        private static final int MAX_TRACKED_TICKS = 4;
+        private static final int MAX_KEYS_PER_TICK = 64;
 
-        public synchronized boolean tryAccept(long tick, int attackerEntityId, int parentEntityId) {
-            if (tick == lastAcceptedTick
-                    && attackerEntityId == lastAttackerId
-                    && parentEntityId == lastParentId) {
+        private record InvocationKey(int parentEntityId, int attackerEntityId, long sourceToken) {}
+
+        private final LinkedHashMap<Long, Set<InvocationKey>> byTick = new LinkedHashMap<>();
+
+        public synchronized boolean tryAccept(long tick, int parentEntityId, int attackerEntityId, long sourceToken) {
+            Set<InvocationKey> seen = byTick.get(tick);
+            if (seen == null) {
+                seen = new HashSet<>();
+                byTick.put(tick, seen);
+                while (byTick.size() > MAX_TRACKED_TICKS) {
+                    var it = byTick.entrySet().iterator();
+                    it.next();
+                    it.remove();
+                }
+            }
+            InvocationKey key = new InvocationKey(parentEntityId, attackerEntityId, sourceToken);
+            if (seen.contains(key)) {
                 return false;
             }
-            lastAcceptedTick = tick;
-            lastAttackerId = attackerEntityId;
-            lastParentId = parentEntityId;
+            if (seen.size() >= MAX_KEYS_PER_TICK) {
+                // Bounded safety fallback: reject unexpected burst overflow rather than leak memory.
+                return false;
+            }
+            seen.add(key);
             return true;
         }
 
         public synchronized void reset() {
-            lastAcceptedTick = Long.MIN_VALUE;
-            lastAttackerId = Integer.MIN_VALUE;
-            lastParentId = Integer.MIN_VALUE;
+            byTick.clear();
         }
     }
 }

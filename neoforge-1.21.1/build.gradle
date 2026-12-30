@@ -164,6 +164,7 @@ sourceSets {
             include 'dev/nire9734/epicfightposture/AutomaticPatchSafetyTest.java'
             include 'dev/nire9734/epicfightposture/MultipartParentPolicyTest.java'
             include 'dev/nire9734/epicfightposture/compat/profile/BodyProfileContractsTest.java'
+            include 'dev/nire9734/epicfightposture/compat/profile/BodyProfilePipelineTest.java'
             include 'dev/nire9734/epicfightposture/PatchInitializationTest.java'
             include 'dev/nire9734/epicfightposture/AutomaticPatchPreparationPolicyTest.java'
             include 'dev/nire9734/epicfightposture/PostureDeathSafetyTest.java'
