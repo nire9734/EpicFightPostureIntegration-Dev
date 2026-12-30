@@ -1,6 +1,6 @@
 # 現行開発方針・工程
 
-[現行仕様の目次](ARCHITECTURE.md) ｜ [開発状況](../../../HANDOFF.md)
+[現行仕様の目次](ARCHITECTURE.md) ｜ [開発状況](../HANDOFF.md)
 
 確認基準: 旧 `base-3.4.1` の固定実装 / [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/commit/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60)。現行コードを要約。リンク先は固定ソースであり変更時は最新版を確認する。
 
@@ -25,18 +25,18 @@
 
 ### 目標
 - モデルの実装方式（ModelPart・GeckoLib・Lionfish）ごとの取得と、身体の型（人型・蜘蛛型等）ごとの認識/骨格/メッシュ変換を分離する。取得は共通形式とし、身体型の追加時に既存の型固有処理を作り直さない設計にする。既存クラス情報は根拠・互換経路に利用可だが、新規型の認識をモデルライブラリやEntity継承だけに依存させない。
-- 3.4.1のSourceRigSnapshot、取得adapter、人型解析・骨格・Weight・描画資産を優先して再利用する。旧4.0.0のModelSnapshot/SnapshotCapture、ModelPart/Lionfish adapter、GeckoBindPoseCore、身体領域・分岐解析、fingerprint、実入力テストを [RESEARCH_INDEX](../RESEARCH_INDEX.md) に沿って必要な部分だけ採用・適応する。二重の本番取得基盤や全面汎用rig/retarget/選択基盤を無条件に導入しない。
+- 3.4.1のSourceRigSnapshot、取得adapter、人型解析・骨格・Weight・描画資産を優先して再利用する。旧4.0.0のModelSnapshot/SnapshotCapture、ModelPart/Lionfish adapter、GeckoBindPoseCore、身体領域・分岐解析、fingerprint、実入力テストを [RESEARCH](RESEARCH.md) に沿って必要な部分だけ採用・適応する。二重の本番取得基盤や全面汎用rig/retarget/選択基盤を無条件に導入しない。
 - ModelPartは既存の公開root/部位取得を優先し、必要なら安全な限定的探索を追加する。任意クラスの無制限reflection、状態不明の姿勢・独自描画変換の推測は避ける。取得不能/曖昧は理由を記録し保留する。
 - 人型と既存バニラ蜘蛛の処理を独立した身体型契約に接続する（人型/拡張人型は同一の身体型として扱えるが、互換登録・既存設定等の差異は保護）。新規蜘蛛型の実装は後続SPIDER。Born in Chaosの蜘蛛は形態差が大きいため後続の候補に留める。
-- 具体的な到達目標は Cataclysm の Netherite Monstrosity（ModelPart系）への安全な人型自動互換。既に拡張人型としてRenderer準備とtype登録は成功しているため、主な障害は個体Patch生成時の STRUCTURAL_MULTIPART。身体型認識とは独立して、[MULTIPART](../MULTIPART.md) の観測と既存戦闘保護を利用する。Mob ID固定許可や一律拒否解除は不可。
+- 具体的な到達目標は Cataclysm の Netherite Monstrosity（ModelPart系）への安全な人型自動互換。既に拡張人型としてRenderer準備とtype登録は成功しているため、主な障害は個体Patch生成時の STRUCTURAL_MULTIPART。身体型認識とは独立して、[MULTIPART](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/MULTIPART.md) の観測と既存戦闘保護を利用する。Mob ID固定許可や一律拒否解除は不可。
 
 ### 完了判断・安全境界
 - 共通取得と身体型分離が実装され、既存のModelPart/GeckoLib/Lionfish人型およびバニラ蜘蛛の対応を退行させない。未知・競合・非対象構造は無理に採用しない。外部Patch・専用経路、設定、reload/世代、権限付き探索報告、専用サーバーとの互換を維持する。
-- Netherite Monstrosityは親子の所有/初期化・Part同期、動作中の当たり判定追従、頭部経由のダメージ転送/倍率・重複防止、終了・異常時の復帰を検証する。非Living/子PartへのPatch禁止と外部所有保護を維持。親の安全な候補経路を限定実機で実証し、危険な未確認ケースは保留。汎用許可の有効化は証拠提示後に別承認。
+- Netherite Monstrosityは親子の所有/初期化・Part同期、動作中の当たり判定追従、頭部経由のダメージ転送/倍率・重複防止、終了・異常時の復帰を検証する。非Living/子PartへのPatch禁止と外部所有保護を維持。親の安全な候補経路を限定実機で実証し、危険な未確認ケースは保留。Partの有限AABB・世代/増減と両側の同一性、元Part更新の責務、追従の時刻/誤差上限、リロード/死亡/追跡状態も確認する。汎用許可の有効化は証拠提示後に別承認。
 - ガードブレイク・通常処刑・背後暗殺の適格性と実発動/描画/同期は独立して検証する。新規人型では3動作の成立を目標にし、不足は未対応として明示する。既存蜘蛛の暗殺非対応など従来の例外は変更しない。単にバーが表示される、プレビューで動く、型登録できることを本番成功としない。
-- 既存のPosture・EF/CE連携、AI/攻撃抑制、ダメージ、位置/イベント、復帰、隔離プレビュー/Replay基盤を原則維持する。Forge/NeoForgeの関連回帰・固定HEADのFULL CI、必要な実Client/Server検証をAGENTS/VALIDATIONに従い実施し、未確認を明記。必要なJARや環境が不足する場合は名称/版/用途を特定してユーザーに確認する。
+- 既存のPosture・EF/CE連携、AI/攻撃抑制、ダメージ、位置/イベント、復帰、隔離プレビュー/Replay基盤を原則維持する。Forge/NeoForgeの関連回帰・固定HEADのFULL CI、必要な実Client/Server検証をAGENTS/[DEVELOPMENT](DEVELOPMENT.md)に従い実施し、未確認を明記。必要なJARや環境が不足する場合は名称/版/用途を特定してユーザーに確認する。
 - 承認済みの範囲内で工程を任意に組み、実装・試験・局所修正を進める。完了または具体的な阻害要因まで継続する。重要な安全条件変更、対象外機能の拡大、一般の本番許可、main統合・公開は別承認。仕様に変化があった場合だけ関連文書を更新し、HANDOFFに固定SHA・証拠・残課題を記録する。
 
-MULTIPARTは身体型認識・変形と独立した安全課題。すべてのMultipart Mobを無条件に認定する目標ではない。実際の承認範囲・次の作業は [HANDOFF](../../../HANDOFF.md) を正とする。
+MULTIPARTは身体型認識・変形と独立した安全課題。すべてのMultipart Mobを無条件に認定する目標ではない。実際の承認範囲・次の作業は [HANDOFF](../HANDOFF.md) を正とする。
 
-[4.0.0の旧工程](../ROADMAP.md) は保全するが、旧13/41を現行の進捗率として利用しない。
+[4.0.0の旧工程](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/ROADMAP.md) は保全するが、旧13/41を現行の進捗率として利用しない。
