@@ -355,7 +355,9 @@ public abstract class ExecutionRangeMixin {
             GolemExecutionDiagnostics.placement(executor, target, "VICTIM_REJECTED", type);
             return null;
         }
-        if (!ExecutionRange.usesGenericPlacement(executor, target, type)) {
+        boolean generic = ExecutionRange.usesGenericPlacement(executor, target, type)
+                || ExecutionRange.usesDiagnosticMultipartPlacement(executor, target, type);
+        if (!generic) {
             var transform = original.call(level, executor, target, offset);
             GolemExecutionDiagnostics.placement(executor, target,
                     transform == null ? "CE_POSITION_NULL" : "POSITION_OK", type);

@@ -169,6 +169,27 @@ public final class ExecutionRange {
         }
     }
 
+    /**
+     * Diagnostic-only opt-in surface placement for multipart targets that have
+     * no custom CE execution anchor and use a built-in CE execution type.
+     * Production default ({@link MultipartParentPolicy#DIAGNOSTIC_ALLOW_PROPERTY} unset)
+     * is strictly unchanged. Terrain checks, entity collision checks (including
+     * the target's own collision box), and travel bounds remain fully enforced.
+     */
+    public static boolean usesDiagnosticMultipartPlacement(LivingEntity executor, LivingEntity target,
+                                                           ExecutionTypeManager.Type type) {
+        try {
+            return MultipartParentPolicy.isDiagnosticOptInEnabled()
+                    && target != null
+                    && target.isMultipartEntity()
+                    && usesMobRearGeometry(executor, target)
+                    && customExecutionPosition(executor, target) == null
+                    && isBuiltInExecutionType(type);
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
+    }
+
     /** Identity, not a reused animation or a matching set of fields, defines a CE built-in type. */
     public static boolean isBuiltInExecutionType(ExecutionTypeManager.Type type) {
         if (type == null) return false;

@@ -1,7 +1,9 @@
 package dev.nire9734.epicfightposture.base;
 
 import com.google.gson.GsonBuilder;
+import dev.nire9734.epicfightposture.ExecutionRange;
 import dev.nire9734.epicfightposture.ExecutionVictimProtection;
+import dev.nire9734.epicfightposture.MultipartJointBinder;
 import dev.nire9734.epicfightposture.PostureManager;
 import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
 import dev.nire9734.epicfightposture.client.ClientPostureStore;
@@ -191,6 +193,43 @@ public final class MultipartCombatProbe {
         }
     }
 
+    private static List<MultipartJointBinder.JointPose> snapshotJoints(Armature arm, Pose pose) {
+        OpenMatrix4f[] models = arm.getPoseAsTransformMatrix(pose, false);
+        List<MultipartJointBinder.JointPose> out = new ArrayList<>();
+        collectJoints(arm.rootJoint, models, out);
+        return out;
+    }
+
+    private static void collectJoints(Joint j, OpenMatrix4f[] models, List<MultipartJointBinder.JointPose> out) {
+        OpenMatrix4f m = models[j.getId()];
+        double[] rot = {
+                m.m00, m.m10, m.m20,
+                m.m01, m.m11, m.m21,
+                m.m02, m.m12, m.m22
+        };
+        out.add(new MultipartJointBinder.JointPose(j.getId(), new MultipartJointBinder.Vec3(m.m30, m.m31, m.m32), rot));
+        for (Joint child : j.getSubJoints()) collectJoints(child, models, out);
+    }
+
+    private static List<MultipartJointBinder.PartSample> snapshotParts(LivingEntity living) {
+        PartEntity<?>[] parts = living.getParts();
+        if (parts == null || parts.length == 0) return List.of();
+        List<MultipartJointBinder.PartSample> out = new ArrayList<>(parts.length);
+        for (PartEntity<?> p : parts) {
+            if (p == null) continue;
+            var box = p.getBoundingBox();
+            var c = box.getCenter();
+            out.add(new MultipartJointBinder.PartSample(
+                    p.getId(),
+                    new MultipartJointBinder.Vec3(c.x, c.y, c.z),
+                    0.5 * box.getXsize(),
+                    0.5 * box.getYsize(),
+                    0.5 * box.getZsize()
+            ));
+        }
+        return out;
+    }
+
     private static void samplePose(String label, String side, LivingEntity living, LivingEntityPatch<?> patch) {
         if (patch == null || patch.getArmature() == null) return;
         PartEntity<?>[] parts = living.getParts();
@@ -288,6 +327,9 @@ public final class MultipartCombatProbe {
         int execWaitTicks;
         boolean execStarted;
         boolean execProtSeen;
+        int naturalHitCount;
+        boolean naturalBreakAchieved;
+        MultipartJointBinder.BindingResult binderResult;
 
         State(ServerPlayer player, Mob mob) {
             this.player = player;
@@ -322,6 +364,23 @@ public final class MultipartCombatProbe {
                 if (s.phaseTicks >= 5) {
                     samplePose("BIND", "SERVER", mob, patch);
                     samplePose("IDLE", "SERVER", mob, patch);
+                    if (patch != null && patch.getArmature() != null) {
+                        var bindJoints = snapshotJoints(patch.getArmature(), new Pose());
+                        var bindParts = snapshotParts(mob);
+                        var entityVec = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
+                        var boundOpt = MultipartJointBinder.bind(mob.getBbHeight(), entityVec, mob.yBodyRot, bindParts, bindJoints);
+                        if (boundOpt.isPresent()) {
+                            s.binderResult = boundOpt.get();
+                            var summary = new ArrayList<String>();
+                            s.binderResult.bindings().forEach((pid, b) -> {
+                                Joint j = patch.getArmature().searchJointById(b.jointId());
+                                summary.add("part#" + pid + "->joint#" + b.jointId() + "(" + (j == null ? "?" : j.getName()) + ") d=" + round(b.bindDistance()));
+                            });
+                            REPORT.put("binderMatches", summary);
+                            REPORT.put("binderUnmappedCount", s.binderResult.unmappedPartIds().size());
+                            note("BINDER matched=" + summary + " unmapped=" + s.binderResult.unmappedPartIds().size());
+                        }
+                    }
                     pendingClientCheckLabel = "IDLE";
                     requestClientCheck = true;
                     s.hpBeforePart = mob.getHealth();
@@ -404,18 +463,51 @@ public final class MultipartCombatProbe {
                     REPORT.put("tryAssassinate", tryAssass);
                     note("ASSASSINATION boss check (EF mode): canAssassinate=" + canAssass + " tryAssassinate=" + tryAssass);
 
-                    // Move player in front of mob and trigger real Guard Break via command helper
+                    // Move player in front of mob and attempt NATURAL posture depletion via real player hits
+                    // (uses mob.hurt with playerAttack + keeps HP above half so the boss survives until break).
                     player.teleportTo(mob.getX(), mob.getY(), mob.getZ() - 2.5);
                     player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, mob.getBoundingBox().getCenter());
+                    s.naturalHitCount = 0;
+                    s.naturalBreakAchieved = false;
+                    serverPhase = "NATURAL_BREAK_ATTEMPT";
+                    s.phaseTicks = 0;
+                }
+            }
+            case "NATURAL_BREAK_ATTEMPT" -> {
+                var psNow = PostureManager.syncState(mob, true);
+                if (psNow != null && psNow.broken()) {
+                    s.naturalBreakAchieved = true;
+                    REPORT.put("naturalBreakAchieved", true);
+                    REPORT.put("naturalBreakHits", s.naturalHitCount);
+                    note("NATURAL_BREAK achieved after " + s.naturalHitCount + " real player hits!");
+                    serverPhase = "WAIT_BREAK";
+                    s.phaseTicks = 0;
+                } else if (s.phaseTicks % 2 == 1 && s.naturalHitCount < 100) {
+                    if (mob.getHealth() < 300.0f) mob.setHealth(mob.getMaxHealth());
+                    mob.invulnerableTime = 0;
+                    // Use real EpicFightDamageSource-compatible vanilla playerAttack hit at Cataclysm damageCap.
+                    var parts = mob.getParts();
+                    if (parts != null && parts.length > 0 && parts[0] != null) {
+                        parts[0].hurt(level.damageSources().playerAttack(player), 25.0f);
+                    } else {
+                        mob.hurt(level.damageSources().playerAttack(player), 25.0f);
+                    }
+                    s.naturalHitCount++;
+                } else if (s.naturalHitCount >= 100 || s.phaseTicks > 240) {
+                    float cur = psNow == null ? -1f : psNow.current();
+                    float max = psNow == null ? -1f : psNow.max();
+                    REPORT.put("naturalBreakAchieved", false);
+                    REPORT.put("naturalBreakHits", s.naturalHitCount);
+                    REPORT.put("naturalBreakRemainingPosture", cur + "/" + max);
+                    note("NATURAL_BREAK not reached in " + s.naturalHitCount + " hits (remaining=" + cur + "/" + max + "); falling back to debugBreak");
                     try {
                         var m = PostureManager.class.getDeclaredMethod("debugBreak", LivingEntity.class);
                         m.setAccessible(true);
                         Object res = m.invoke(null, mob);
                         REPORT.put("debugBreakResult", String.valueOf(res));
-                        note("GUARD_BREAK triggered: " + res);
+                        note("GUARD_BREAK fallback triggered: " + res);
                     } catch (Throwable t) {
                         REPORT.put("debugBreakError", t.toString());
-                        note("GUARD_BREAK error: " + t);
                     }
                     serverPhase = "WAIT_BREAK";
                     s.phaseTicks = 0;
@@ -434,11 +526,28 @@ public final class MultipartCombatProbe {
                 }
                 if (s.phaseTicks == 25) {
                     samplePose("GUARD_BREAK_25", "SERVER", mob, patch);
+                    if (s.binderResult != null && patch != null && patch.getArmature() != null) {
+                        var animJoints = snapshotJoints(patch.getArmature(), patch.getAnimator().getPose(0));
+                        var curParts = snapshotParts(mob);
+                        var entityVec = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
+                        var followOpt = MultipartJointBinder.computeFollowTargets(
+                                s.binderResult, curParts, animJoints, entityVec, mob.yBodyRot, 16.0);
+                        if (followOpt.isPresent()) {
+                            var targets = followOpt.get();
+                            for (var t : targets) {
+                                note(String.format("BINDER_FOLLOW GUARD_BREAK_25 part#%d->joint#%d target=(%.2f,%.2f,%.2f)",
+                                        t.partEntityId(), t.jointId(), t.worldCenter().x(), t.worldCenter().y(), t.worldCenter().z()));
+                            }
+                            REPORT.put("binderFollowGuardBreak25Count", targets.size());
+                        } else {
+                            REPORT.put("binderFollowGuardBreak25Count", -1);
+                        }
+                    }
                     // Attempt real CE execution from directly in front of mob's current position!
                     double rad = Math.toRadians(mob.yBodyRot);
                     double fx = -Math.sin(rad);
                     double fz = Math.cos(rad);
-                    player.teleportTo(mob.getX() + fx * 2.5, mob.getY(), mob.getZ() + fz * 2.5);
+                    player.teleportTo(mob.getX() + fx * 3.0, mob.getY(), mob.getZ() + fz * 3.0);
                     player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, mob.getBoundingBox().getCenter());
                     if (pPatch instanceof yesman.epicfight.world.capabilities.entitypatch.player.ServerPlayerPatch spp) {
                         spp.toEpicFightMode(true);
@@ -456,27 +565,38 @@ public final class MultipartCombatProbe {
                     boolean canExec = pPatch != null && patch != null && ExecutionHandler.canExecute(player, pPatch, mob, patch);
                     boolean playerReady = pPatch != null && (pPatch.getEntityState().canUseSkill() || pPatch.getEntityState().canBasicAttack());
                     var execType = (pPatch != null && patch != null) ? ExecutionHandler.getExecutionType(pPatch, patch) : null;
-                    var execTransform = execType == null ? null : ExecutionHandler.calculateExecutionPosition(level, player, mob, execType.offset());
+                    var rawOffset = execType == null ? null : execType.offset();
+                    var adjOffset = rawOffset == null ? null : ExecutionRange.executionOffset(mob, rawOffset);
+                    boolean diagPlacement = execType != null && ExecutionRange.usesDiagnosticMultipartPlacement(player, mob, execType);
+                    var rawTransform = execType == null ? null : ExecutionHandler.calculateExecutionPosition(level, player, mob, rawOffset);
+                    var adjTransform = execType == null ? null : ExecutionHandler.calculateExecutionPosition(level, player, mob, adjOffset);
+                    boolean adjAllowed = adjTransform != null && ExecutionRange.executionDestinationAllowed(player, adjTransform.position());
                     note("EXEC_PRECOND lookedAt=" + (lookedAt == null ? "null" : lookedAt.getClass().getSimpleName() + "#" + lookedAt.getId())
                             + " anim=" + animName + " isTargetGB=" + isGb + " inRange=" + inRange
                             + " playerReady=" + playerReady + " supported=" + supported + " canExec=" + canExec
-                            + " execTransform=" + (execTransform != null) + " dist=" + round(player.distanceTo(mob)));
-                    REPORT.put("execPrecond", Map.of(
-                            "lookedAt", lookedAt == null ? "null" : lookedAt.getClass().getSimpleName(),
-                            "anim", animName,
-                            "isTargetGuardBreak", isGb,
-                            "inRange", inRange,
-                            "playerReady", playerReady,
-                            "supported", supported,
-                            "canExec", canExec,
-                            "execTransformNonNull", execTransform != null
-                    ));
+                            + " diagPlacement=" + diagPlacement + " rawOffset=" + rawOffset + " adjOffset=" + adjOffset
+                            + " rawTransform=" + (rawTransform != null) + " adjTransform=" + (adjTransform != null)
+                            + " adjAllowed=" + adjAllowed + " bbWidth=" + round(mob.getBbWidth()));
+                    Map<String, Object> precond = new LinkedHashMap<>();
+                    precond.put("lookedAt", lookedAt == null ? "null" : lookedAt.getClass().getSimpleName());
+                    precond.put("anim", animName);
+                    precond.put("isTargetGuardBreak", isGb);
+                    precond.put("inRange", inRange);
+                    precond.put("playerReady", playerReady);
+                    precond.put("supported", supported);
+                    precond.put("canExec", canExec);
+                    precond.put("diagPlacement", diagPlacement);
+                    precond.put("rawTransformNonNull", rawTransform != null);
+                    precond.put("adjTransformNonNull", adjTransform != null);
+                    precond.put("adjDestinationAllowed", adjAllowed);
+                    precond.put("bbWidth", round(mob.getBbWidth()));
+                    REPORT.put("execPrecond", precond);
                     boolean started = ExecutionHandler.tryExecute(player);
                     s.execStarted = started;
                     REPORT.put("execTargetSupported", supported);
                     REPORT.put("canExecute", canExec);
                     REPORT.put("tryExecuteStarted", started);
-                    note("EXECUTION attempt (EF mode): supported=" + supported + " canExecute=" + canExec + " started=" + started);
+                    note("EXECUTION attempt (EF mode + diag placement): supported=" + supported + " canExecute=" + canExec + " started=" + started);
                     serverPhase = started ? "WAIT_EXEC_END" : "DEATH_CLEANUP";
                     s.phaseTicks = 0;
                 }

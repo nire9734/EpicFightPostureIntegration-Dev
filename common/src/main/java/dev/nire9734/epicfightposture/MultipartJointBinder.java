@@ -1,0 +1,263 @@
+package dev.nire9734.epicfightposture;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Pure, loader-independent, Mob-agnostic geometry binder mapping multipart child
+ * {@code PartEntity} hitboxes to fitted skeleton joints by bind-pose proximity
+ * and unambiguity.
+ *
+ * <p>Design invariants:
+ * <ul>
+ *   <li>Zero Mob IDs, part names, fixed multipliers, or hardcoded fallback joints.</li>
+ *   <li>Ambiguous or distant parts remain {@code unmapped} under native mod control
+ *       (never force-assigned to {@code Head} or any default joint).</li>
+ *   <li>Static bind-time relative offsets and joint rotations are preserved using
+ *       full rigid-frame transforms ({@code p_anim = j_anim + R_anim * offset_bind}).</li>
+ *   <li>Any part topology change (spawn/despawn/regeneration) or non-finite /
+ *       out-of-range result invalidates follow and falls back immediately to
+ *       native part positioning.</li>
+ *   <li>Never reads or alters damage forwarding, multipliers, invulnerability,
+ *       or AI logic.</li>
+ * </ul>
+ */
+public final class MultipartJointBinder {
+    private static final double[] IDENTITY_3X3 = {
+            1.0, 0.0, 0.0,
+            0.0, 1.0, 0.0,
+            0.0, 0.0, 1.0
+    };
+
+    private MultipartJointBinder() {}
+
+    public record Vec3(double x, double y, double z) {
+        public boolean isFinite() {
+            return Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z);
+        }
+
+        public double distanceTo(Vec3 other) {
+            double dx = x - other.x, dy = y - other.y, dz = z - other.z;
+            return Math.sqrt(dx * dx + dy * dy + dz * dz);
+        }
+
+        public Vec3 add(Vec3 o) { return new Vec3(x + o.x, y + o.y, z + o.z); }
+        public Vec3 sub(Vec3 o) { return new Vec3(x - o.x, y - o.y, z - o.z); }
+
+        public Vec3 rotateY(double radians) {
+            double c = Math.cos(radians), s = Math.sin(radians);
+            return new Vec3(x * c + z * s, y, -x * s + z * c);
+        }
+    }
+
+    public record JointPose(int jointId, Vec3 localPos, double[] rot3x3) {
+        public JointPose {
+            rot3x3 = rot3x3 == null ? IDENTITY_3X3 : rot3x3.clone();
+            if (rot3x3.length != 9) {
+                throw new IllegalArgumentException("rot3x3 must have length 9");
+            }
+        }
+
+        public static JointPose at(int jointId, double x, double y, double z) {
+            return new JointPose(jointId, new Vec3(x, y, z), IDENTITY_3X3);
+        }
+
+        public boolean isFinite() {
+            if (localPos == null || !localPos.isFinite()) return false;
+            for (double v : rot3x3) {
+                if (!Double.isFinite(v)) return false;
+            }
+            return true;
+        }
+
+        Vec3 mul(Vec3 v) {
+            return new Vec3(
+                    rot3x3[0] * v.x + rot3x3[1] * v.y + rot3x3[2] * v.z,
+                    rot3x3[3] * v.x + rot3x3[4] * v.y + rot3x3[5] * v.z,
+                    rot3x3[6] * v.x + rot3x3[7] * v.y + rot3x3[8] * v.z
+            );
+        }
+
+        Vec3 mulTranspose(Vec3 v) {
+            return new Vec3(
+                    rot3x3[0] * v.x + rot3x3[3] * v.y + rot3x3[6] * v.z,
+                    rot3x3[1] * v.x + rot3x3[4] * v.y + rot3x3[7] * v.z,
+                    rot3x3[2] * v.x + rot3x3[5] * v.y + rot3x3[8] * v.z
+            );
+        }
+    }
+
+    public record PartSample(int partEntityId, Vec3 worldCenter, double halfX, double halfY, double halfZ) {
+        public boolean isValid() {
+            return worldCenter != null && worldCenter.isFinite()
+                    && Double.isFinite(halfX) && halfX >= 0.0
+                    && Double.isFinite(halfY) && halfY >= 0.0
+                    && Double.isFinite(halfZ) && halfZ >= 0.0;
+        }
+
+        public double halfDiagonal() {
+            return Math.sqrt(halfX * halfX + halfY * halfY + halfZ * halfZ);
+        }
+    }
+
+    public record Binding(int partEntityId, int jointId, Vec3 bindJointLocalOffset, double bindDistance) {}
+
+    public record BindingResult(
+            Map<Integer, Binding> bindings,
+            Set<Integer> unmappedPartIds,
+            List<Integer> topologyKey
+    ) {
+        public BindingResult {
+            bindings = Collections.unmodifiableMap(new LinkedHashMap<>(bindings));
+            unmappedPartIds = Collections.unmodifiableSet(new LinkedHashSet<>(unmappedPartIds));
+            topologyKey = List.copyOf(topologyKey);
+        }
+    }
+
+    public record FollowTarget(int partEntityId, int jointId, Vec3 worldCenter) {}
+
+    /**
+     * Converts a world-space offset relative to an entity into model/local space
+     * using Minecraft's entity body yaw convention ({@code 180 - yBodyRot}).
+     */
+    public static Vec3 worldToLocal(Vec3 worldCenter, Vec3 entityPos, double bodyYawDeg) {
+        return worldCenter.sub(entityPos).rotateY(-Math.toRadians(180.0 - bodyYawDeg));
+    }
+
+    /** Inverse of {@link #worldToLocal}. */
+    public static Vec3 localToWorld(Vec3 localPos, Vec3 entityPos, double bodyYawDeg) {
+        return localPos.rotateY(Math.toRadians(180.0 - bodyYawDeg)).add(entityPos);
+    }
+
+    /**
+     * Computes unambiguous bind-pose part-to-joint bindings purely from geometry.
+     * Distant or ambiguous parts are left in {@link BindingResult#unmappedPartIds()}.
+     */
+    public static Optional<BindingResult> bind(
+            double entityHeight,
+            Vec3 entityPos,
+            double bodyYawDeg,
+            List<PartSample> parts,
+            List<JointPose> bindJoints
+    ) {
+        if (!Double.isFinite(entityHeight) || entityHeight <= 0.0
+                || entityPos == null || !entityPos.isFinite()
+                || !Double.isFinite(bodyYawDeg)
+                || parts == null || parts.isEmpty()
+                || bindJoints == null || bindJoints.isEmpty()) {
+            return Optional.empty();
+        }
+        Set<Integer> seenJoints = new HashSet<>();
+        for (JointPose j : bindJoints) {
+            if (j == null || !j.isFinite() || !seenJoints.add(j.jointId())) {
+                return Optional.empty();
+            }
+        }
+
+        List<Integer> topology = new ArrayList<>(parts.size());
+        Set<Integer> seenParts = new HashSet<>();
+        Map<Integer, Binding> bindings = new LinkedHashMap<>();
+        Set<Integer> unmapped = new LinkedHashSet<>();
+
+        double baseReach = Math.max(0.5, entityHeight * 0.35);
+        double minMargin = Math.max(0.08, entityHeight * 0.04);
+
+        for (PartSample part : parts) {
+            if (part == null || !part.isValid() || !seenParts.add(part.partEntityId())) {
+                return Optional.empty();
+            }
+            topology.add(part.partEntityId());
+            Vec3 localCenter = worldToLocal(part.worldCenter(), entityPos, bodyYawDeg);
+            double maxAllowed = baseReach + part.halfDiagonal();
+
+            JointPose best = null;
+            double bestDist = Double.POSITIVE_INFINITY;
+            double secondDist = Double.POSITIVE_INFINITY;
+
+            for (JointPose joint : bindJoints) {
+                double d = localCenter.distanceTo(joint.localPos());
+                if (d < bestDist) {
+                    secondDist = bestDist;
+                    bestDist = d;
+                    best = joint;
+                } else if (d < secondDist) {
+                    secondDist = d;
+                }
+            }
+
+            boolean tooFar = best == null || bestDist > maxAllowed;
+            boolean ambiguous = bindJoints.size() > 1 && (secondDist - bestDist) < minMargin;
+            if (tooFar || ambiguous) {
+                unmapped.add(part.partEntityId());
+            } else {
+                Vec3 localOffset = best.mulTranspose(localCenter.sub(best.localPos()));
+                bindings.put(part.partEntityId(), new Binding(part.partEntityId(), best.jointId(), localOffset, bestDist));
+            }
+        }
+        Collections.sort(topology);
+        return Optional.of(new BindingResult(bindings, unmapped, topology));
+    }
+
+    /**
+     * Evaluates updated world centers for all unambiguously bound parts during a
+     * special animation frame. Returns {@link Optional#empty()} (signalling
+     * immediate fallback to native mod positioning) if topology changed, a joint
+     * disappeared, or any transformed coordinate is non-finite / out of range.
+     */
+    public static Optional<List<FollowTarget>> computeFollowTargets(
+            BindingResult binding,
+            List<PartSample> currentParts,
+            List<JointPose> animatedJoints,
+            Vec3 entityPos,
+            double bodyYawDeg,
+            double maxRelativeOffset
+    ) {
+        if (binding == null || currentParts == null || animatedJoints == null
+                || entityPos == null || !entityPos.isFinite()
+                || !Double.isFinite(bodyYawDeg)
+                || !Double.isFinite(maxRelativeOffset) || maxRelativeOffset <= 0.0) {
+            return Optional.empty();
+        }
+        List<Integer> currentTopology = new ArrayList<>(currentParts.size());
+        Set<Integer> seen = new HashSet<>();
+        for (PartSample part : currentParts) {
+            if (part == null || !part.isValid() || !seen.add(part.partEntityId())) {
+                return Optional.empty();
+            }
+            currentTopology.add(part.partEntityId());
+        }
+        Collections.sort(currentTopology);
+        if (!currentTopology.equals(binding.topologyKey())) {
+            return Optional.empty();
+        }
+
+        Map<Integer, JointPose> byId = new HashMap<>(animatedJoints.size() * 2);
+        for (JointPose j : animatedJoints) {
+            if (j == null || !j.isFinite()) return Optional.empty();
+            byId.put(j.jointId(), j);
+        }
+
+        List<FollowTarget> out = new ArrayList<>(binding.bindings().size());
+        for (Binding b : binding.bindings().values()) {
+            JointPose anim = byId.get(b.jointId());
+            if (anim == null) {
+                return Optional.empty();
+            }
+            Vec3 animLocal = anim.localPos().add(anim.mul(b.bindJointLocalOffset()));
+            Vec3 worldCenter = localToWorld(animLocal, entityPos, bodyYawDeg);
+            if (!worldCenter.isFinite() || worldCenter.distanceTo(entityPos) > maxRelativeOffset) {
+                return Optional.empty();
+            }
+            out.add(new FollowTarget(b.partEntityId(), b.jointId(), worldCenter));
+        }
+        return Optional.of(Collections.unmodifiableList(out));
+    }
+}
