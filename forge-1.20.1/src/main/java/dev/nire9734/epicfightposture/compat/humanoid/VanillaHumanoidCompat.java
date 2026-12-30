@@ -255,6 +255,7 @@ public final class VanillaHumanoidCompat {
                     boolean combatDeferred = server != null && registeredByEfpi.containsKey(id)
                             && hasActiveCombatEntity(server, type);
                     armatureState.recordRejectedInvalid(id, combatDeferred, dimErr);
+                    broadcastUpsert(server, id);
                     return false;
                 }
                 String currentHash = runtimeArmatureHashes.get(id);
@@ -267,6 +268,7 @@ public final class VanillaHumanoidCompat {
                         && hasActiveCombatEntity(server, type)) {
                     // M-24: record explicitly as DEFERRED_IN_COMBAT (never as applied success!).
                     armatureState.recordDeferred(id, requestedHash, "active_combat_new_or_updated");
+                    broadcastUpsert(server, id);
                     if (PatchAdmissionDiagnostics.first("forge-armature-defer " + id + " " + requestedHash)) {
                         LOGGER.info("EFPI deferred synced armature update for {} (requestedHash={} appliedHash={}) while entity is in active combat",
                                 id, requestedHash, armatureState.appliedHash(id));
@@ -280,6 +282,7 @@ public final class VanillaHumanoidCompat {
                         boolean combatDeferred = server != null && registeredByEfpi.containsKey(id)
                                 && hasActiveCombatEntity(server, type);
                         armatureState.recordRejectedInvalid(id, combatDeferred, built.error());
+                        broadcastUpsert(server, id);
                         return false;
                     }
                     armatureOverride = built.accessor();
@@ -291,6 +294,7 @@ public final class VanillaHumanoidCompat {
                         && hasActiveCombatEntity(server, type);
                 if (combatDeferred) {
                     armatureState.recordWithheldConflict(id, true, "op_skeleton_conflict_or_missing");
+                    broadcastUpsert(server, id);
                     if (PatchAdmissionDiagnostics.first("forge-armature-conflict " + id)) {
                         LOGGER.warn("EFPI withheld custom armature for {} due to conflicting or missing synced skeletons (deferred=true)", id);
                     }
@@ -299,6 +303,7 @@ public final class VanillaHumanoidCompat {
             } else if (server != null && runtimeArmatures.containsKey(id) && hasActiveCombatEntity(server, type)) {
                 // M-25: revert-to-canonical after revoke deferred while in combat; follow paused.
                 armatureState.recordDeferred(id, "canonical", "revoke_or_clear_deferred");
+                broadcastUpsert(server, id);
                 return false;
             }
         }
@@ -308,10 +313,17 @@ public final class VanillaHumanoidCompat {
             if (armatureOverride != null && appliedPositions != null) {
                 String targetHash = appliedPositions.canonicalHash();
                 String prev = runtimeArmatureHashes.put(id, targetHash);
+                var prevEntry = armatureState.entry(id);
                 armatureState.recordApplied(id, requestedHash, appliedPositions);
+                String contractHash = SyncedArmatureValidator.contractOf(armatureOverride.get()).contractHash();
+                armatureState.recordContractHash(id, contractHash);
+                if (prevEntry == null || prevEntry.status() != SyncedArmatureState.Status.APPLIED
+                        || !targetHash.equals(prev)) {
+                    broadcastUpsert(server, id);
+                }
                 if (!targetHash.equals(prev)) {
-                    LOGGER.info("EFPI synced armature applied side=SERVER id={} hash={} gen={} joints={}",
-                            id, targetHash, armatureState.generation(id), HumanoidJointPositions.JOINT_COUNT);
+                    LOGGER.info("EFPI synced armature applied side=SERVER id={} hash={} contract={} gen={} joints={}",
+                            id, targetHash, contractHash, armatureState.generation(id), HumanoidJointPositions.JOINT_COUNT);
                 }
             } else {
                 runtimeArmatureHashes.remove(id);
@@ -319,11 +331,15 @@ public final class VanillaHumanoidCompat {
                     // Self-audit fix #3: update state ONLY after revert actually succeeded.
                     if (RendererDiscoveryStore.skeletonConflicts().contains(id)) {
                         armatureState.recordWithheldConflict(id, false, "op_skeleton_conflict_or_missing");
+                        broadcastUpsert(server, id);
                         if (PatchAdmissionDiagnostics.first("forge-armature-conflict " + id)) {
                             LOGGER.warn("EFPI withheld custom armature for {} due to conflicting or missing synced skeletons (deferred=false)", id);
                         }
                     } else {
                         armatureState.recordApplied(id, "canonical", null);
+                        armatureState.recordContractHash(id,
+                                SyncedArmatureValidator.contractOf(Armatures.BIPED.get()).contractHash());
+                        broadcastUpsert(server, id);
                     }
                 }
             }
@@ -368,10 +384,12 @@ public final class VanillaHumanoidCompat {
             runtimeArmatures.remove(id);
             runtimeArmatureHashes.remove(id);
             armatureState.clear(id);
+            broadcastRemove(server, id);
             return false;
         }
         if (server != null && runtimeArmatures.containsKey(id) && hasActiveCombatEntity(server, type)) {
             armatureState.recordDeferred(id, "canonical", reason);
+            broadcastUpsert(server, id);
             return false;
         }
         if (EpicFightPatchOwnership.state(type) == EpicFightPatchOwnership.State.OWNED) {
@@ -379,7 +397,8 @@ public final class VanillaHumanoidCompat {
         }
         runtimeArmatures.remove(id);
         runtimeArmatureHashes.remove(id);
-        armatureState.recordApplied(id, "canonical", null);
+        armatureState.clear(id);
+        broadcastRemove(server, id);
         LOGGER.info("EFPI reverted withdrawn synced armature to canonical BIPED side=SERVER id={} reason={}", id, reason);
         return true;
     }
@@ -420,9 +439,33 @@ public final class VanillaHumanoidCompat {
         return armatureState.hasPendingUpdate(id);
     }
 
+    /** Full S2C snapshot sent to every joining client (OP and non-OP). */
+    public static synchronized SyncedArmatureStatus.Message armatureStatusSnapshot() {
+        return armatureState.snapshotMessage();
+    }
+
+    private static void broadcastUpsert(MinecraftServer server, ResourceLocation id) {
+        if (FMLEnvironment.dist != Dist.DEDICATED_SERVER || server == null || id == null) {
+            return;
+        }
+        dev.nire9734.epicfightposture.network.BridgeNetwork.sendAll(
+                server, new dev.nire9734.epicfightposture.network.SyncedArmatureStatusPacket(
+                        armatureState.upsertDelta(id)));
+    }
+
+    private static void broadcastRemove(MinecraftServer server, ResourceLocation id) {
+        if (FMLEnvironment.dist != Dist.DEDICATED_SERVER || server == null || id == null) {
+            return;
+        }
+        dev.nire9734.epicfightposture.network.BridgeNetwork.sendAll(
+                server, new dev.nire9734.epicfightposture.network.SyncedArmatureStatusPacket(
+                        armatureState.removeDelta(id)));
+    }
+
     /**
-     * Single unified follow-eligibility evaluation for both Server and Client (M-28 / M-29).
-     * Never infers rig freshness from first-observation timing.
+     * Single unified follow-eligibility evaluation for both Server and Client
+     * (M-28 / M-29 / M-30 / M-31). Uses instance-cached full deformation contracts
+     * so repeated ticks never recompute SHA-256 or walk joint matrices.
      */
     public static synchronized SyncedArmatureState.FollowDecision evaluateFollowEligibility(
             EntityType<?> type, Armature liveArm, boolean clientSide) {
@@ -431,12 +474,45 @@ public final class VanillaHumanoidCompat {
                     false, SyncedArmatureState.EntityRole.STALE_EXISTING, "NULL_ENTITY_TYPE");
         }
         ResourceLocation id = EntityType.getKey(type);
-        var liveSig = SyncedArmatureValidator.describeLiveArmature(liveArm);
-        boolean liveRigValid = liveSig.finite() && liveSig.jointCount() > 0;
+        var liveSig = SyncedArmatureValidator.contractOf(liveArm);
+        boolean liveRigValid = liveSig.valid();
         if (clientSide) {
-            // Remote dedicated client lacks S2C server armature state until approved sync is implemented.
+            // M-30: remote dedicated client MUST have received authoritative S2C state.
             if (!localServerRunning) {
-                return armatureState.evaluateFollow(id, false, liveRigValid, true);
+                if (!liveRigValid) {
+                    return new SyncedArmatureState.FollowDecision(
+                            false, SyncedArmatureState.EntityRole.STALE_EXISTING, "INVALID_LIVE_ARMATURE");
+                }
+                if (!SyncedArmatureStatus.CLIENT.isSynced()) {
+                    return new SyncedArmatureState.FollowDecision(
+                            false, SyncedArmatureState.EntityRole.UNVERIFIED_REMOTE, "NO_SERVER_STATE_SYNC");
+                }
+                SyncedArmatureStatus.Entry remote = SyncedArmatureStatus.CLIENT.entry(id);
+                if (remote == null) {
+                    return new SyncedArmatureState.FollowDecision(
+                            false, SyncedArmatureState.EntityRole.UNVERIFIED_REMOTE, "MISSING_SERVER_STATE");
+                }
+                if (!remote.followEligible()) {
+                    SyncedArmatureState.EntityRole role = switch (remote.status()) {
+                        case DEFERRED_IN_COMBAT -> SyncedArmatureState.EntityRole.DEFERRED;
+                        case WITHHELD_CONFLICT -> SyncedArmatureState.EntityRole.CONFLICT_WITHHELD;
+                        case REJECTED_INVALID -> SyncedArmatureState.EntityRole.INVALID_REJECTED;
+                        default -> SyncedArmatureState.EntityRole.UNVERIFIED_REMOTE;
+                    };
+                    return new SyncedArmatureState.FollowDecision(
+                            false, role, remote.status().name());
+                }
+                String expectedKey = "remote:" + id + ":" + SyncedArmatureStatus.CLIENT.lastRevision()
+                        + ":" + remote.contractHash();
+                boolean matched = SyncedArmatureValidator.matchesCachedContractHash(
+                        liveArm, expectedKey, remote.contractHash());
+                if (!matched) {
+                    return new SyncedArmatureState.FollowDecision(
+                            false, SyncedArmatureState.EntityRole.STALE_EXISTING, "CLIENT_CONTRACT_MISMATCH");
+                }
+                return new SyncedArmatureState.FollowDecision(
+                        true, SyncedArmatureState.EntityRole.CURRENT_MATCH,
+                        remote.status() == SyncedArmatureState.Status.APPLIED ? "REMOTE_SYNCED_MATCH" : "REMOTE_CANONICAL_MATCH");
             }
             // Integrated-server client checks authoritative server eligibility without comparing custom
             // client rig positions against canonical BIPED.
@@ -452,14 +528,17 @@ public final class VanillaHumanoidCompat {
                     liveRigValid ? "INTEGRATED_CLIENT_VALID" : "INVALID_LIVE_ARMATURE");
         }
         SyncedArmatureState.Entry entry = id == null ? null : armatureState.entry(id);
+        String expectedKey = "srv:" + id + ":" + (entry == null ? "none" : entry.status() + ":" + entry.generation());
         boolean matchesExpectedRig;
         if (entry != null && entry.isSyncedApplied()) {
-            float delta = SyncedArmatureValidator.maxBindJointDelta(liveArm, entry.appliedPositions());
-            matchesExpectedRig = Float.isFinite(delta) && delta <= HumanoidJointPositions.MATCH_EPSILON;
+            AssetAccessor<? extends Armature> expectedAcc = runtimeArmatures.get(id);
+            Armature expectedArm = expectedAcc == null ? null : expectedAcc.get();
+            matchesExpectedRig = expectedArm != null
+                    && SyncedArmatureValidator.matchesCachedContract(liveArm, expectedArm, expectedKey);
         } else {
-            // M-29: canonical state (including after revert from custom -> canonical) MUST match BIPED!
-            float delta = SyncedArmatureValidator.maxBindJointDelta(liveArm, Armatures.BIPED.get());
-            matchesExpectedRig = Float.isFinite(delta) && delta <= HumanoidJointPositions.MATCH_EPSILON;
+            // M-29 / M-31: canonical state MUST match full Armatures.BIPED deformation contract!
+            matchesExpectedRig = SyncedArmatureValidator.matchesCachedContract(
+                    liveArm, Armatures.BIPED.get(), expectedKey);
         }
         return armatureState.evaluateFollow(id, true, liveRigValid, matchesExpectedRig);
     }
@@ -546,6 +625,7 @@ public final class VanillaHumanoidCompat {
             runtimeArmatures.remove(id);
             runtimeArmatureHashes.remove(id);
             armatureState.clear(id);
+            broadcastRemove(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(), id);
             LOGGER.debug("EFPI skipped automatic compatibility for {} because another Epic Fight patch owns it",
                     id);
             return false;
@@ -806,6 +886,8 @@ public final class VanillaHumanoidCompat {
                                 runtimeArmatures.put(id, selected);
                                 runtimeArmatureHashes.put(id, built.hash());
                                 armatureState.recordApplied(id, built.hash(), synced);
+                                armatureState.recordContractHash(id,
+                                        SyncedArmatureValidator.contractOf(built.armature()).contractHash());
                                 LOGGER.info("EFPI synced armature restored side=SERVER id={} hash={} gen={} joints={}",
                                         id, built.hash(), armatureState.generation(id), HumanoidJointPositions.JOINT_COUNT);
                             } else {
@@ -820,6 +902,10 @@ public final class VanillaHumanoidCompat {
                         }
                     } else if (RendererDiscoveryStore.skeletonConflicts().contains(id)) {
                         armatureState.recordWithheldConflict(id, false, "persisted_conflict");
+                    } else {
+                        armatureState.recordApplied(id, "canonical", null);
+                        armatureState.recordContractHash(id,
+                                SyncedArmatureValidator.contractOf(Armatures.BIPED.get()).contractHash());
                     }
                 }
                 Armatures.registerEntityTypeArmature(entityType, selected);

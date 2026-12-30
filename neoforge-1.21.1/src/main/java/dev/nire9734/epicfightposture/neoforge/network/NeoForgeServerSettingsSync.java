@@ -48,6 +48,8 @@ public final class NeoForgeServerSettingsSync {
         if (event.getEntity() instanceof ServerPlayer player) {
             PacketDistributor.sendToPlayer(player, current());
             PacketDistributor.sendToPlayer(player, NeoForgeServerVersionPayload.current());
+            PacketDistributor.sendToPlayer(player, new SyncedArmatureStatusPayload(
+                    dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility.armatureStatusSnapshot()));
         }
     }
 

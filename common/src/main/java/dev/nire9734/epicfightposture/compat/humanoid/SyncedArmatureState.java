@@ -4,6 +4,7 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -87,7 +88,9 @@ public final class SyncedArmatureState {
 
     private final Map<ResourceLocation, Entry> entries = new HashMap<>();
     private final Set<ResourceLocation> pendingUpdates = new HashSet<>();
+    private final Map<ResourceLocation, String> contractHashes = new HashMap<>();
     private long nextGeneration = 1L;
+    private long revision = 1L;
 
     /** Records an actual confirmed installation of a validated synced armature or canonical fallback. */
     public synchronized Entry recordApplied(
@@ -111,7 +114,67 @@ public final class SyncedArmatureState {
                 status.name());
         entries.put(id, next);
         pendingUpdates.remove(id);
+        revision++;
         return next;
+    }
+
+    /** Records the verified full-contract hash for an applied EntityType rig (M-31). */
+    public synchronized void recordContractHash(ResourceLocation id, String contractHash) {
+        if (id == null) return;
+        if (contractHash == null || contractHash.isEmpty()) {
+            contractHashes.remove(id);
+        } else {
+            contractHashes.put(id, contractHash);
+        }
+        revision++;
+    }
+
+    public synchronized String contractHash(ResourceLocation id) {
+        return id == null ? SyncedArmatureStatus.NONE_CONTRACT_HASH
+                : contractHashes.getOrDefault(id, SyncedArmatureStatus.NONE_CONTRACT_HASH);
+    }
+
+    public synchronized long currentRevision() {
+        return revision;
+    }
+
+    /** Builds a full S2C snapshot message for login / late join. */
+    public synchronized SyncedArmatureStatus.Message snapshotMessage() {
+        var list = entries.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(ResourceLocation::toString)))
+                .map(e -> toStatusEntry(e.getKey(), e.getValue()))
+                .toList();
+        return new SyncedArmatureStatus.Message(SyncedArmatureStatus.FORMAT_VERSION, true, revision, list);
+    }
+
+    /** Builds a single-type S2C UPSERT delta message at the current revision. */
+    public synchronized SyncedArmatureStatus.Message upsertDelta(ResourceLocation id) {
+        Entry e = id == null ? null : entries.get(id);
+        if (e == null) {
+            return removeDelta(id);
+        }
+        return new SyncedArmatureStatus.Message(
+                SyncedArmatureStatus.FORMAT_VERSION, false, revision,
+                List.of(toStatusEntry(id, e)));
+    }
+
+    /** Builds a single-type S2C REMOVE delta message at the current revision. */
+    public synchronized SyncedArmatureStatus.Message removeDelta(ResourceLocation id) {
+        Objects.requireNonNull(id, "id");
+        return new SyncedArmatureStatus.Message(
+                SyncedArmatureStatus.FORMAT_VERSION, false, revision,
+                List.of(SyncedArmatureStatus.Entry.remove(id)));
+    }
+
+    private SyncedArmatureStatus.Entry toStatusEntry(ResourceLocation id, Entry e) {
+        return SyncedArmatureStatus.Entry.upsert(
+                id,
+                e.status(),
+                e.appliedHash(),
+                contractHashes.getOrDefault(id, SyncedArmatureStatus.NONE_CONTRACT_HASH),
+                e.generation(),
+                e.followEligible()
+        );
     }
 
     /**
@@ -136,6 +199,7 @@ public final class SyncedArmatureState {
                 detail == null ? "active_combat" : detail);
         entries.put(id, next);
         pendingUpdates.add(id);
+        revision++;
         return next;
     }
 
@@ -161,7 +225,9 @@ public final class SyncedArmatureState {
                 gen,
                 detail == null ? "skeleton_conflict" : detail);
         entries.put(id, next);
+        contractHashes.put(id, SyncedArmatureStatus.NONE_CONTRACT_HASH);
         pendingUpdates.remove(id);
+        revision++;
         return next;
     }
 
@@ -187,7 +253,9 @@ public final class SyncedArmatureState {
                 gen,
                 detail == null ? "validation_failed" : detail);
         entries.put(id, next);
+        contractHashes.put(id, SyncedArmatureStatus.NONE_CONTRACT_HASH);
         pendingUpdates.remove(id);
+        revision++;
         return next;
     }
 
@@ -209,8 +277,8 @@ public final class SyncedArmatureState {
             return new FollowDecision(false, EntityRole.STALE_EXISTING, "INVALID_LIVE_ARMATURE");
         }
         if (!hasAuthoritativeState) {
-            // Remote dedicated client has not received authoritative server armature state yet.
-            return new FollowDecision(true, EntityRole.UNVERIFIED_REMOTE, "NO_SERVER_STATE_SYNC");
+            // M-30: unsynced remote state MUST NOT permit Part-following.
+            return new FollowDecision(false, EntityRole.UNVERIFIED_REMOTE, "NO_SERVER_STATE_SYNC");
         }
         Entry e = id == null ? null : entries.get(id);
         if (e != null) {
@@ -281,11 +349,15 @@ public final class SyncedArmatureState {
         if (id != null) {
             entries.remove(id);
             pendingUpdates.remove(id);
+            contractHashes.remove(id);
+            revision++;
         }
     }
 
     public synchronized void clearAll() {
         entries.clear();
         pendingUpdates.clear();
+        contractHashes.clear();
+        revision++;
     }
 }

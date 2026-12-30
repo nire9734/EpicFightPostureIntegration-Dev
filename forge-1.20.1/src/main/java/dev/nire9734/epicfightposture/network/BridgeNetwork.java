@@ -70,6 +70,11 @@ public final class BridgeNetwork {
                 .decoder(ExecutionProtectionPacket::decode)
                 .consumerMainThread(ExecutionProtectionPacket::handle)
                 .add();
+        channel.messageBuilder(SyncedArmatureStatusPacket.class, 7, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(SyncedArmatureStatusPacket::encode)
+                .decoder(SyncedArmatureStatusPacket::decode)
+                .consumerMainThread(SyncedArmatureStatusPacket::handle)
+                .add();
         ExecutionVictimProtection.installSync((victim, active) -> channel.send(
                 PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> victim),
                 new ExecutionProtectionPacket(victim.getId(), victim.getUUID(), active)));
@@ -90,6 +95,15 @@ public final class BridgeNetwork {
     public static void sendToServer(Object packet) {
         if (channel != null && packet != null) {
             channel.sendToServer(packet);
+        }
+    }
+
+    public static void sendAll(net.minecraft.server.MinecraftServer server, Object packet) {
+        if (channel == null || server == null || packet == null) {
+            return;
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            sendPlayer(player, packet);
         }
     }
 

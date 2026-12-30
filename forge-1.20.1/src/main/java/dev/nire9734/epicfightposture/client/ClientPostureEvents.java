@@ -44,6 +44,7 @@ public final class ClientPostureEvents {
 
     @SubscribeEvent
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
         VanillaHumanoidCompat.recoverClientRegistrationsOnWorldJoin();
     }
 
@@ -52,6 +53,7 @@ public final class ClientPostureEvents {
         ClientPostureStore.clear();
         dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
         ClientExecutionProtection.clear();
+        dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
         PostureServerConfig.clearRemoteSnapshot();
         ServerVersionNotice.clear();
     }

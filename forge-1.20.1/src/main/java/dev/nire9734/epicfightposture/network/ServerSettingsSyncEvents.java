@@ -14,6 +14,8 @@ public final class ServerSettingsSyncEvents {
         if (event.getEntity() instanceof ServerPlayer player) {
             BridgeNetwork.sendPlayer(player, ServerSettingsSyncPacket.current());
             BridgeNetwork.sendPlayer(player, ServerVersionPacket.current());
+            BridgeNetwork.sendPlayer(player, new SyncedArmatureStatusPacket(
+                    dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat.armatureStatusSnapshot()));
         }
     }
 

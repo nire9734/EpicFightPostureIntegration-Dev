@@ -21,6 +21,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 public final class NeoForgePostureClientEvents {
     @SubscribeEvent
     public static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
+        dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
         NeoForgeAutoCompatibility.recoverClientRegistrationsOnWorldJoin();
     }
 
@@ -29,6 +30,7 @@ public final class NeoForgePostureClientEvents {
         ClientPostureStore.clear();
         dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
         ClientExecutionProtection.clear();
+        dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
         NeoForgeServerSettings.clearRemoteSnapshot();
         ServerVersionNotice.clear();
         dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.clearAll();

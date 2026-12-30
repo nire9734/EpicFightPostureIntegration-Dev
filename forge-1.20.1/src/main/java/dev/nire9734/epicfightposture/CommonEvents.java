@@ -104,6 +104,7 @@ public final class CommonEvents {
     @SubscribeEvent
     public static void onGuardBreakSoundStop(ServerStoppedEvent event) {
         dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat.setLocalServerRunning(false);
+        dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
         GuardBreakSounds.clear(event.getServer());
         dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.clearAll();
     }

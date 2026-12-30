@@ -124,9 +124,10 @@ class SyncedArmatureRuntimeIntegrationTest {
         assertFalse(authDecision.allowed());
         assertEquals(SyncedArmatureState.EntityRole.CONFLICT_WITHHELD, authDecision.role());
 
-        // When authoritative state is absent (remote dedicated client before S2C sync),
-        // evaluator explicitly reports UNVERIFIED_REMOTE instead of falsely claiming CURRENT_MATCH.
+        // M-30: when authoritative state is absent (remote dedicated client before S2C sync),
+        // evaluator MUST disallow Part-following and explicitly report UNVERIFIED_REMOTE.
         var remoteDecision = state.evaluateFollow(boss, false, true, true);
+        assertFalse(remoteDecision.allowed(), "M-30: unsynced remote state must fail closed");
         assertEquals(SyncedArmatureState.EntityRole.UNVERIFIED_REMOTE, remoteDecision.role());
         assertEquals("NO_SERVER_STATE_SYNC", remoteDecision.reason());
 

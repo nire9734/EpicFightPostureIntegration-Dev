@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Server-side builder and structural verifier for synced runtime
@@ -34,6 +35,275 @@ import java.util.Set;
  */
 public final class SyncedArmatureValidator {
     private static final float MIN_ABS_DET = 1.0E-6F;
+    /** Explicit deformation-contract tolerances (M-31). */
+    public static final float DEFAULT_POS_EPSILON = 0.02F;
+    public static final float DEFAULT_MATRIX_EPSILON = 0.005F;
+    private static final float QUANT_SCALE = 1000.0F;
+
+    /**
+     * Bounded instance-keyed cache avoiding per-tick SHA-256 or full matrix walks.
+     * Epic Fight constructs immutable bind armatures per patch instance.
+     */
+    private static final Map<Armature, ArmatureContractSignature> CONTRACT_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Armature, CachedCheck> COMPARISON_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private record CachedCheck(String expectedKey, boolean matched) {}
+
+    /**
+     * Full deformation contract signature covering ALL joints (including auxiliary
+     * joints), IDs, names, hierarchy, bind transforms, and inverse bind transforms.
+     * Distinct from {@link HumanoidJointPositions#canonicalHash()}, which covers
+     * only the 17 wire coordinates.
+     */
+    public record ArmatureContractSignature(
+            int jointCount,
+            String hierarchyHash,
+            String contractHash,
+            String positionHash,
+            boolean valid,
+            String error) {
+        public static final ArmatureContractSignature INVALID =
+                new ArmatureContractSignature(0, "invalid", "none", "invalid", false, "null_or_invalid");
+    }
+
+    /** Returns the cached full deformation contract signature for this live Armature instance. */
+    public static ArmatureContractSignature contractOf(Armature armature) {
+        if (armature == null) {
+            return ArmatureContractSignature.INVALID;
+        }
+        ArmatureContractSignature cached = CONTRACT_CACHE.get(armature);
+        if (cached != null) {
+            return cached;
+        }
+        ArmatureContractSignature computed = computeContract(armature);
+        CONTRACT_CACHE.put(armature, computed);
+        return computed;
+    }
+
+    /** Explicit invalidation hook if an external caller ever mutates a prototype armature. */
+    public static void invalidateContractCache(Armature armature) {
+        if (armature != null) {
+            CONTRACT_CACHE.remove(armature);
+            COMPARISON_CACHE.remove(armature);
+        }
+    }
+
+    /** Cached O(1)-amortized check comparing a live Armature against an expected contract hash. */
+    public static boolean matchesCachedContractHash(Armature live, String expectedKey, String expectedContractHash) {
+        if (live == null || expectedContractHash == null || expectedContractHash.isEmpty()) {
+            return false;
+        }
+        if (expectedKey != null) {
+            CachedCheck cached = COMPARISON_CACHE.get(live);
+            if (cached != null && expectedKey.equals(cached.expectedKey())) {
+                return cached.matched();
+            }
+        }
+        ArmatureContractSignature sig = contractOf(live);
+        boolean matched = sig.valid() && expectedContractHash.equals(sig.contractHash());
+        if (expectedKey != null) {
+            COMPARISON_CACHE.put(live, new CachedCheck(expectedKey, matched));
+        }
+        return matched;
+    }
+
+    /** Cached O(1)-amortized full structural + matrix-tolerance check between two Armatures. */
+    public static boolean matchesCachedContract(Armature live, Armature expected, String expectedKey) {
+        if (live == null || expected == null) {
+            return false;
+        }
+        if (expectedKey != null) {
+            CachedCheck cached = COMPARISON_CACHE.get(live);
+            if (cached != null && expectedKey.equals(cached.expectedKey())) {
+                return cached.matched();
+            }
+        }
+        boolean matched = matchesContract(live, expected, DEFAULT_POS_EPSILON, DEFAULT_MATRIX_EPSILON);
+        if (expectedKey != null) {
+            COMPARISON_CACHE.put(live, new CachedCheck(expectedKey, matched));
+        }
+        return matched;
+    }
+
+    /**
+     * Strictly verifies ALL joints (including auxiliary joints), hierarchy,
+     * bind transforms ({@code localTransform}), and inverse bind transforms
+     * ({@code toOrigin}) within explicit floating-point tolerances.
+     */
+    public static boolean matchesContract(
+            Armature actualArm,
+            Armature expectedArm,
+            float posEpsilon,
+            float matrixEpsilon) {
+        ArmatureContractSignature sigA = contractOf(actualArm);
+        ArmatureContractSignature sigB = contractOf(expectedArm);
+        if (!sigA.valid() || !sigB.valid()
+                || sigA.jointCount() != sigB.jointCount()
+                || !sigA.hierarchyHash().equals(sigB.hierarchyHash())) {
+            return false;
+        }
+        return compareNodeContracts(actualArm.rootJoint, expectedArm.rootJoint,
+                Collections.newSetFromMap(new IdentityHashMap<>()), posEpsilon, matrixEpsilon);
+    }
+
+    private static boolean compareNodeContracts(
+            Joint actual,
+            Joint expected,
+            Set<Joint> visited,
+            float posEpsilon,
+            float matrixEpsilon) {
+        if (actual == null || expected == null || !visited.add(actual)) {
+            return false;
+        }
+        if (actual.getId() != expected.getId()
+                || !Objects.equals(actual.getName(), expected.getName())) {
+            return false;
+        }
+        if (!matricesClose(actual.getLocalTransform(), expected.getLocalTransform(), posEpsilon, matrixEpsilon)
+                || !matricesClose(actual.getToOrigin(), expected.getToOrigin(), posEpsilon, matrixEpsilon)) {
+            return false;
+        }
+        List<Joint> ac = actual.getSubJoints();
+        List<Joint> ec = expected.getSubJoints();
+        if (ac == null || ec == null || ac.size() != ec.size()) {
+            return false;
+        }
+        for (int i = 0; i < ac.size(); i++) {
+            if (!compareNodeContracts(ac.get(i), ec.get(i), visited, posEpsilon, matrixEpsilon)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matricesClose(OpenMatrix4f a, OpenMatrix4f b, float posEps, float matEps) {
+        if (a == null || b == null) return false;
+        return close(a.m00, b.m00, matEps) && close(a.m01, b.m01, matEps)
+                && close(a.m02, b.m02, matEps) && close(a.m03, b.m03, matEps)
+                && close(a.m10, b.m10, matEps) && close(a.m11, b.m11, matEps)
+                && close(a.m12, b.m12, matEps) && close(a.m13, b.m13, matEps)
+                && close(a.m20, b.m20, matEps) && close(a.m21, b.m21, matEps)
+                && close(a.m22, b.m22, matEps) && close(a.m23, b.m23, matEps)
+                && close(a.m30, b.m30, posEps) && close(a.m31, b.m31, posEps)
+                && close(a.m32, b.m32, posEps) && close(a.m33, b.m33, matEps);
+    }
+
+    private static boolean close(float a, float b, float eps) {
+        return Float.isFinite(a) && Float.isFinite(b) && Math.abs(a - b) <= eps;
+    }
+
+    private static ArmatureContractSignature computeContract(Armature armature) {
+        if (armature == null || armature.rootJoint == null) {
+            return ArmatureContractSignature.INVALID;
+        }
+        int expectedCount = armature.getJointNumber();
+        if (expectedCount <= 0) {
+            return new ArmatureContractSignature(0, "invalid", "none", "invalid", false, "invalid_joint_count");
+        }
+        try {
+            MessageDigest hierarchy = sha256();
+            MessageDigest contract = sha256();
+            MessageDigest positions = sha256();
+            Set<Joint> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            Set<Integer> ids = new HashSet<>();
+            Set<String> names = new HashSet<>();
+            String err = hashContractNode(armature, armature.rootJoint, -1, 0, new OpenMatrix4f(),
+                    expectedCount, visited, ids, names, hierarchy, contract, positions);
+            if (err != null) {
+                return new ArmatureContractSignature(ids.size(), "invalid", "none", "invalid", false, err);
+            }
+            if (ids.size() != expectedCount) {
+                return new ArmatureContractSignature(ids.size(), "invalid", "none", "invalid", false,
+                        "joint_count_mismatch:" + ids.size() + "!=" + expectedCount);
+            }
+            HexFormat hex = HexFormat.of();
+            String hHash = hex.formatHex(hierarchy.digest(), 0, 8);
+            byte[] cFull = contract.digest();
+            MessageDigest combined = sha256();
+            combined.update(hHash.getBytes(StandardCharsets.UTF_8));
+            combined.update(cFull);
+            String cHash = hex.formatHex(combined.digest(), 0, 8);
+            String pHash = hex.formatHex(positions.digest(), 0, 8);
+            return new ArmatureContractSignature(ids.size(), hHash, cHash, pHash, true, null);
+        } catch (RuntimeException | LinkageError failure) {
+            return new ArmatureContractSignature(0, "invalid", "none", "invalid", false,
+                    failure.getClass().getSimpleName());
+        }
+    }
+
+    private static String hashContractNode(
+            Armature armature,
+            Joint joint,
+            int parentId,
+            int childIndex,
+            OpenMatrix4f parentModel,
+            int maxCount,
+            Set<Joint> visited,
+            Set<Integer> ids,
+            Set<String> names,
+            MessageDigest hierarchy,
+            MessageDigest contract,
+            MessageDigest positions) {
+        if (joint == null) return "null_joint";
+        if (!visited.add(joint)) return "cycle:" + joint.getName();
+        if (joint.getId() < 0 || joint.getId() >= maxCount
+                || !ids.add(joint.getId()) || joint.getName() == null || !names.add(joint.getName())) {
+            return "invalid_id_or_name:" + joint.getName();
+        }
+        if (armature.searchJointById(joint.getId()) != joint
+                || armature.searchJointByName(joint.getName()) != joint) {
+            return "lookup_mismatch:" + joint.getName();
+        }
+        String hDesc = joint.getId() + ":" + joint.getName() + ":" + parentId + ":" + childIndex + ";";
+        hierarchy.update(hDesc.getBytes(StandardCharsets.UTF_8));
+
+        OpenMatrix4f local = joint.getLocalTransform();
+        OpenMatrix4f inv = joint.getToOrigin();
+        String localErr = validateMatrix(local, joint.getName() + ".local");
+        if (localErr != null) return localErr;
+        String invErr = validateMatrix(inv, joint.getName() + ".toOrigin");
+        if (invErr != null) return invErr;
+
+        hashQuantizedMatrix(contract, local);
+        hashQuantizedMatrix(contract, inv);
+
+        OpenMatrix4f model = OpenMatrix4f.mul(parentModel, local, null);
+        if (!Float.isFinite(model.m30) || !Float.isFinite(model.m31) || !Float.isFinite(model.m32)) {
+            return "non_finite_model_pos:" + joint.getName();
+        }
+        ByteBuffer posBuf = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN);
+        posBuf.putInt(joint.getId());
+        posBuf.putInt(quantize(model.m30));
+        posBuf.putInt(quantize(model.m31));
+        posBuf.putInt(quantize(model.m32));
+        positions.update(posBuf.array());
+
+        List<Joint> children = joint.getSubJoints();
+        if (children == null) return "null_children:" + joint.getName();
+        for (int i = 0; i < children.size(); i++) {
+            String err = hashContractNode(armature, children.get(i), joint.getId(), i, model,
+                    maxCount, visited, ids, names, hierarchy, contract, positions);
+            if (err != null) return err;
+        }
+        return null;
+    }
+
+    private static void hashQuantizedMatrix(MessageDigest digest, OpenMatrix4f m) {
+        ByteBuffer buf = ByteBuffer.allocate(16 * Integer.BYTES).order(ByteOrder.BIG_ENDIAN);
+        buf.putInt(quantize(m.m00)); buf.putInt(quantize(m.m01)); buf.putInt(quantize(m.m02)); buf.putInt(quantize(m.m03));
+        buf.putInt(quantize(m.m10)); buf.putInt(quantize(m.m11)); buf.putInt(quantize(m.m12)); buf.putInt(quantize(m.m13));
+        buf.putInt(quantize(m.m20)); buf.putInt(quantize(m.m21)); buf.putInt(quantize(m.m22)); buf.putInt(quantize(m.m23));
+        buf.putInt(quantize(m.m30)); buf.putInt(quantize(m.m31)); buf.putInt(quantize(m.m32)); buf.putInt(quantize(m.m33));
+        digest.update(buf.array());
+    }
+
+    private static int quantize(float v) {
+        if (!Float.isFinite(v)) return 0;
+        if (v == 0.0F) return 0;
+        return Math.round(v * QUANT_SCALE);
+    }
 
     public record BuildResult(
             AssetAccessor<HumanoidArmature> accessor,

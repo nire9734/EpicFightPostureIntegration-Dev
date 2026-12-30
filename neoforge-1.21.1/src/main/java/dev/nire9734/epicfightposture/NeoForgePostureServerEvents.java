@@ -82,6 +82,7 @@ public final class NeoForgePostureServerEvents {
         });
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, event -> {
             dev.nire9734.epicfightposture.neoforge.compat.NeoForgeAutoCompatibility.setLocalServerRunning(false);
+            dev.nire9734.epicfightposture.compat.humanoid.SyncedArmatureStatus.CLIENT.clear();
             GuardBreakSounds.clear(event.getServer());
             dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.clearAll();
         });
