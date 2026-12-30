@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HumanoidSkeletonResolverTest {
@@ -78,6 +79,73 @@ class HumanoidSkeletonResolverTest {
         assertTrue(leftHip.distanceTo(leftKnee) > EPSILON);
         assertTrue(leftKnee.distanceTo(leftAnkle) > EPSILON);
         assertEquals(0.375F, leftKnee.y(), EPSILON);
+    }
+
+    @Test
+    void rejectsHorizontalQuadrupedWithLevelShouldersAndHips() {
+        // Frog-like proportions: head slightly above root, but shoulders sit level with hips.
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> resolveWithTorsoHeights(0.188F, 0.188F, 0.250F, 0.501F));
+        assertTrue(ex.getMessage().contains("shoulders must sit upright above the hips"));
+    }
+
+    @Test
+    void rejectsHorizontalRaptorWithShouldersBelowHips() {
+        // Modern-remnant-like proportions: forward spine puts shoulders below hips.
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> resolveWithTorsoHeights(0.500F, 0.495F, 0.704F, 0.954F));
+        assertTrue(ex.getMessage().contains("shoulders must sit upright above the hips"));
+    }
+
+    @Test
+    void acceptsHunchedUprightHumanoidWithShouldersAboveHips() {
+        // Draugr/maledictus-like minimum observed ratio (~0.21 of total height).
+        HumanoidSkeletonDescriptor descriptor = resolveWithTorsoHeights(0.750F, 1.280F, 1.500F, 2.490F);
+        assertTrue(descriptor.metrics().headY() > descriptor.metrics().pelvisY());
+    }
+
+    private static HumanoidSkeletonDescriptor resolveWithTorsoHeights(
+            float hipY,
+            float shoulderY,
+            float headY,
+            float totalHeight) {
+        Map<String, SourceNodeSnapshot> nodes = new LinkedHashMap<>();
+        nodes.put("root", node("root", "root", null, 0.0F, 0.0F, 0.0F, null));
+        nodes.put("body", node("body", "body", "root", 0.0F, (hipY + shoulderY) * 0.5F, 0.0F,
+                bounds(-0.2F, hipY, -0.2F, 0.2F, Math.max(shoulderY, hipY) + 0.1F, 0.2F)));
+        nodes.put("head", node("head", "head", "body", 0.0F, headY, -0.2F,
+                bounds(-0.15F, headY - 0.1F, -0.35F, 0.15F, totalHeight, -0.05F)));
+        nodes.put("left_arm", node("left_arm", "left_arm", "body", -0.25F, shoulderY, -0.2F,
+                bounds(-0.35F, 0.0F, -0.3F, -0.15F, shoulderY, -0.1F)));
+        nodes.put("right_arm", node("right_arm", "right_arm", "body", 0.25F, shoulderY, -0.2F,
+                bounds(0.15F, 0.0F, -0.3F, 0.35F, shoulderY, -0.1F)));
+        nodes.put("left_hand", node("left_hand", "left_hand", "left_arm", -0.25F, 0.05F, -0.2F, null));
+        nodes.put("right_hand", node("right_hand", "right_hand", "right_arm", 0.25F, 0.05F, -0.2F, null));
+        nodes.put("left_leg", node("left_leg", "left_leg", "root", -0.2F, hipY, 0.1F,
+                bounds(-0.3F, 0.0F, 0.0F, -0.1F, hipY, 0.2F)));
+        nodes.put("right_leg", node("right_leg", "right_leg", "root", 0.2F, hipY, 0.1F,
+                bounds(0.1F, 0.0F, 0.0F, 0.3F, hipY, 0.2F)));
+        nodes.put("left_foot", node("left_foot", "left_foot", "left_leg", -0.2F, 0.0F, 0.1F, null));
+        nodes.put("right_foot", node("right_foot", "right_foot", "right_leg", 0.2F, 0.0F, 0.1F, null));
+
+        SourceRigSnapshot snapshot = new SourceRigSnapshot(
+                new SkeletonKey("test:upright_ratio", "upright-ratio"),
+                nodes,
+                bounds(-0.4F, 0.0F, -0.4F, 0.4F, totalHeight, 0.4F),
+                false
+        );
+        EnumMap<HumanoidJoint, SemanticJointCandidate> candidates = new EnumMap<>(HumanoidJoint.class);
+        source(candidates, snapshot, HumanoidJoint.CHEST, "body");
+        source(candidates, snapshot, HumanoidJoint.HEAD, "head");
+        source(candidates, snapshot, HumanoidJoint.SHOULDER_LEFT, "left_arm");
+        source(candidates, snapshot, HumanoidJoint.SHOULDER_RIGHT, "right_arm");
+        source(candidates, snapshot, HumanoidJoint.WRIST_LEFT, "left_hand");
+        source(candidates, snapshot, HumanoidJoint.WRIST_RIGHT, "right_hand");
+        source(candidates, snapshot, HumanoidJoint.HIP_LEFT, "left_leg");
+        source(candidates, snapshot, HumanoidJoint.HIP_RIGHT, "right_leg");
+        source(candidates, snapshot, HumanoidJoint.ANKLE_LEFT, "left_foot");
+        source(candidates, snapshot, HumanoidJoint.ANKLE_RIGHT, "right_foot");
+        return HumanoidSkeletonResolver.resolve(snapshot, new HumanoidSemanticAnalysis(candidates));
     }
 
     private static SourceNodeSnapshot node(

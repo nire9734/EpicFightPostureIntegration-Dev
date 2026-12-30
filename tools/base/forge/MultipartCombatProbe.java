@@ -114,6 +114,7 @@ public final class MultipartCombatProbe {
             ticksInWorld++;
 
             if (!serverSpawnRequested && ticksInWorld >= 40) {
+                RigProportionAudit.dumpOnce(mc, output);
                 serverSpawnRequested = true;
                 UUID playerId = mc.player.getUUID();
                 var server = mc.getSingleplayerServer();

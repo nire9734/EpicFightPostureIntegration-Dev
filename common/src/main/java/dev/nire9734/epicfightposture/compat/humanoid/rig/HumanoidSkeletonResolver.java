@@ -30,6 +30,13 @@ public final class HumanoidSkeletonResolver {
     private static final float VIRTUAL_CONFIDENCE_FACTOR = 0.85F;
     private static final float GEOMETRY_RECOVERY_CONFIDENCE = 0.72F;
     private static final float ASYMMETRY_THRESHOLD = 0.20F;
+    /**
+     * Conservative uprightness guard: in an upright humanoid rig the shoulder
+     * pivots sit strictly above the hip pivots (all 23 observed vanilla/Cataclysm
+     * humanoids measure 0.21–0.53; horizontal quadruped/raptor false positives
+     * such as frog/modern_remnant measure <= 0.00).
+     */
+    private static final float MIN_SHOULDER_ABOVE_HIP_RATIO = 0.05F;
 
     public static HumanoidSkeletonDescriptor resolve(
             SourceRigSnapshot snapshot,
@@ -50,7 +57,7 @@ public final class HumanoidSkeletonResolver {
                     "Humanoid analysis is missing required anchors/joints: " + missing);
         }
 
-        validateTopology(resolved);
+        validateTopology(resolved, snapshot.bounds());
 
         EnumMap<HumanoidJoint, JointDescriptor> joints = new EnumMap<>(HumanoidJoint.class);
         for (HumanoidJoint joint : HumanoidTopology.ORDER) {
@@ -312,11 +319,26 @@ public final class HumanoidSkeletonResolver {
         ));
     }
 
-    private static void validateTopology(Map<HumanoidJoint, SemanticJointCandidate> joints) {
+    private static void validateTopology(
+            Map<HumanoidJoint, SemanticJointCandidate> joints,
+            BodyBounds bounds) {
         SkeletonVec3 root = position(joints, HumanoidJoint.ROOT);
         SkeletonVec3 head = position(joints, HumanoidJoint.HEAD);
         if (head.y() <= root.y() + EPSILON) {
             throw new IllegalArgumentException("Humanoid head must be above the pelvis/root in EFPI model space");
+        }
+
+        float avgShoulderY = 0.5F * (
+                position(joints, HumanoidJoint.SHOULDER_LEFT).y()
+                + position(joints, HumanoidJoint.SHOULDER_RIGHT).y());
+        float avgHipY = 0.5F * (
+                position(joints, HumanoidJoint.HIP_LEFT).y()
+                + position(joints, HumanoidJoint.HIP_RIGHT).y());
+        float minRise = Math.max(EPSILON, bounds.height() * MIN_SHOULDER_ABOVE_HIP_RATIO);
+        if (avgShoulderY - avgHipY < minRise) {
+            throw new IllegalArgumentException(
+                    "Humanoid shoulders must sit upright above the hips (shoulderRise="
+                            + (avgShoulderY - avgHipY) + ", minRequired=" + minRise + ")");
         }
 
         validateLeftRight(joints, HumanoidJoint.SHOULDER_LEFT, HumanoidJoint.SHOULDER_RIGHT, "shoulders");
