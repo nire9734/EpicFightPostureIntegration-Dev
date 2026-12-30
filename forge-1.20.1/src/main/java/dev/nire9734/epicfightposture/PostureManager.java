@@ -329,6 +329,7 @@ public final class PostureManager {
             var patch = getPatch(entity);
             var id = entityTypeId(entity);
             return PostureServerConfig.isExplicitlyBlacklisted(id)
+                    || dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.isQuarantined(entity)
                     || ((patch instanceof LightweightHumanoidPatch || patch instanceof LightweightSpiderPatch)
                         && !VanillaHumanoidCompat.isCompatibilityEnabled(id));
         }

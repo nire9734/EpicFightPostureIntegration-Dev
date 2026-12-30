@@ -167,6 +167,13 @@ public final class VanillaHumanoidCompat {
         return EpicFightPatchOwnership.state(type) == EpicFightPatchOwnership.State.OWNED;
     }
 
+    /** True when EFPI registered this entity type under the vanilla spider compatibility path. */
+    public static synchronized boolean isRegisteredSpider(EntityType<?> type) {
+        if (type == null) return false;
+        ResourceLocation id = EntityType.getKey(type);
+        return id != null && registeredByEfpi.get(id) == CompatibilityKind.VANILLA_SPIDER;
+    }
+
     public static boolean isStructuralMultipart(Class<?> entityClass) {
         return entityClass != null && STRUCTURAL_MULTIPART.get(entityClass);
     }

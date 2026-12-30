@@ -67,6 +67,25 @@ public final class PostureSyncEvents {
         }
     }
 
+    /**
+     * Pushes a pristine HUD snapshot after dynamic late patch attachment (when
+     * {@code PlayerEvent.StartTracking} already fired before the patch existed).
+     */
+    public static void syncInitialNow(LivingEntity entity) {
+        if (!RuntimeAccess.isServerEntity(entity)) {
+            return;
+        }
+        Snapshot current = snapshot(entity, true);
+        if (current == null) {
+            return;
+        }
+        Snapshot previous = LAST_SENT.get(entity);
+        if (!current.same(previous)) {
+            LAST_SENT.put(entity, current);
+            BridgeNetwork.sendTracking(entity, packet(entity, current, true));
+        }
+    }
+
     /** Removes a stale client HUD entry when a server-side state becomes ineligible. */
     public static void removeNow(LivingEntity entity) {
         if (!RuntimeAccess.isServerEntity(entity)) {

@@ -2,20 +2,22 @@
 
 - 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準コード `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`）。実HEADはGit照合。main無断統合・公開・旧ブランチ削除なし。
 - **保全タグ4件作成・リモートSHA照合済み**（[RESEARCH](docs/RESEARCH.md)）: `archive/3.5.0-research`, `archive/4.0.0-research`, `archive/base-3.4.1`, `archive/pre-doc-consolidation`。
-- **実装・接続済み（詳細は [COMPATIBILITY](docs/COMPATIBILITY.md) 第5節）**:
+- **実装・検証済み（詳細は [COMPATIBILITY](docs/COMPATIBILITY.md) 第5節）**:
   - **ARCH / DETECT**: `ModelPartHumanoidMeshAdapter` / `GeckoResolvedHumanoidRig` / `LionfishHumanoidMeshAdapter` を `BodyProfilePipeline.evaluate()` へ直接接続（二重解析なし・`defaultPipeline()`・両 loader で `uniqueBackend` 共有）。`LionfishSourceRigAdapter.capture` 到達可能ルート収集。`ModelPart` は現行 `HierarchicalModel` 公開 `root()` 限定。
-  - **MULTIPART（M-01〜M-07 対応済み・診断限定）**:
-    - 属性供給契約を特定・解消: `ForgeExistingPatchRefresh.install` で `AttributeMap.supplier` を Epic Fight 正規の `new EpicFightAttributeSupplier(previousSupplier)` で未ラップ時のみラップし、既存属性を全保持しつつ `LivingEntityPatch` 要求属性を供給（全失敗経路で `CapabilityDispatcher` / `providers` + `AttributeMap.supplier` + 新規 `WEIGHT` インスタンスを復元: M-07）。
-    - `ForgeMultipartParentBridge`: `FAILED_ATTACH` / `QUARANTINED` を `(clientSide, levelGeneration, levelKey, parentUuid)` の `TrackKey` で統一（M-05）、Server/Client 双方で `refreshSingle` 実行（M-06）、一過性 `HOLD_STABILIZING` は恒久隔離せず終端 `REJECT_*` のみ `QUARANTINED` として `LightweightHumanoidPatch.compatibilityEnabled()` を `false` 化し実停止（M-04R）。**本番既定は無変更で `STRUCTURAL_MULTIPART` を拒否。** `DamageForwardingGuard` は重複非発生のため本番未接続。
+  - **MULTIPART（M-01〜M-08 修正済み・診断限定、本番既定は `STRUCTURAL_MULTIPART` 拒否維持）**:
+    - **M-04R2**: 終端隔離時に既存機構で状態解除（Server: `PostureManager.forgetState(mob, true)`・`PostureSyncEvents.removeNow(mob)`・`ExecutionVictimProtection.onLeave(mob)`、Client: `ClientPostureStore.remove`・`ClientExecutionProtection.receive(..., false)`、両側: `stopPlaying(BIPED_COMMON_NEUTRALIZED)`）＋`PostureManager.isBlacklisted` で再突入阻止。`VanillaHumanoidCompat.isRegisteredSpider` により蜘蛛型 multipart 拡張を明示遮断。
+    - **M-07R**: `LivingEntityPatch.onConstructed`/`onJoinWorld` バイトコード監査に基づき、`AttributeSnapshot.restore` で `supplier`・`WEIGHT` インスタンス/基底値・`dirtyAttributes` を非破壊復元（`ForgeExistingPatchRefreshTest` 3件で意図的失敗復元を検証済み）。
+    - **M-08**: Server 動的装着直後に `PostureSyncEvents.syncInitialNow(mob)` を送信。`createSyncedEntityData` は `MixinLivingEntity` により無条件定義済みと確認。
 - **ローカル検証済み**:
-  - **NeoForge 1.21.1 / Java 21**: 全 JUnit **`BUILD SUCCESSFUL in 16s`**（`--offline --no-daemon`）。
-  - **Forge 1.20.1 / Java 17**: 全 JUnit **`BUILD SUCCESSFUL in 1m 10s`**（`--offline --no-daemon`）。
-  - **隔離 Forge 1.20.1 実 Client 診断（`-PefpiDiagnosticMultipart=true`, `.efpi-local/forge-diag-mp-20261230-101348-151`）**:
-    - `cataclysm:netherite_monstrosity` 親個体で **Client（tick 119）・Server（tick 118）双方に `LightweightHumanoidPatch`＋`SpecialStateLionfishRenderer` が実装着**。
-    - `inventory.json`: `result=native_pair_captured`, `executionTarget=true`, `assassinationEligible=false`（ボス規則・`ignis`/`maledictus`/`scylla` と同様）、`guard_break=selected_sampled`（121f）・`execution=selected_sampled`（321f）・`assassination=diagnostic_selected_sampled`（337f）。既存9体の結果も維持。
-    - Client tick 139 で `POST_ATTACH_HOLD`（`owner=OWNED`, `partOffset=(0.00, 3.65, 1.65) d=4.01`, `HOLD_STABILIZING`）を恒久隔離せず維持。終了時 Server tick 340 で `EntityPatchProvider.clear()` 由来の `owner=MISSING` → `REJECT_EXTERNAL_OWNER` → `QUARANTINED` 実停止を確認。子 Part は `NOT_LIVING allowed=false` 維持。
-    - `bind Head`（モデル空間）`(0.0, 4.152, -1.082)` と `headPart`（ワールド空間・yaw 未正規化）`(0.00, 3.65, 1.65)` は座標系が異なるため直接差分を離隔距離として認定しない。
-- **未確認・次の作業**:
-  1. 実戦での Posture バー表示、体幹ダメージ、3動作実再生、Part 1.5 倍ダメージ転送・無敵条件（`getAttackState()==4`）・重複処理有無の実測、entity yaw 正規化後の Part AABB と EF 関節位置差の実測。
-  2. NeoForge 側への `refreshSingle` / 属性ラップ / `ForgeMultipartParentBridge` 相当の展開、専用 Server 検証、固定 HEAD の両 loader FULL CI。
+  - **Forge 1.20.1 / Java 17**: 全 JUnit **`BUILD SUCCESSFUL in 49s`**（`ForgeExistingPatchRefreshTest` 含む）。
+  - **NeoForge 1.21.1 / Java 21**: 全 JUnit **`BUILD SUCCESSFUL in 16s`**（前ターン確認、`common`/Forge のみ今回変更）。
+  - **Forge 1.20.1 実戦検証プローブ（`-PefpiCombatProbe=true`, `.efpi-local/forge-combat-mp-20261230-103116-851`）**:
+    - `cataclysm:netherite_monstrosity` 両側装着、Client 装着前に初期 HUD `48.44/48.44` 同期成立。
+    - `headPart` 被弾（`hpLoss=10.57`, `postureLoss=0.63`）vs 本体（`hpLoss=6.43`, `postureLoss=0.36`）比率 `1.644`、Posture 非重複、`getAttackState()==4` 無敵ブロック、`canAssassinate=false`/`tryAssassinate=false`（ボス規則維持）。
+    - `debugBreak` → `SUCCESS`、両側 `broken=true`/`protection=true`/`overrideRender=true`。死亡時両側 `QUARANTINED` となり `prot=false`, `posture=null`, `clientClearedAfterDeath=true`。
+    - 同一座標系の `Head` 関節 vs `headPart` AABB: Bind/Idle `0.758m`、GB tick 10 `0.566m`/`0.483m`、GB tick 25 **`deltaY=-2.506m`（`dist=2.629m`）**。
+    - **処刑阻害の確定要因**: EF モード・全 7 前提成立下で **`ExecutionHandler.calculateExecutionPosition` が `null`**（`ExecutionRange.usesSurfaceDistance` の multipart 除外 × `BodyCollided=true`）。
+- **未確認・判断待ち・次の作業**:
+  1. 設計判断待ち: `Netherite Monstrosity` に対する CE `calculateExecutionPosition`（`BodyCollided=true`）と、GB 崩壊時の `headPart` 垂直乖離 `2.51m` の補正要否。
+  2. 未実施: 実処刑アニメーション完走、途中参加/再接続/Chunk 再読込同期、専用 Server 検証、NeoForge 側への multipart 診断・属性契約展開、固定 HEAD の両 loader FULL CI。
   3. 一般 Multipart 本番許可、独自蜘蛛型拡張、RETARGET/SELECT/QUALITY、main 統合・公開は別承認。

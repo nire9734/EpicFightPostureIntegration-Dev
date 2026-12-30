@@ -17,6 +17,11 @@ allprojects {
                 property 'efpi.diagnosticMultipartParent', 'true'
                 property 'efpi.runtimeDiagnostics', 'true'
             }
+            if (p.hasProperty('efpiCombatProbe')) {
+                property 'efpi.base.combat', 'true'
+                property 'efpi.diagnosticMultipartParent', 'true'
+                property 'efpi.runtimeDiagnostics', 'true'
+            }
         }
         if (p.hasProperty('efpiBaseMods')) {
             p.repositories { flatDir { dirs p.file(p.property('efpiBaseMods')) } }

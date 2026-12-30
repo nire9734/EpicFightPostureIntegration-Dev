@@ -1,18 +1,26 @@
 package dev.nire9734.epicfightposture.compat.humanoid;
 
 import com.mojang.logging.LogUtils;
+import dev.nire9734.epicfightposture.ExecutionVictimProtection;
+import dev.nire9734.epicfightposture.HookGuard;
 import dev.nire9734.epicfightposture.MultipartParentObserver;
 import dev.nire9734.epicfightposture.MultipartParentPolicy;
 import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
+import dev.nire9734.epicfightposture.PostureManager;
+import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
+import dev.nire9734.epicfightposture.client.ClientPostureStore;
+import dev.nire9734.epicfightposture.sync.PostureSyncEvents;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.AABB;
 import net.minecraftforge.entity.PartEntity;
 import org.slf4j.Logger;
+import yesman.epicfight.gameasset.Animations;
 import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 import yesman.epicfight.world.capabilities.entitypatch.EntityPatch;
 import yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch;
+import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -201,8 +209,20 @@ public final class ForgeMultipartParentBridge {
             if (FAILED_ATTACH.contains(key)) {
                 return;
             }
+            // Multipart diagnostic opt-in is strictly limited to humanoid compatibility.
+            // Never expand spider compatibility through this bridge.
+            if (VanillaHumanoidCompat.isRegisteredSpider(mob.getType())) {
+                FAILED_ATTACH.add(key);
+                LOGGER.warn("EFPI MULTIPART DIAG SKIPPED spider patch type={} uuid={}", mob.getType(), key.parentUuid());
+                return;
+            }
             boolean refreshed = ForgeExistingPatchRefresh.refreshSingle(mob, entity.level());
             if (refreshed) {
+                if (!key.clientSide()) {
+                    // M-08: PlayerEvent.StartTracking already ran before dynamic attach and saw no patch.
+                    // Push an initial pristine snapshot so already-tracking clients show the Posture HUD immediately.
+                    HookGuard.run("multipart initial posture sync", () -> PostureSyncEvents.syncInitialNow(mob));
+                }
                 if (PatchAdmissionDiagnostics.first("multipart-attach " + key.clientSide() + " " + key.parentUuid())) {
                     LOGGER.info("EFPI MULTIPART DIAG ATTACHED live patch side={} type={} uuid={} tick={} partOffset={}",
                             key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
@@ -223,14 +243,39 @@ public final class ForgeMultipartParentBridge {
                 }
                 return;
             }
-            // M-04R: terminal anomaly quarantines immediately (disabling stun/hit/render
-            // overrides) without deleting the observer entry or causing re-stabilization loops.
+            // M-04R2: terminal anomaly quarantines immediately (disabling stun/hit/render
+            // overrides AND releasing active EFPI posture/protection/HUD/neutralize state
+            // via existing cleanup mechanisms) without deleting the observer entry.
             if (QUARANTINED.add(key)) {
-                LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} parts={} stable={} owner={} partOffset={} decision={}; disabling EFPI patch overrides",
+                quarantineCleanup(mob, existing, key.clientSide());
+                LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} parts={} stable={} owner={} partOffset={} decision={}; disabled overrides and released EFPI state",
                         key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
                         outcome.tick(), outcome.parts(), outcome.stable(), outcome.ownerState(),
                         outcome.partOffsetSample(), outcome.decision());
             }
+        }
+    }
+
+    private static void quarantineCleanup(Mob mob, EntityPatch<?> existing, boolean clientSide) {
+        if (clientSide) {
+            HookGuard.run("multipart quarantine client posture", () -> ClientPostureStore.remove(mob.getId(), mob.getUUID()));
+            HookGuard.run("multipart quarantine client protection", () -> ClientExecutionProtection.receive(mob.getId(), mob.getUUID(), false));
+        } else {
+            // Release any active guard-break/execution protection lease (lifting AI/goal/damage/projectile
+            // suppression and syncing active=false to tracking clients), forget Posture state
+            // (clearing pending attacks, execution epoch, and sending present=false HUD removal),
+            // and explicitly remove any pristine-only HUD entry in LAST_SENT.
+            HookGuard.run("multipart quarantine server posture", () -> PostureManager.forgetState(mob, true));
+            HookGuard.run("multipart quarantine server hud remove", () -> PostureSyncEvents.removeNow(mob));
+            HookGuard.run("multipart quarantine server protection", () -> ExecutionVictimProtection.onLeave(mob));
+        }
+        if (existing instanceof LivingEntityPatch<?> livingPatch) {
+            HookGuard.run("multipart quarantine stop neutralize", () -> {
+                var animator = livingPatch.getAnimator();
+                if (animator != null) {
+                    animator.stopPlaying(Animations.BIPED_COMMON_NEUTRALIZED);
+                }
+            });
         }
     }
 

@@ -51,7 +51,69 @@ final class ForgeExistingPatchRefresh {
     private static Field providersField;
     private static Field attributeSupplierField;
     private static Field attributeMapInstancesField;
+    private static Field attributeMapDirtyField;
     private static boolean reflectionUnavailable;
+
+    /**
+     * Minimal, non-destructive snapshot of the exact AttributeMap entries that
+     * {@link LivingEntityPatch#onJoinWorld} can touch ({@code supplier},
+     * {@code WEIGHT} instance/base value, and its membership in
+     * {@code dirtyAttributes}). Existing unrelated attributes and modifiers
+     * are never cleared or rewritten.
+     */
+    static final class AttributeSnapshot {
+        final AttributeMap map;
+        final AttributeSupplier previousSupplier;
+        final boolean wrappedSupplier;
+        final Attribute weightAttr;
+        final Map<Attribute, AttributeInstance> instances;
+        final Set<AttributeInstance> dirty;
+        final boolean hadWeightInstance;
+        final AttributeInstance previousWeightInstance;
+        final double previousWeightBase;
+        final boolean weightWasDirty;
+
+        AttributeSnapshot(AttributeMap map,
+                          AttributeSupplier previousSupplier,
+                          boolean wrappedSupplier,
+                          Attribute weightAttr,
+                          Map<Attribute, AttributeInstance> instances,
+                          Set<AttributeInstance> dirty,
+                          boolean hadWeightInstance,
+                          AttributeInstance previousWeightInstance,
+                          double previousWeightBase,
+                          boolean weightWasDirty) {
+            this.map = map;
+            this.previousSupplier = previousSupplier;
+            this.wrappedSupplier = wrappedSupplier;
+            this.weightAttr = weightAttr;
+            this.instances = instances;
+            this.dirty = dirty;
+            this.hadWeightInstance = hadWeightInstance;
+            this.previousWeightInstance = previousWeightInstance;
+            this.previousWeightBase = previousWeightBase;
+            this.weightWasDirty = weightWasDirty;
+        }
+
+        void restore(Field supplierField) throws IllegalAccessException {
+            if (hadWeightInstance && previousWeightInstance != null) {
+                if (Double.compare(previousWeightInstance.getBaseValue(), previousWeightBase) != 0) {
+                    previousWeightInstance.setBaseValue(previousWeightBase);
+                }
+                if (!weightWasDirty && dirty != null) {
+                    dirty.remove(previousWeightInstance);
+                }
+            } else if (!hadWeightInstance && instances != null) {
+                AttributeInstance created = instances.remove(weightAttr);
+                if (created != null && dirty != null) {
+                    dirty.remove(created);
+                }
+            }
+            if (wrappedSupplier && supplierField != null) {
+                supplierField.set(map, previousSupplier);
+            }
+        }
+    }
 
     static RendererDiscoveryRuntime.LiveRefresh refresh(MinecraftServer server,
                                                         Set<ResourceLocation> affectedTypes) {
@@ -143,17 +205,8 @@ final class ForgeExistingPatchRefresh {
         // LivingEntityPatch.onJoinWorld/combat hooks see all EF default attributes
         // without overriding any existing attribute value.
         AttributeMap attrMap = mob.getAttributes();
-        AttributeSupplier previousSupplier = (AttributeSupplier) attributeSupplierField.get(attrMap);
-        boolean wrappedSupplier = false;
-        boolean hadWeightInstance = false;
         Attribute weightAttr = EpicFightAttributes.WEIGHT.get();
-        Map<Attribute, AttributeInstance> attrInstances = attributeMapInstancesField == null
-                ? null : (Map<Attribute, AttributeInstance>) attributeMapInstancesField.get(attrMap);
-        if (!(previousSupplier instanceof EpicFightAttributeSupplier)) {
-            hadWeightInstance = attrInstances != null && attrInstances.containsKey(weightAttr);
-            attributeSupplierField.set(attrMap, new EpicFightAttributeSupplier(previousSupplier));
-            wrappedSupplier = true;
-        }
+        AttributeSnapshot attrSnapshot = captureAndWrapAttributes(attrMap, weightAttr);
 
         CapabilityDispatcher previousDispatcher = null;
         ICapabilityProvider[] previousProviders = null;
@@ -218,8 +271,9 @@ final class ForgeExistingPatchRefresh {
             }
             return true;
         } catch (ReflectiveOperationException | RuntimeException | Error failure) {
-            // M-07 rollback: restore original capability dispatcher AND original attribute supplier/state
-            // across ALL failure paths (onConstructed, provider insertion, lookup check, and onJoinWorld).
+            // M-07R rollback: restore capability dispatcher AND AttributeMap
+            // (supplier, WEIGHT instance/base value, and dirtyAttributes entry)
+            // without disturbing unrelated attributes or modifiers.
             if (dispatcherModified) {
                 if (previousDispatcher == null) {
                     dispatcherField.set(mob, null);
@@ -227,14 +281,30 @@ final class ForgeExistingPatchRefresh {
                     providersField.set(previousDispatcher, previousProviders);
                 }
             }
-            if (wrappedSupplier) {
-                attributeSupplierField.set(attrMap, previousSupplier);
-                if (!hadWeightInstance && attrInstances != null) {
-                    attrInstances.remove(weightAttr);
-                }
-            }
+            attrSnapshot.restore(attributeSupplierField);
             throw failure;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static AttributeSnapshot captureAndWrapAttributes(AttributeMap attrMap, Attribute weightAttr)
+            throws IllegalAccessException {
+        AttributeSupplier previousSupplier = (AttributeSupplier) attributeSupplierField.get(attrMap);
+        Map<Attribute, AttributeInstance> attrInstances = attributeMapInstancesField == null
+                ? null : (Map<Attribute, AttributeInstance>) attributeMapInstancesField.get(attrMap);
+        Set<AttributeInstance> dirty = attributeMapDirtyField == null
+                ? null : (Set<AttributeInstance>) attributeMapDirtyField.get(attrMap);
+        boolean hadWeight = attrInstances != null && attrInstances.containsKey(weightAttr);
+        AttributeInstance prevWeight = hadWeight ? attrInstances.get(weightAttr) : null;
+        double prevWeightBase = prevWeight != null ? prevWeight.getBaseValue() : Double.NaN;
+        boolean weightWasDirty = prevWeight != null && dirty != null && dirty.contains(prevWeight);
+        boolean wrappedSupplier = false;
+        if (!(previousSupplier instanceof EpicFightAttributeSupplier)) {
+            attributeSupplierField.set(attrMap, new EpicFightAttributeSupplier(previousSupplier));
+            wrappedSupplier = true;
+        }
+        return new AttributeSnapshot(attrMap, previousSupplier, wrappedSupplier, weightAttr,
+                attrInstances, dirty, hadWeight, prevWeight, prevWeightBase, weightWasDirty);
     }
 
     private static synchronized boolean resolveReflection() {
@@ -245,14 +315,23 @@ final class ForgeExistingPatchRefresh {
             Field providers = CapabilityDispatcher.class.getDeclaredField("caps");
             Field supplier = null;
             Field instances = null;
+            Field dirty = null;
             for (Field f : AttributeMap.class.getDeclaredFields()) {
                 if (f.getType() == AttributeSupplier.class) {
                     if (supplier != null) {
                         throw new IllegalStateException("Ambiguous AttributeSupplier field on AttributeMap");
                     }
                     supplier = f;
-                } else if (f.getType() == Map.class && instances == null) {
+                } else if (f.getType() == Map.class) {
+                    if (instances != null) {
+                        throw new IllegalStateException("Ambiguous Map field on AttributeMap");
+                    }
                     instances = f;
+                } else if (f.getType() == Set.class) {
+                    if (dirty != null) {
+                        throw new IllegalStateException("Ambiguous Set field on AttributeMap");
+                    }
+                    dirty = f;
                 }
             }
             if (supplier == null) {
@@ -262,10 +341,12 @@ final class ForgeExistingPatchRefresh {
             providers.setAccessible(true);
             supplier.setAccessible(true);
             if (instances != null) instances.setAccessible(true);
+            if (dirty != null) dirty.setAccessible(true);
             dispatcherField = dispatcher;
             providersField = providers;
             attributeSupplierField = supplier;
             attributeMapInstancesField = instances;
+            attributeMapDirtyField = dirty;
             return true;
         } catch (ReflectiveOperationException | RuntimeException exception) {
             reflectionUnavailable = true;
