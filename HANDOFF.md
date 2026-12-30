@@ -1,31 +1,26 @@
-# HANDOFF — 個体別 S2C 追従同期 `EntityFollowGate` 実装完了・再監査待ち（コード固定 `6422b16`）
+# HANDOFF — 個体別追従ゲート実追従状態連動修正完了・独立確認待ち（コード固定 `106dc43`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `6422b163cf6ec95175e01a01942774c23836a64a`**）。
+- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `106dc43815d7f58208cdfa869eb7c731fb1e9a71`**）。
 - **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054`・code `0022078`）。
 - **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
-- **保全済み検証 JAR（`.efpi-local/manual-verify-6422b16/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
-  - Forge 1.20.1: `2FB1110B44FCCAD563858A1477BEBDCAF27810F98FF9DE84F6A31369D46BAB56`
-  - NeoForge 1.21.1: `94B140A8671DEEA94827F4F6AFB7802A5C83FFFC0D9963009B40FB961779BEA4`
+- **保全済み検証 JAR（`.efpi-local/manual-verify-106dc43/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
+  - Forge 1.20.1: `9475327D6C553E8DCC20A35D4A0553D045308B379F19C1E7468333836C4F669E`
+  - NeoForge 1.21.1: `0E83709BBF32552FCDE0D735110A828ECAC84A9FA642E22E5EDCFCB4D875017A`
   - 配置済み検証環境（SHA-256 一致確認済み）: `.efpi-local/dedserver-multipart/mods/`、`.efpi-local/neoforge-verify-mods/`、`.efpi-local/neoforge-smoke-server/server/mods/`。
-  - 旧保全 JAR（`434fb7d` / `d231d63` / `e4c7f60` / `aeca8ca` / `0022078` / `6aa2c06`）は未変更維持。
-- **今回実装（`6422b16` — 20ファイル・Forge/NeoForge 対称）**:
-  - **個体別 S2C 追従許可同期 `EntityFollowGate`**（`NetworkProtocol`: `"mod 3.4.1 (rig-sync v3)"`）:
-    - 共通 `EntityFollowGate`（`FORMAT_VERSION = 1`・`MAX_FRAME_BYTES = 128`・`(entityId, entityUuid, approvalGeneration, sequence, allowed)`）。
-    - Forge `EntityFollowGatePacket`（ID `8`・`PLAY_TO_CLIENT`）／NeoForge `EntityFollowGatePayload`（`playToClient`）。
-    - Server `ServerTracker`: 変化時・`StartTracking`（`forceSend=true`）のみ送信し、毎 tick 送信を抑制。死亡・離脱時は終端 `allowed=false` 送信後に追跡解除。
-    - Client `ClientStore`: 未受信・UUID 不一致・`approvalGeneration` 不一致・旧 `sequence` は fail-closed 拒否。Entity ID 再利用時は新 UUID で置換し、旧 UUID での `remove` は無視。
-    - `VanillaHumanoidCompat` / `NeoForgeAutoCompatibility` の 5 引数 `evaluateFollowEligibility` で、**Client 自身の実 Armature 契約検証 AND `EntityFollowGate.CLIENT.isAllowed(...)`** の両成立を要求。
-    - `LoggingIn` / `LoggingOut` / `ServerStoppedEvent` / Client `LevelEvent.Unload` / `clearAll()` でキャッシュを破棄。
-- **自動検証結果**:
-  - **`6422b16` Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**590/590 passed**、`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar`・`EntityFollowGateTest`・実 `FriendlyByteBuf` `EntityFollowGatePacketCodecTest` 含む）。
-  - **`6422b16` NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**557/557 passed**、`EntityFollowGateTest`・実 `RegistryFriendlyByteBuf` `EntityFollowGatePayloadCodecTest` 含む）。
-  - （参考・前コード `6aa2c06`）Dedicated Server 実起動確認済み: Forge `EXIT=0`・`Done (5.274s)!`・schema `2→3` 移行・保存済み `Netherite Monstrosity` fail-closed 停止 / NeoForge `EXIT=0`・`Done (2.042s)!`・schema `2→3` 移行・2 ターゲット登録。`6422b16` JAR は配置済み・再起動確認は未実施。
-- **回帰テスト実証事項（`EntityFollowGateTest`）**:
-  - `Server = 旧 Armature / Client = 新 Armature` の同一個体乖離が、Server 発の個体別 `allowed=false` 受信で双方停止することを確認。
-  - 逆方向（`Server = 許可 / Client = 旧 Armature`）でも Client 実 Armature 検査で停止することを確認。
-  - Entity ID 再利用、旧世代/旧 `sequence` パケット拒否、`EntityType` 承認世代変更による旧許可失効、`StartTracking` 強制送信、同一状態時の再送抑制、死亡/離脱時の終端拒否を確認。
+  - 旧保全 JAR（`434fb7d` / `d231d63` / `e4c7f60` / `aeca8ca` / `0022078` / `6aa2c06` / `6422b16`）は未変更維持。
+- **今回修正（`106dc43` — 4ファイル・Forge/NeoForge 対称・既存 `EntityFollowGate` 通信基盤利用）**:
+  - **骨格適格性と実 Part 追従成立状態の分離**: `MultipartRuntimeController.isFollowEstablished(key, entityInstance, mode, expectedSkeletonGeneration)` を追加。許可済みインスタンス・非隔離・非所有権喪失・非 HOLD・非空 `binding`・`skeletonGeneration` 一致・（`PRODUCTION` 時は `isProductionFollowEligible()`）を要求。
+  - **送信順序を実追従処理後に変更**: Forge `ForgeMultipartParentBridge.updatePartFollow` / NeoForge `NeoForgeMultipartParentBridge.updatePartFollow` で、`CONTROLLER.updateFollow(...)` の完了・例外処理後にのみ `syncFollowGate(mob, true, false)` を送信。
+  - **失効経路の網羅**: 死亡/離脱、骨格不適格、`rawParts` 欠損/所有異常、`updateFollow` 例外（ロールバック後）、`binding == null`、証拠不足（`rejectedProductionEvidence` / `PRODUCTION` での `PROXIMITY_ONLY_DIAGNOSTIC`）、`HOLD_STABILIZING`、`HOLD_OWNER_UNAVAILABLE`、隔離（`quarantineCleanup`）、`tickPostEntityFollow` での追跡解除時に `revokeFollowGate` で即時失効。
+  - **`StartTracking` 厳格化**: 骨格適格性のみでの許可送信を廃止。`isFollowEnabled` / `LightweightHumanoidPatch` / 所有権 `OWNED` / 有効所有 Part / `CONTROLLER.isFollowEstablished(...)` / 骨格適格性の全成立時のみ `allowed=true` を送信し、不成立時は既存追跡者含め失効させたうえで参加プレイヤーへ `allowed=false` を送信。
+- **自動検証結果（`106dc43`）**:
+  - **Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**591/591 passed**・`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar` 含む）。
+  - **NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**558/558 passed**）。
+  - **追加テスト**: `MultipartRuntimeControllerTest.tracksFollowEstablishmentSeparatelyFromSkeletonEligibility`（未バインド・1 tick 中立・2 tick 連続バインド・`skeletonGeneration` 不一致・`HOLD_STABILIZING`・所有権喪失/復帰・隔離・`PRODUCTION` での `PROXIMITY_ONLY_DIAGNOSTIC` 拒否）。
+  - **Forge 1.20.1 Dedicated Server 実起動**（`dedserver-multipart`, `-Defpi.enableMultipartProductionCandidate=true`）: **`EXIT=0`**・`Done (5.895s)!`・stderr 空・保存済み `Netherite Monstrosity` の `HOLD_OWNER_UNAVAILABLE` → `OWNER_UNAVAILABLE_TIMEOUT` 隔離・状態解放までエラーなく完走。ログ: `.efpi-local/manual-verify-106dc43/forge-boot.log`。
+  - **NeoForge 1.21.1 Dedicated Server 実起動**（`neoforge-smoke-server`）: **`EXIT=0`**・`Done (0.956s)!`・stderr 空・`EFPI registered 2 NeoForge automatic compatibility target(s)`・エラーなし。ログ: `.efpi-local/manual-verify-106dc43/neoforge-boot.log`。
 - **未確認・保留事項**:
-  - **独立再監査完了まで手動検証は保留**（`dedserver-multipart` / `neoforge-smoke-server` は新 JAR 配置済み）。
+  - **独立確認完了まで手動検証・正式 FULL CI は保留**（両手動検証環境へ `106dc43` JAR 配置済み）。
   - 実 Client 接続が必要な検証（S2C 初回スナップショット & 個体別追従許可受信、Server/Client 実 `contractHash`・`STRICT_GEOMETRY_PROXIMITY` 一致、Part 追従位置・ダメージ転送・ガードブレイク・処刑・死亡解放、再接続・Chunk 再読込、競合・取消・戦闘中延期・canonical 復帰、旧個体 vs 新規個体）。
   - 複数クライアント（2 アカウント同時接続）は追加アカウント不在のため実環境未検証。
-- **承認境界**: **手動検証着手（独立再監査後）・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
+- **承認境界**: **手動検証着手（独立確認後）・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
