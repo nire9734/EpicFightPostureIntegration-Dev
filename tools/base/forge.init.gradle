@@ -27,6 +27,10 @@ allprojects {
                 }
                 property 'efpi.runtimeDiagnostics', 'true'
             }
+            if (p.hasProperty('efpiKoboleProbe')) {
+                property 'efpi.base.kobole', 'true'
+                property 'efpi.runtimeDiagnostics', 'true'
+            }
         }
         if (p.hasProperty('efpiBaseMods')) {
             p.repositories { flatDir { dirs p.file(p.property('efpiBaseMods')) } }

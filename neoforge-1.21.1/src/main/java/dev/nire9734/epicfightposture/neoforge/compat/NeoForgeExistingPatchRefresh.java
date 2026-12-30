@@ -93,26 +93,54 @@ public final class NeoForgeExistingPatchRefresh {
         }
 
         void restore() {
-            try {
-                if (wrappedSupplier && supplierField != null) {
+            // M-19: isolate every restore step so one failure never aborts remaining restorations.
+            if (wrappedSupplier && supplierField != null) {
+                try {
                     supplierField.set(map, previousSupplier);
+                } catch (IllegalAccessException | RuntimeException ex) {
+                    LOGGER.warn("EFPI NeoForge attribute rollback could not restore supplier", ex);
                 }
-                if (instances != null) {
-                    AttributeInstance current = instances.get(weightAttr);
-                    if (!hadWeight) {
+            }
+            if (instances != null) {
+                AttributeInstance current = null;
+                try {
+                    current = instances.get(weightAttr);
+                } catch (RuntimeException ex) {
+                    LOGGER.warn("EFPI NeoForge attribute rollback could not inspect WEIGHT instance", ex);
+                }
+                if (!hadWeight) {
+                    try {
                         instances.remove(weightAttr);
-                        if (current != null && toSync != null) toSync.remove(current);
-                        if (current != null && toUpdate != null) toUpdate.remove(current);
-                    } else if (previousWeight != null) {
-                        if (Double.isFinite(previousWeightBase)) {
-                            previousWeight.setBaseValue(previousWeightBase);
+                    } catch (RuntimeException ex) {
+                        LOGGER.warn("EFPI NeoForge attribute rollback could not remove created WEIGHT", ex);
+                    }
+                    if (current != null && toSync != null) {
+                        try { toSync.remove(current); } catch (RuntimeException ex) {
+                            LOGGER.warn("EFPI NeoForge attribute rollback could not clean attributesToSync", ex);
                         }
-                        if (!weightWasSync && toSync != null) toSync.remove(previousWeight);
-                        if (!weightWasUpdate && toUpdate != null) toUpdate.remove(previousWeight);
+                    }
+                    if (current != null && toUpdate != null) {
+                        try { toUpdate.remove(current); } catch (RuntimeException ex) {
+                            LOGGER.warn("EFPI NeoForge attribute rollback could not clean attributesToUpdate", ex);
+                        }
+                    }
+                } else if (previousWeight != null) {
+                    if (Double.isFinite(previousWeightBase)) {
+                        try { previousWeight.setBaseValue(previousWeightBase); } catch (RuntimeException ex) {
+                            LOGGER.warn("EFPI NeoForge attribute rollback could not restore WEIGHT base value", ex);
+                        }
+                    }
+                    if (!weightWasSync && toSync != null) {
+                        try { toSync.remove(previousWeight); } catch (RuntimeException ex) {
+                            LOGGER.warn("EFPI NeoForge attribute rollback could not restore attributesToSync", ex);
+                        }
+                    }
+                    if (!weightWasUpdate && toUpdate != null) {
+                        try { toUpdate.remove(previousWeight); } catch (RuntimeException ex) {
+                            LOGGER.warn("EFPI NeoForge attribute rollback could not restore attributesToUpdate", ex);
+                        }
                     }
                 }
-            } catch (IllegalAccessException ignored) {
-                LOGGER.warn("EFPI NeoForge attribute rollback could not restore AttributeMap");
             }
         }
     }
@@ -142,18 +170,22 @@ public final class NeoForgeExistingPatchRefresh {
         }
     }
 
+    /**
+     * M-17: Always captures an {@link AttributeSnapshot} for {@code weightAttr}
+     * (whether missing or pre-existing), wrapping {@link AttributeSupplier} only
+     * when {@code weightAttr} is absent.
+     */
     @SuppressWarnings("unchecked")
     static AttributeSnapshot captureAndEnsureWeight(AttributeMap attrMap, Holder<Attribute> weightAttr) {
-        if (attrMap == null || weightAttr == null || attrMap.hasAttribute(weightAttr)) {
+        if (attrMap == null || weightAttr == null) {
             return null;
         }
         if (!resolveAttributeReflection()) {
             return null;
         }
         try {
+            boolean missing = !attrMap.hasAttribute(weightAttr);
             AttributeSupplier previousSupplier = (AttributeSupplier) supplierField.get(attrMap);
-            Map<Holder<Attribute>, AttributeInstance> prevDefaults =
-                    (Map<Holder<Attribute>, AttributeInstance>) supplierInstancesField.get(previousSupplier);
             Map<Holder<Attribute>, AttributeInstance> instances =
                     (Map<Holder<Attribute>, AttributeInstance>) attributesField.get(attrMap);
             Set<AttributeInstance> toSync = (Set<AttributeInstance>) toSyncField.get(attrMap);
@@ -164,14 +196,20 @@ public final class NeoForgeExistingPatchRefresh {
             boolean wasSync = prevWeight != null && toSync != null && toSync.contains(prevWeight);
             boolean wasUpdate = prevWeight != null && toUpdate != null && toUpdate.contains(prevWeight);
 
-            Map<Holder<Attribute>, AttributeInstance> copied = new HashMap<>(prevDefaults);
-            copied.putIfAbsent(weightAttr, new AttributeInstance(weightAttr, ignored -> {}));
-            AttributeSupplier expanded = supplierCtor.newInstance(copied);
-            supplierField.set(attrMap, expanded);
-            return new AttributeSnapshot(attrMap, previousSupplier, true, weightAttr,
+            boolean wrappedSupplier = false;
+            if (missing) {
+                Map<Holder<Attribute>, AttributeInstance> prevDefaults =
+                        (Map<Holder<Attribute>, AttributeInstance>) supplierInstancesField.get(previousSupplier);
+                Map<Holder<Attribute>, AttributeInstance> copied = new HashMap<>(prevDefaults);
+                copied.putIfAbsent(weightAttr, new AttributeInstance(weightAttr, ignored -> {}));
+                AttributeSupplier expanded = supplierCtor.newInstance(copied);
+                supplierField.set(attrMap, expanded);
+                wrappedSupplier = true;
+            }
+            return new AttributeSnapshot(attrMap, previousSupplier, wrappedSupplier, weightAttr,
                     instances, toSync, toUpdate, hadWeight, prevWeight, prevWeightBase, wasSync, wasUpdate);
         } catch (ReflectiveOperationException | RuntimeException ex) {
-            LOGGER.warn("EFPI NeoForge could not ensure epicfight:weight on AttributeMap", ex);
+            LOGGER.warn("EFPI NeoForge could not snapshot/ensure epicfight:weight on AttributeMap", ex);
             return null;
         }
     }
@@ -244,8 +282,22 @@ public final class NeoForgeExistingPatchRefresh {
             NeoForgeOwnedPatch owned = (NeoForgeOwnedPatch) current;
             if (owned.initialization().failed()) throw new IllegalStateException("Existing EFPI patch previously failed initialization; unsafe to retry");
             if (owned.initialization().ready() && !current.uninitialized()) return false;
-            initialize(current, mob, level);
-            return true;
+            // M-18: capture/ensure WEIGHT and roll back on failure on retry path too.
+            AttributeSnapshot retrySnapshot = captureAndEnsureWeight(mob.getAttributes(), EpicFightAttributes.WEIGHT);
+            try {
+                initialize(current, mob, level);
+                return true;
+            } catch (RuntimeException | Error exception) {
+                if (retrySnapshot != null) {
+                    try {
+                        retrySnapshot.restore();
+                    } catch (RuntimeException | Error restoreFailure) {
+                        NeoForgeMultipartParentBridge.quarantineFailedRefresh(mob);
+                        LOGGER.warn("EFPI NeoForge retry attribute rollback failed; quarantined {}", mob.getUUID(), restoreFailure);
+                    }
+                }
+                throw exception;
+            }
         }
 
         AttachmentEntityPatchProvider fresh = new AttachmentEntityPatchProvider(mob);
@@ -256,13 +308,36 @@ public final class NeoForgeExistingPatchRefresh {
         if (!NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType()) || mob.getData(attachment) != previous)
             throw new IllegalStateException("Provider/attachment changed before EFPI install");
         AttributeSnapshot attrSnapshot = captureAndEnsureWeight(mob.getAttributes(), EpicFightAttributes.WEIGHT);
-        mob.setData(attachment, fresh);
+        boolean attachmentReplaced = false;
         try {
+            mob.setData(attachment, fresh);
+            attachmentReplaced = true;
             initialize(patch, mob, level);
             return true;
         } catch (RuntimeException | Error exception) {
-            if (mob.getData(attachment) == fresh) mob.setData(attachment, previous);
-            if (attrSnapshot != null) attrSnapshot.restore();
+            // M-19: isolate attachment restoration and attribute restoration; quarantine on incomplete rollback.
+            boolean incomplete = false;
+            if (attachmentReplaced) {
+                try {
+                    if (mob.getData(attachment) == fresh) {
+                        mob.setData(attachment, previous);
+                    }
+                } catch (RuntimeException | Error restoreFailure) {
+                    incomplete = true;
+                    LOGGER.warn("EFPI NeoForge could not restore previous attachment for {}", mob.getUUID(), restoreFailure);
+                }
+            }
+            if (attrSnapshot != null) {
+                try {
+                    attrSnapshot.restore();
+                } catch (RuntimeException | Error restoreFailure) {
+                    incomplete = true;
+                    LOGGER.warn("EFPI NeoForge could not restore attributes for {}", mob.getUUID(), restoreFailure);
+                }
+            }
+            if (incomplete) {
+                NeoForgeMultipartParentBridge.quarantineFailedRefresh(mob);
+            }
             throw exception;
         }
     }

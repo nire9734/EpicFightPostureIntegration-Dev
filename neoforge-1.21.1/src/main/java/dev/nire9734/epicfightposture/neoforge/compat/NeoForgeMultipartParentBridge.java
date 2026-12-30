@@ -109,10 +109,21 @@ public final class NeoForgeMultipartParentBridge {
     }
 
     public static boolean isQuarantined(LivingEntity entity) {
-        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || entity == null) {
+        if (entity == null || !CONTROLLER.hasQuarantined()) {
             return false;
         }
         return CONTROLLER.isQuarantined(keyOf(entity));
+    }
+
+    /** M-19: quarantine an entity when patch rollback itself could not complete cleanly. */
+    static void quarantineFailedRefresh(Mob mob) {
+        if (mob == null || mob.level() == null) return;
+        MultipartRuntimeController.TrackKey key = keyOf(mob);
+        CONTROLLER.markFailedAttach(key);
+        if (CONTROLLER.markQuarantined(key)) {
+            EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+            quarantineCleanup(mob, existing, key.clientSide());
+        }
     }
 
     public static boolean evaluateParent(LivingEntity parent, boolean externallyOwned) {

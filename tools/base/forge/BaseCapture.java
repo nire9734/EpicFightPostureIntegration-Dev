@@ -90,7 +90,8 @@ public final class BaseCapture {
     public static void tick(TickEvent.ClientTickEvent event) {
         String output = System.getProperty("efpi.base.output");
         if (event.phase != TickEvent.Phase.END || output == null || completed
-                || Boolean.getBoolean("efpi.base.combat")) return;
+                || Boolean.getBoolean("efpi.base.combat")
+                || Boolean.getBoolean("efpi.base.kobole")) return;
         Minecraft mc = Minecraft.getInstance();
         try {
             if (!starting && mc.screen != null && mc.getOverlay() == null && mc.level == null

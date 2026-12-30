@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NeoForgeExistingPatchRefreshTest {
@@ -55,10 +54,49 @@ class NeoForgeExistingPatchRefreshTest {
     }
 
     @Test
-    void captureAndEnsureWeightIsNoOpWhenWeightAlreadyPresent() {
-        AttributeSupplier supplier = AttributeSupplier.builder().add(HEALTH, 20.0).add(WEIGHT, 35.0).build();
+    void captureAndEnsureWeightSnapshotsExistingZeroWeightAndRestoresBaseAndSyncState() {
+        // M-17: existing WEIGHT with baseValue == 0.0 must still be captured & restored on failure,
+        // preserving pre-existing modifiers and dirty flags.
+        AttributeSupplier supplier = AttributeSupplier.builder().add(HEALTH, 20.0).add(WEIGHT, 0.0).build();
         AttributeMap map = new AttributeMap(supplier);
-        assertNull(NeoForgeExistingPatchRefresh.captureAndEnsureWeight(map, WEIGHT));
-        assertEquals(35.0, map.getBaseValue(WEIGHT));
+        AttributeInstance existingWeight = map.getInstance(WEIGHT);
+        existingWeight.addTransientModifier(new AttributeModifier(MOD_ID, 7.0, AttributeModifier.Operation.ADD_VALUE));
+        map.getAttributesToSync().clear();
+        map.getAttributesToUpdate().clear();
+
+        NeoForgeExistingPatchRefresh.AttributeSnapshot snapshot =
+                NeoForgeExistingPatchRefresh.captureAndEnsureWeight(map, WEIGHT);
+        assertNotNull(snapshot);
+
+        // Simulate onJoinWorld mutating WEIGHT baseValue and marking sync/update sets before throwing.
+        existingWeight.setBaseValue(95.0);
+        assertTrue(map.getAttributesToSync().contains(existingWeight));
+        assertTrue(map.getAttributesToUpdate().contains(existingWeight));
+
+        snapshot.restore();
+
+        assertEquals(0.0, map.getBaseValue(WEIGHT));
+        assertEquals(7.0, map.getValue(WEIGHT)); // pre-existing modifier preserved
+        assertFalse(map.getAttributesToSync().contains(existingWeight));
+        assertFalse(map.getAttributesToUpdate().contains(existingWeight));
+    }
+
+    @Test
+    void captureAndEnsureWeightPreservesPreExistingSyncFlagOnRollback() {
+        AttributeSupplier supplier = AttributeSupplier.builder().add(HEALTH, 20.0).add(WEIGHT, 0.0).build();
+        AttributeMap map = new AttributeMap(supplier);
+        AttributeInstance existingWeight = map.getInstance(WEIGHT);
+        map.getAttributesToSync().add(existingWeight);
+        map.getAttributesToUpdate().add(existingWeight);
+
+        NeoForgeExistingPatchRefresh.AttributeSnapshot snapshot =
+                NeoForgeExistingPatchRefresh.captureAndEnsureWeight(map, WEIGHT);
+        assertNotNull(snapshot);
+        existingWeight.setBaseValue(42.0);
+        snapshot.restore();
+
+        assertEquals(0.0, map.getBaseValue(WEIGHT));
+        assertTrue(map.getAttributesToSync().contains(existingWeight));
+        assertTrue(map.getAttributesToUpdate().contains(existingWeight));
     }
 }

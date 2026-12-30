@@ -96,6 +96,10 @@ public final class MultipartRuntimeController {
         return (int) (key.levelToken() & 0x7FFF_FFFFL);
     }
 
+    public boolean hasQuarantined() {
+        return !quarantined.isEmpty();
+    }
+
     public boolean isQuarantined(TrackKey key) {
         return key != null && quarantined.contains(key);
     }
