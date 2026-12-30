@@ -46,6 +46,12 @@ Rendererの種類から対応候補を見つける処理と、実個体にPatch�
 
 [MoreHitboxesMultipartCompatibility](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60/common/src/main/java/dev/nire9734/epicfightposture/MoreHitboxesMultipartCompatibility.java#L38-L43) は任意Modのmarker interfaceと共有Mobクラスへの既知Mixin由来の両メソッドを確認する。markerを実装しない通常Mobに限る限定例外。単なるMod存在、名前一致、実行時falseでは許可しない。真のPart所有Mobは従来どおり拒否する。
 
+### 5. 身体型・取得backend分離とMultipart親安全契約（`feature/body-profile-compatibility`）
+
+- **ARCH**: `common` の `compat.profile`（`ModelBackendKind` / `BodyProfileKind` / `CompatClassification` / `BodyProfileContracts`）でモデル実装方式（`VANILLA_HUMANOID_MODEL` / `VANILLA_SPIDER_MODEL` / `MODEL_PART` / `GECKO_LIB` / `LIONFISH`）と身体型（`HUMANOID` / `SPIDER` / `UNSUPPORTED`）を分離。既存専用サーバー報告カテゴリ（`VANILLA_HUMANOID` / `EXTENDED_HUMANOID` / `VANILLA_SPIDER`）を `toLegacyCategory` で維持。Forge `HumanoidClientDiscovery` に接続済み。
+- **DETECT**: `LionfishSourceRigAdapter.capture` が `model.root()` および `getAllParts()` の祖先走査から到達可能ルートを収集（推測姿勢なし・既存の `reflectedPartNames` 維持）。
+- **MULTIPART**: `common` の `MultipartParentPolicy`（`evaluateParent` / `DamageForwardingGuard`）で非Living拒否、外部所有拒否、有限AABB・相対距離上限、Part IDトポロジ安定性、同一tick/攻撃者重複抑止を契約化。**一般の本番許可は未承認のため既定は `HOLD_PRODUCTION_DISABLED`**（診断opt-in `-Defpi.diagnosticMultipartParent=true`）。NeoForge `build.gradle` の明示 source/test set へ追加済み。
+
 ## Netherite Monstrosityの現在地（観測）
 
 Cataclysm 3.31 / Forge。拡張人型、Descriptor、Mesh、Renderer、型登録が成立。親個体の STRUCTURAL_MULTIPART、子の NOT_LIVING で停止。人型判定の不足ではない。隔離ガードブレイク121フレームで描画を取得し、ユーザーは身体構造の破綻なしと判断（自然さの改善は別）。

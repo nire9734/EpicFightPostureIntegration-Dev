@@ -5,6 +5,9 @@ import com.mojang.logging.LogUtils;
 import dev.nire9734.epicfightposture.compat.humanoid.HumanoidEnvironmentFingerprint;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryUpload;
 import dev.nire9734.epicfightposture.compat.humanoid.VanillaHumanoidCompat;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileContracts;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfileKind;
+import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import dev.nire9734.epicfightposture.network.BridgeNetwork;
 import dev.nire9734.epicfightposture.network.HumanoidDiscoveryUploadPacket;
 import dev.nire9734.epicfightposture.network.HumanoidDiscoveryRefreshPacket;
@@ -55,10 +58,12 @@ public final class HumanoidClientDiscovery {
 
             inspected.add(id);
             Object model = livingRenderer.getModel();
-            if (model instanceof HumanoidModel<?>) {
+            if (model instanceof HumanoidModel<?>
+                    && BodyProfileContracts.classify(ModelBackendKind.VANILLA_HUMANOID_MODEL, BodyProfileKind.HUMANOID).accepted()) {
                 vanillaHumanoid.add(id);
                 vanillaHumanoidTypes.add(entityType);
-            } else if (model instanceof SpiderModel<?>) {
+            } else if (model instanceof SpiderModel<?>
+                    && BodyProfileContracts.classify(ModelBackendKind.VANILLA_SPIDER_MODEL, BodyProfileKind.SPIDER).accepted()) {
                 vanillaSpider.add(id);
                 vanillaSpiderTypes.add(entityType);
             }

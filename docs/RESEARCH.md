@@ -12,7 +12,7 @@
 | 3.4.1基準実装 | [4854484](https://github.com/nire9734/EpicFightPostureIntegration-Dev/tree/4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60) | 現行mainの統合前コード、元READMEもここ |
 | 統合前の文書main | [8282a7a](https://github.com/nire9734/EpicFightPostureIntegration-Dev/tree/8282a7a900819621c55e7bc7c752692b3092e93d) | 旧管理文書履歴 |
 
-固定SHAを参照し、旧refに依存しない。元の3.5.0・4.0.0・base-3.4.1は現時点で残存、保全タグは未作成（GitHub連携にタグ作成機能なし）。**タグを作りリモートSHAの一致と必要資産の保全を確認するまで旧ブランチを削除しない。** 第三者JAR・生データ・生成HTML・期限付きCI artifactはGitだけでは復元できない。
+固定SHAを参照し、旧refに依存しない。元の3.5.0・4.0.0・base-3.4.1は現時点で残存、**保全タグ4件は作成・リモートSHA照合済み**（下記参照）。旧ブランチの削除は未実施（別承認後のみ）。第三者JAR・生データ・生成HTML・期限付きCI artifactはGitだけでは復元できない。
 
 ## 再利用判断
 
@@ -41,13 +41,13 @@
 
 文書再編前の [Dev main全体](https://github.com/nire9734/EpicFightPostureIntegration-Dev/tree/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs)（e7623ddbcfbac1648a4543bc3d6455b6a43fa358）は新mainの祖先として残る。旧仕様・BASE・MULTIPART・研究の原文はこの固定ツリーにあり、現行ツリーから取り除いても内容は保持される。[作業準備時の承認範囲](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/913379203a14750d87d37e5efc09b6c4c33fbc3c/docs/ai/current/ROADMAP.md) も作業ブランチの祖先に残る。旧4.0.0のFOUNDATION.1–9、INTEGRATION.1、構造/取付研究、旧3.5.0の監査・保守記録は必要時のみ上記から取得。
 
-保全タグの予定（未作成、認証済みDevローカル環境でのみ実施）:
+保全タグ（作成・`git ls-remote --tags origin` 照合済み、旧ブランチ未削除）:
 
-| 保全タグ | 固定SHA |
-| --- | --- |
-| archive/3.5.0-research | 8fb94a73a2a5b9a8898790f4edda5962a3fa1a0a |
-| archive/4.0.0-research | b6842911435082b4080937c6b0bcb6de527cba9a |
-| archive/base-3.4.1 | 4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60 |
-| archive/pre-doc-consolidation | e7623ddbcfbac1648a4543bc3d6455b6a43fa358 |
+| 保全タグ | 固定SHA | 状態 |
+| --- | --- | --- |
+| archive/3.5.0-research | 8fb94a73a2a5b9a8898790f4edda5962a3fa1a0a | 作成・一致確認済み |
+| archive/4.0.0-research | b6842911435082b4080937c6b0bcb6de527cba9a | 作成・一致確認済み |
+| archive/base-3.4.1 | 4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60 | 作成・一致確認済み |
+| archive/pre-doc-consolidation | e7623ddbcfbac1648a4543bc3d6455b6a43fa358 | 作成・一致確認済み |
 
-`git fetch origin` 後、originがDevリポジトリであること、各固定SHAの存在、タグ未作成または同一SHAを確認。例: `git tag archive/4.0.0-research b6842911435082b4080937c6b0bcb6de527cba9a`、`git push origin refs/tags/archive/4.0.0-research`、`git ls-remote --tags origin refs/tags/archive/4.0.0-research`（軽量タグ）。他のタグも同様。既存タグを強制変更しない。旧ブランチ削除はこれらの照合・必要なローカル資産保全・別承認後のみ。保全完了時は表の状態を更新し手順の完了報告を追記し続けない。
+既存タグを強制変更しない。旧ブランチ削除は必要なローカル資産保全・別承認後のみ。

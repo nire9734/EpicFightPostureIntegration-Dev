@@ -36,11 +36,26 @@ public final class LionfishSourceRigAdapter {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(key, "key");
 
+        Set<AdvancedModelBox> reachableRoots = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        List<AdvancedModelBox> roots = new ArrayList<>();
+        BasicModelPart modelRoot = model.root();
+        if (modelRoot instanceof AdvancedModelBox rootBox && rootBox.getParent() == null && reachableRoots.add(rootBox)) {
+            roots.add(rootBox);
+        }
         List<AdvancedModelBox> allParts = new ArrayList<>();
-        for (AdvancedModelBox part : model.getAllParts()) if (part != null) allParts.add(part);
-        if (allParts.isEmpty()) throw new IllegalArgumentException("Lionfish model exposes no AdvancedModelBox parts");
-
-        List<AdvancedModelBox> roots = allParts.stream().filter(part -> part.getParent() == null).toList();
+        for (AdvancedModelBox part : model.getAllParts()) {
+            if (part != null) allParts.add(part);
+        }
+        for (AdvancedModelBox part : allParts) {
+            AdvancedModelBox top = part;
+            Set<AdvancedModelBox> walk = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+            while (top.getParent() != null && walk.add(top)) {
+                top = top.getParent();
+            }
+            if (reachableRoots.add(top)) {
+                roots.add(top);
+            }
+        }
         if (roots.isEmpty()) throw new IllegalArgumentException("Lionfish model exposes no root AdvancedModelBox");
 
         Map<AdvancedModelBox, String> reflectedNames = reflectedPartNames(model);
