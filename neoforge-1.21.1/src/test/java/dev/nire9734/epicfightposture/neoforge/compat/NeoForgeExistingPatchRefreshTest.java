@@ -82,7 +82,8 @@ class NeoForgeExistingPatchRefreshTest {
     }
 
     @Test
-    void captureAndEnsureWeightPreservesPreExistingSyncFlagOnRollback() {
+    void captureAndEnsureWeightRestoresPreExistingSyncFlagEvenIfClearedBeforeFailure() {
+        // M-17R: symmetric restoration must re-add lost pre-existing sync/update flags.
         AttributeSupplier supplier = AttributeSupplier.builder().add(HEALTH, 20.0).add(WEIGHT, 0.0).build();
         AttributeMap map = new AttributeMap(supplier);
         AttributeInstance existingWeight = map.getInstance(WEIGHT);
@@ -93,10 +94,42 @@ class NeoForgeExistingPatchRefreshTest {
                 NeoForgeExistingPatchRefresh.captureAndEnsureWeight(map, WEIGHT);
         assertNotNull(snapshot);
         existingWeight.setBaseValue(42.0);
-        snapshot.restore();
+        map.getAttributesToSync().clear();
+        map.getAttributesToUpdate().clear();
 
+        assertTrue(snapshot.restore());
         assertEquals(0.0, map.getBaseValue(WEIGHT));
         assertTrue(map.getAttributesToSync().contains(existingWeight));
         assertTrue(map.getAttributesToUpdate().contains(existingWeight));
+    }
+
+    @Test
+    void restoreReportsFalseAndContinuesRemainingStepsWhenOneStepThrows() {
+        // M-19R1: failure in one restore step must return false AND still restore remaining state.
+        AttributeSupplier supplier = AttributeSupplier.builder().add(HEALTH, 20.0).add(WEIGHT, 0.0).build();
+        AttributeMap map = new AttributeMap(supplier);
+        AttributeInstance existingWeight = map.getInstance(WEIGHT);
+        existingWeight.setBaseValue(55.0);
+
+        java.util.Set<AttributeInstance> throwingSync = new java.util.AbstractSet<>() {
+            @Override public boolean add(AttributeInstance e) { throw new IllegalStateException("injected sync failure"); }
+            @Override public boolean remove(Object o) { throw new IllegalStateException("injected sync failure"); }
+            @Override public java.util.Iterator<AttributeInstance> iterator() { return java.util.Collections.emptyIterator(); }
+            @Override public int size() { return 0; }
+        };
+        java.util.Set<AttributeInstance> updateSet = new java.util.HashSet<>();
+        updateSet.add(existingWeight);
+
+        var snapshot = new NeoForgeExistingPatchRefresh.AttributeSnapshot(
+                map, supplier, false, WEIGHT,
+                java.util.Map.of(WEIGHT, existingWeight),
+                throwingSync, updateSet,
+                true, existingWeight, 0.0, false, false
+        );
+
+        assertFalse(snapshot.restore());
+        // Even though toSync.remove threw, baseValue AND toUpdate cleanup MUST have completed.
+        assertEquals(0.0, existingWeight.getBaseValue());
+        assertFalse(updateSet.contains(existingWeight));
     }
 }

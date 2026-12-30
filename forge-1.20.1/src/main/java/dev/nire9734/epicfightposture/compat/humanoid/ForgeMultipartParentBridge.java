@@ -223,6 +223,18 @@ public final class ForgeMultipartParentBridge {
             return;
         }
         EpicFightPatchOwnership.State ownerState = EpicFightPatchOwnership.state(entity.getType());
+        if (ownerState == EpicFightPatchOwnership.State.MISSING
+                || ownerState == EpicFightPatchOwnership.State.UNKNOWN) {
+            // World-leave / registry-teardown clears CUSTOM_CAPABILITIES (State.MISSING) before
+            // the final tick completes. Do NOT misclassify that as a foreign mod takeover
+            // (REJECT_EXTERNAL_OWNER -> QUARANTINED); fail closed by pausing follow only.
+            CONTROLLER.pauseFollowForHold(key);
+            if (PatchAdmissionDiagnostics.first("multipart-owner-missing " + key.clientSide() + " " + key.parentUuid() + " " + ownerState)) {
+                LOGGER.info("EFPI MULTIPART DIAG HOLD_OWNER_UNAVAILABLE side={} type={} uuid={} owner={}; follow paused without false external-owner quarantine",
+                        key.clientSide() ? "CLIENT" : "SERVER", entity.getType(), key.parentUuid(), ownerState);
+            }
+            return;
+        }
         EvalOutcome outcome = evaluateOutcome(entity, ownerState);
         if (outcome == null || !(entity instanceof Mob mob)) {
             return;

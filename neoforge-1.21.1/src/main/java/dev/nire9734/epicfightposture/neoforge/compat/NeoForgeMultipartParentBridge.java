@@ -229,8 +229,17 @@ public final class NeoForgeMultipartParentBridge {
         if (CONTROLLER.isQuarantined(key)) {
             return;
         }
-        boolean externallyOwned = !NeoForgeAutoCompatibility.isOwnedByEfpi(entity.getType());
-        EvalOutcome outcome = evaluateOutcome(entity, externallyOwned);
+        boolean ownedByEfpi = NeoForgeAutoCompatibility.isOwnedByEfpi(entity.getType());
+        boolean foreignOwner = NeoForgeAutoCompatibility.isExternallyPatched(entity.getType());
+        if (!ownedByEfpi && !foreignOwner) {
+            CONTROLLER.pauseFollowForHold(key);
+            if (PatchAdmissionDiagnostics.first("neo-multipart-owner-missing " + key.clientSide() + " " + key.parentUuid())) {
+                LOGGER.info("EFPI NEOFORGE MULTIPART HOLD_OWNER_UNAVAILABLE side={} type={} uuid={}; follow paused without false external-owner quarantine",
+                        key.clientSide() ? "CLIENT" : "SERVER", entity.getType(), key.parentUuid());
+            }
+            return;
+        }
+        EvalOutcome outcome = evaluateOutcome(entity, foreignOwner);
         if (outcome == null || !(entity instanceof Mob mob)) {
             return;
         }
