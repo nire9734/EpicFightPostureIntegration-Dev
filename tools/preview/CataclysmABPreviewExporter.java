@@ -514,6 +514,58 @@ public final class CataclysmABPreviewExporter {
                 ObservationExperiment.windows(input,Set.of("neutral","look","walk","attack","variant"),
                     bipedSrc,tgt,nameMap,testBMatches);
                 var alternatives = evidence.compare(bipedSrc,tgt,nameMap,testBMatches);
+                if (Boolean.getBoolean("efpi.attach")) {
+                    var frames=new ArrayList<AttachmentTrial.Frame>();
+                    for (var dc:denseClips) {
+                        boolean train=!dc.label().startsWith("EXECUTION ");
+                        for (int t=0;t<dc.models().size();t+=train?10:5) {
+                            var model=new LinkedHashMap<String,AffineTransform>();
+                            for (int j=0;j<dc.jointOrder().size();j++) model.put(dc.jointOrder().get(j),dc.models().get(t).get(j));
+                            frames.add(new AttachmentTrial.Frame(dc.label(),Pose.fromModel(bipedRig,model),train));
+                        }
+                    }
+                    var series=new AttachmentTrial.Series(input);
+                    StructureExperiment.log(boss,"REFERENCE",testBMatches,bipedRig,tgt.rig(),nameMap,0);
+                    var control=new ArrayList<BodyRegionMatcher.MatchPair>();
+                    // Explicit research controls never enter candidate generation or selection.
+                    for (var line:Files.readAllLines(Path.of(System.getProperty("efpi.controls")))) {
+                        var fields=line.split("\\s+");
+                        if (!fields[0].equals(boss)) continue;
+                        var src=bipedRig.joints().stream().filter(j->j.name().equals(fields[1])).toList();
+                        var dst=tgt.rig().joints().stream().filter(j->nameMap.getOrDefault(j.id(),j.name()).equals(fields[2])).toList();
+                        if (src.size()!=1 || dst.size()!=1) throw new IllegalArgumentException("ambiguous control "+line);
+                        var id=src.get(0).id();
+                        control.add(new BodyRegionMatcher.MatchPair(id,sRegById.get(id).distalJoint(),dst.get(0).id(),0,0,0,true));
+                    }
+                    if (control.size()<2) throw new IllegalArgumentException("missing diagnostic controls");
+                    StructureExperiment.log(boss,"CONTROL",control,bipedRig,tgt.rig(),nameMap,0);
+                    var checked=buildArt(tgt,actions,control,sRegs);
+                    var reference=new AttachmentTrial(boss+"/BC",checked,tgt,bipedRig,series);
+                    var trials=new LinkedHashMap<String,AttachmentTrial>();
+                    AttachmentTrial.Result best=null;
+                    String chosen="";
+                    int support=-1;
+                    for (String mode:List.of("NAME_HOLD","NAME_EXPAND","NAME_PROTECT")) {
+                        var pairs=alternatives.get(mode);
+                        if (pairs==null || pairs.size()<2) continue;
+                        int hits=StructureExperiment.lexicalSupport(pairs,bipedRig,tgt.rig(),nameMap);
+                        var trial=new AttachmentTrial(boss+"/"+mode,buildArt(tgt,actions,pairs,sRegs),tgt,bipedRig,series);
+                        trials.put(mode,trial);
+                        var score=trial.run(tgt,frames,true);
+                        // Reopen correspondence on a failed gate. Prefer semantic support before geometric quality.
+                        if (best==null || hits>support || (hits==support &&
+                            (score.failures()<best.failures() || (score.failures()==best.failures() && score.score()<best.score())))) {
+                            best=score; support=hits; chosen=mode;
+                        }
+                        System.out.println("ITER "+boss+" "+mode+" hits="+hits+" "+score+" retained="+chosen);
+                        if (score.failures()==0 && hits==pairs.size()) break;
+                    }
+                    System.out.println("LOCK "+boss+" "+chosen);
+                    trials.get("NAME_HOLD").run(tgt,frames,false);
+                    reference.run(tgt,frames,false);
+                    if (!chosen.equals("NAME_HOLD")) trials.get(chosen).run(tgt,frames,false);
+                    continue;
+                }
                 if (Boolean.getBoolean("efpi.rebuild")) {
                     var original=buildArt(tgt,actions,alternatives.get("NAME_HOLD"),sRegs);
                     if (Boolean.getBoolean("efpi.joint")) {

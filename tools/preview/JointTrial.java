@@ -6,11 +6,11 @@ import java.util.*;
 
 /** Offline discrete search. All contact probes live in the original material domain. */
 final class JointTrial {
-    private record Link(String child,String parent,int x,int y,List<Integer> face,List<Integer> surface) {}
+    record Link(String child,String parent,int x,int y,List<Integer> face,List<Integer> surface) {}
     private final FittedArtifact original;
     private final Mesh mesh;
-    private final List<Link> links=new ArrayList<>();
-    private final Map<String,String> group=new TreeMap<>();
+    final List<Link> links=new ArrayList<>();
+    final Map<String,String> group=new TreeMap<>();
 
     private final Set<Integer> probes=new TreeSet<>();
     private final String key;

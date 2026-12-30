@@ -473,6 +473,14 @@ public final class PreviewExporter {
                 if (Boolean.getBoolean("efpi.joint")) {
                     if (!diagOnly) okPairs++;
                     if (Arrays.asList(System.getProperty("efpi.pairs","").split(",")).contains(key)) {
+                        if (Boolean.getBoolean("efpi.attach")) {
+                            var frames=new ArrayList<AttachmentTrial.Frame>();
+                            for (var dc:rb.denseClips) for (int t=0;t<dc.models().size();t++)
+                                frames.add(new AttachmentTrial.Frame(dc.label(),sourcePose(sr,dc,t),false));
+                            var trial=new AttachmentTrial(key,artB,target,sr,new AttachmentTrial.Series(null));
+                            trial.run(target,frames,false);
+                            continue;
+                        }
                         var trial=new JointTrial(key,artB,sr);
                         for (var dc:rb.denseClips) for (int t=0;t<dc.models().size();t+=5)
                             trial.frame(sourcePose(sr,dc,t),t%20==0);

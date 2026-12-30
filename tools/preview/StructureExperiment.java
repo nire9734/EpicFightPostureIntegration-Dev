@@ -155,6 +155,17 @@ final class StructureExperiment {
         return pairs;
     }
 
+    static int lexicalSupport(List<MatchPair> pairs,Rig source,Rig target,Map<String,String> aliases) {
+        int total=0;
+        for (var pair:pairs) {
+            var id=pair.targetJoint();
+            double cost=lexical(words(source.byId().get(pair.sourceRoot()).name()),
+                words(aliases.getOrDefault(id,target.byId().get(id).name())));
+            total+=cost<0?1:cost>0?-1:0;
+        }
+        return total;
+    }
+
     static void log(String key, String method, List<MatchPair> pairs, Rig source, Rig target,
                     Map<String,String> aliases, long nanos) {
         var labels = new StringJoiner(",");

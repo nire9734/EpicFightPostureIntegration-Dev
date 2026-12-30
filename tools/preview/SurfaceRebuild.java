@@ -122,6 +122,25 @@ final class SurfaceRebuild {
         return v.skin().influences().stream().filter(i->id.equals(i.jointId())).mapToDouble(Influence::weight).sum();
     }
 
+    // Keep the original topology for paired material probes.
+    ReferenceRigFitter.FittedArtifact mixed(double alpha) {
+        var mesh=fit.fittedMesh();
+        var vertices=new ArrayList<>(mesh.vertices());
+        for (var r:runs) if (r.method.equals("current")) {
+            var axis=center(r.mesh,r.b).subtract(center(r.mesh,r.a)).normalized();
+            var patch=blend(r,axis,alpha,Set.of());
+            var ids=Set.of(r.a,r.b);
+            int k=0;
+            for (var face:mesh.faces()) if (ids.contains(face.ownerJoint().value().orElseThrow()))
+                for (int i:face.indices()) {
+                    var v=patch.vertices().get(k++);
+                    if (!v.position().equals(vertices.get(i).position())) throw new AssertionError("material order");
+                    vertices.set(i,v);
+                }
+        }
+        return PivotSelection.withMesh(fit,new Mesh(mesh.rig(),vertices,mesh.faces(),mesh.evidence()));
+    }
+
     // Defaults to the midpoint/full-width trial unless optimize() was requested.
     ReferenceRigFitter.FittedArtifact assembled() {
         return assemble(replacement,replaced);
