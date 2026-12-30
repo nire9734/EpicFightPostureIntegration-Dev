@@ -156,7 +156,7 @@ public final class SecondaryDeformationPolicy {
         if (first == second) {
             return true;
         }
-        return pair(first, second, HumanoidSkinWeightResolver.ROOT, HumanoidSkinWeightResolver.CHEST)
+        return pair(first, second, HumanoidSkinWeightResolver.TORSO, HumanoidSkinWeightResolver.CHEST)
                 || isLimbTransition(first, second);
     }
 

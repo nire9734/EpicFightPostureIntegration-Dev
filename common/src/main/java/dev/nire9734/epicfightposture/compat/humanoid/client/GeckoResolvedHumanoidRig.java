@@ -138,7 +138,7 @@ public final class GeckoResolvedHumanoidRig {
                 return;
             }
 
-            int jointId = HumanoidSkinWeightResolver.ROOT;
+            int jointId = HumanoidSkinWeightResolver.TORSO;
             try {
                 HumanoidSkinWeightResolver.SkinWeights skin = weights.weights(
                         nodeId,
@@ -148,7 +148,7 @@ public final class GeckoResolvedHumanoidRig {
                         ? skin.firstJoint()
                         : skin.secondJoint();
             } catch (Throwable ignored) {
-                // Keep Root as the conservative fallback for an unresolved source bone.
+                // Keep Torso as the conservative lower-body fallback (EF Root carries no mesh vertices).
             }
             this.deformationJointIds.put(bone, jointId);
         });
@@ -169,6 +169,6 @@ public final class GeckoResolvedHumanoidRig {
     }
 
     public int deformationJointId(GeoBone bone) {
-        return deformationJointIds.getOrDefault(bone, HumanoidSkinWeightResolver.ROOT);
+        return deformationJointIds.getOrDefault(bone, HumanoidSkinWeightResolver.TORSO);
     }
 }

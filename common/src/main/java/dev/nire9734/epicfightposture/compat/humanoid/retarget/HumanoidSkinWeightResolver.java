@@ -32,12 +32,16 @@ public final class HumanoidSkinWeightResolver {
     private static final float MIN_TRANSITION_HALF_WIDTH = 0.025F;
     private static final float MAX_TRANSITION_HALF_WIDTH = 0.12F;
 
-    // Epic Fight 20.14.x canonical BIPED deformation joint ids.
+    // Epic Fight 20.14.x / 21.17.x canonical BIPED deformation joint ids.
+    // Note: Root (0) carries zero vertices in EF's canonical biped.json mesh;
+    // it is a spatial/locomotion parent transform. Lower-torso/pelvis geometry
+    // deforms with Torso (7), and upper-torso geometry deforms with Chest (8).
     public static final int ROOT = 0;
     public static final int THIGH_RIGHT = 1;
     public static final int LEG_RIGHT = 2;
     public static final int THIGH_LEFT = 4;
     public static final int LEG_LEFT = 5;
+    public static final int TORSO = 7;
     public static final int CHEST = 8;
     public static final int HEAD = 9;
     public static final int ARM_RIGHT = 11;
@@ -86,7 +90,11 @@ public final class HumanoidSkinWeightResolver {
 
         HumanoidJoint owner = nearestSemanticOwner(sourceNodeId);
         if (owner == null) {
-            return SkinWeights.rigid(ROOT);
+            // Nodes outside/above any semantic branch (e.g. pelvis, lower_body,
+            // waist/belt/skirt, tail subtrees) belong to the lower torso chain.
+            // EF's Root (0) is a locomotion anchor that diverges sharply from
+            // Torso (7) in execution/assassination clips (up to 127-177 deg).
+            return SkinWeights.rigid(TORSO);
         }
 
         return switch (owner) {
@@ -177,7 +185,7 @@ public final class HumanoidSkinWeightResolver {
     public static int deformationJointId(HumanoidJoint owner) {
         Objects.requireNonNull(owner, "owner");
         return switch (owner) {
-            case ROOT -> ROOT;
+            case ROOT -> TORSO;
             case SPINE, CHEST -> CHEST;
             case NECK, HEAD -> HEAD;
             case SHOULDER_RIGHT -> ARM_RIGHT;
@@ -209,12 +217,12 @@ public final class HumanoidSkinWeightResolver {
         float distalWeight = distalBlendWeight(position, start, bend, end);
 
         if (distalWeight <= EPSILON) {
-            return SkinWeights.rigid(ROOT);
+            return SkinWeights.rigid(TORSO);
         }
         if (distalWeight >= 1.0F - EPSILON) {
             return SkinWeights.rigid(CHEST);
         }
-        return SkinWeights.blend(ROOT, CHEST, 1.0F - distalWeight, distalWeight);
+        return SkinWeights.blend(TORSO, CHEST, 1.0F - distalWeight, distalWeight);
     }
 
     private HumanoidJoint nearestSemanticOwner(String sourceNodeId) {

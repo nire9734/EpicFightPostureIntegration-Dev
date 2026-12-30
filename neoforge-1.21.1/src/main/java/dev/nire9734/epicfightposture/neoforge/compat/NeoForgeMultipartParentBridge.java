@@ -234,12 +234,16 @@ public final class NeoForgeMultipartParentBridge {
         long nowTick = entity.level().getGameTime();
         if (!ownedByEfpi && !foreignOwner) {
             boolean escalate = CONTROLLER.recordOwnerUnavailable(key, nowTick);
-            if (escalate && entity instanceof Mob mob
-                    && EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class) instanceof NeoForgeLightweightHumanoidPatch<?> existing) {
+            if (escalate && entity instanceof Mob mob) {
+                // M-20: release EFPI-owned state even when the patch itself disappeared or reverted
+                // to GlobalMobPatch; never stop animations on a foreign mod's patch.
+                EntityPatch<?> current = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+                boolean isOurPatch = current instanceof NeoForgeLightweightHumanoidPatch<?>;
+                boolean isForeignPatch = current != null && !isOurPatch && current.getClass() != GlobalMobPatch.class;
                 if (CONTROLLER.markQuarantined(key)) {
-                    quarantineCleanup(mob, existing, key.clientSide());
-                    LOGGER.warn("EFPI NEOFORGE MULTIPART QUARANTINED side={} type={} uuid={} tick={} decision=OWNER_UNAVAILABLE_TIMEOUT",
-                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(), nowTick);
+                    quarantineCleanup(mob, isOurPatch ? current : null, key.clientSide());
+                    LOGGER.warn("EFPI NEOFORGE MULTIPART QUARANTINED side={} type={} uuid={} tick={} foreignPatch={} decision=OWNER_UNAVAILABLE_TIMEOUT",
+                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(), nowTick, isForeignPatch);
                 }
             } else if (PatchAdmissionDiagnostics.first("neo-multipart-owner-missing " + key.clientSide() + " " + key.parentUuid())) {
                 LOGGER.info("EFPI NEOFORGE MULTIPART HOLD_OWNER_UNAVAILABLE side={} type={} uuid={}; follow and overrides paused",

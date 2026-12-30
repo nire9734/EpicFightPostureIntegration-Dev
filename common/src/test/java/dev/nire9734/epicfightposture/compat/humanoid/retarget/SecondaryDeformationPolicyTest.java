@@ -78,7 +78,7 @@ class SecondaryDeformationPolicyTest {
     @Test
     void thinTorsoSurfaceStillDeformsContinuously() {
         var decision = SecondaryDeformationPolicy.classifySurfaceAttachment(List.of(
-                HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.ROOT),
+                HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.TORSO),
                 HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.CHEST)
         )).orElseThrow();
 
@@ -86,13 +86,17 @@ class SecondaryDeformationPolicyTest {
     }
 
     @Test
-    void rootToChestTransitionIsDeformable() {
+    void torsoToChestTransitionIsDeformableAndRootToChestFailsClosed() {
         var decision = SecondaryDeformationPolicy.classify(List.of(
-                HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.ROOT),
+                HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.TORSO),
                 HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.CHEST)
         )).orElseThrow();
 
         assertEquals(SecondaryDeformationPolicy.Mode.DEFORMABLE, decision.mode());
+        assertTrue(SecondaryDeformationPolicy.classify(List.of(
+                HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.ROOT),
+                HumanoidSkinWeightResolver.SkinWeights.rigid(HumanoidSkinWeightResolver.CHEST)
+        )).isEmpty());
     }
 
     @Test

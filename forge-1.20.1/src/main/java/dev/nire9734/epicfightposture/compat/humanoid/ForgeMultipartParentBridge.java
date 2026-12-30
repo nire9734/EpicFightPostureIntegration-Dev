@@ -239,12 +239,16 @@ public final class ForgeMultipartParentBridge {
             // REJECT_EXTERNAL_OWNER alarm. If unavailable persists >= 40 ticks (2.0s) in live
             // gameplay, escalate to terminal QUARANTINED with full EFPI state cleanup.
             boolean escalate = CONTROLLER.recordOwnerUnavailable(key, nowTick);
-            if (escalate && entity instanceof Mob mob
-                    && EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class) instanceof LightweightHumanoidPatch existing) {
+            if (escalate && entity instanceof Mob mob) {
+                // M-20: release EFPI-owned state even when the patch itself disappeared or reverted
+                // to GlobalMobPatch; never stop animations on a foreign mod's patch.
+                EntityPatch<?> current = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+                boolean isOurPatch = current instanceof LightweightHumanoidPatch;
+                boolean isForeignPatch = current != null && !isOurPatch && current.getClass() != GlobalMobPatch.class;
                 if (CONTROLLER.markQuarantined(key)) {
-                    quarantineCleanup(mob, existing, key.clientSide());
-                    LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} owner={} decision=OWNER_UNAVAILABLE_TIMEOUT; disabled overrides and released EFPI state",
-                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(), nowTick, ownerState);
+                    quarantineCleanup(mob, isOurPatch ? current : null, key.clientSide());
+                    LOGGER.warn("EFPI MULTIPART DIAG QUARANTINED side={} type={} uuid={} tick={} owner={} foreignPatch={} decision=OWNER_UNAVAILABLE_TIMEOUT; released EFPI state",
+                            key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(), nowTick, ownerState, isForeignPatch);
                 }
             } else if (PatchAdmissionDiagnostics.first("multipart-owner-missing " + key.clientSide() + " " + key.parentUuid() + " " + ownerState)) {
                 LOGGER.info("EFPI MULTIPART DIAG HOLD_OWNER_UNAVAILABLE side={} type={} uuid={} owner={}; follow and overrides paused",
