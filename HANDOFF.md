@@ -1,23 +1,23 @@
-# HANDOFF — S2C 骨格状態同期・M-30・M-31 実装完了（独立再監査待ち）
+# HANDOFF — 累積実環境検証・手動検証準備完了（コード固定 `6aa2c06`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、前回監査対象 `c32a47639cac81efe2d93eb71c678d592f2bc3b7`）。
+- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `6aa2c06bea20898b322945c9850fc619433f3d70`**）。
 - **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054`・code `0022078`）。
 - **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
-- **保全済み検証 JAR（未変更維持）**: `434fb7d` / `d231d63` / `e4c7f60`(NeoForge) / `aeca8ca` / `0022078`。
-- **今回実装（Forge / NeoForge 対称・M-24〜M-31 横断整備）**:
-  - **S2C 骨格状態同期（`SyncedArmatureStatus` / Forge `SyncedArmatureStatusPacket` ID 7 / NeoForge `SyncedArmatureStatusPayload`）**:
-    - `NetworkProtocol.VERSION = "mod 3.4.1 (rig-sync v2)"`、形式バージョン `FORMAT_VERSION = 1`・件数上限 `2048`・フレーム上限 `24_000 bytes`・重複 ID/未知 action/status/余剰バイト拒否。
-    - 非 OP を含む全クライアントのログイン・途中参加時に完全スナップショット送信（`ServerSettingsSyncEvents` / `NeoForgeServerSettingsSync`）。
-    - 状態遷移（適用・延期・競合・不正・canonical 復帰・取消/所有権喪失の明示 `REMOVE`）時に全クライアントへ単調増加 `revision` 付き差分送信。旧 `revision` および baseline 未受信の差分は無視。
-    - 切断・サーバー切替（`LoggingOut` / `LoggingIn`）・`ServerStoppedEvent` で `SyncedArmatureStatus.CLIENT` を完全破棄。
-    - **個体単位整合性の検証結論**: `EntityType` 単位の状態同期（`status` / `contractHash` / `revision`）と、双方の個体別実 `patch.getArmature()` 契約照合（`WeakHashMap` キャッシュ）の併用により、個体別パケット増設なしで旧個体・Chunk 再読込個体のズレを排除可能。
-  - **M-30（未同期状態の追従禁止）**: `SyncedArmatureState.evaluateFollow` の `UNVERIFIED_REMOTE` を `allowed = false` へ変更。リモート Dedicated Client は snapshot 未受信・対象型欠損・削除・非適格・契約不一致のすべてで Part 追従を禁止（統合サーバーの正常動作は維持）。
-  - **M-31（実 Armature 変形契約の強化＋性能キャッシュ）**: `HumanoidJointPositions.canonicalHash()`（送信 17 関節座標用）と `SyncedArmatureValidator.ArmatureContractSignature`（全関節・補助関節・ID/名称/階層・全 4×4 `localTransform`/`toOrigin`）を分離。許容誤差（位置 `0.02F`・行列 `0.005F`）を明示。`WeakHashMap<Armature, ...>` でインスタンス単位キャッシュし、毎 tick の SHA-256 生成・全行列走査を回避。
-  - **累積検証・ローカルビルド**:
-    - Forge 1.20.1 `test build` 成功（**583/583 passed**、`checkHumanoidCoreDependencies`・実 `FriendlyByteBuf` Codec テスト `SyncedArmatureStatusPacketCodecTest` 含む）。
-    - NeoForge 1.21.1 `test build` 成功（**550/550 passed**、実 `RegistryFriendlyByteBuf` Codec テスト `SyncedArmatureStatusPayloadCodecTest` 含む）。
-    - 新規共通テスト: `SyncedArmatureStatusSyncTest`（初回接続・未同期拒否・適用・延期・競合・canonical 復帰・`REMOVE`・旧 `revision` 拒否・再接続・補助関節/Inverse Bind 検知・キャッシュ）。
-- **残存課題・実環境制限**:
-  - 独立再監査（合格後に手動検証・正式 FULL CI）。
-  - 複数クライアント（2 アカウント同時接続）は追加アカウント不在のため実環境検証上の制限として維持。
-- **承認境界**: **手動検証・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
+- **保全済み検証 JAR（`.efpi-local/manual-verify-6aa2c06/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
+  - Forge 1.20.1: `BD0959F6DE55A9A7FF606F540F9145FB3ABB79213C6C105AB3F586DC46CA30CB`
+  - NeoForge 1.21.1: `6BC1F55CC4A3AFCEA73D59215C0EB3D2A23B0DA98A29EFFD76B1BCC336050300`
+  - 旧保全 JAR（`434fb7d` / `d231d63` / `e4c7f60` / `aeca8ca` / `0022078`）は未変更維持。
+- **今回修正（累積自己監査で検出した 2 件）**:
+  - **S2C 完全スナップショットの最大サイズ超過修正**: `SyncedArmatureStatus.MAX_ENTRIES = 2048` を単一フレーム `24_000 bytes` 内に収める `splitSnapshot`（`16_000 bytes/packet`・単調増加 `revision`）と `SyncedArmatureState.snapshotMessages()` を実装。
+  - **`COMPARISON_CACHE` の実体参照安全性強化**: `SyncedArmatureValidator.CachedCheck` に `WeakReference<Armature> expectedRef` を保持し、同一 `expectedKey` 下でも参照先 Armature が置換されれば即再評価。
+- **自動検証結果（`6aa2c06`）**:
+  - **Forge 1.20.1 `test build`**: 成功（**586/586 passed**、`checkHumanoidCoreDependencies`・`reobfJar`・実 `FriendlyByteBuf` Codec テスト含む）。
+  - **NeoForge 1.21.1 `test build`**: 成功（**553/553 passed**・実 `RegistryFriendlyByteBuf` Codec テスト含む）。
+  - **Forge 1.20.1 Dedicated Server 実起動**（`dedserver-multipart`, `-Defpi.enableMultipartProductionCandidate=true`）: `EXIT=0`・`Done (5.274s)!`・**schema 2 → schema 3 移行確認**・`EFPI stored reports: 0`・既存保存済み `Netherite Monstrosity` の `HOLD_OWNER_UNAVAILABLE owner=MISSING; follow and overrides paused` 確認。
+  - **NeoForge 1.21.1 Dedicated Server 実起動**（`neoforge-smoke-server`, 6 Mod セット）: `EXIT=0`・`Done (2.042s)!`・**schema 2 → schema 3 移行確認**・`EFPI registered 2 NeoForge automatic compatibility target(s)`・`EFPI stored reports: 0`。
+- **重要な設計上の検証結論（回帰テストで再現済み）**:
+  - `SyncedArmatureStatusSyncTest.provesEntityTypeSyncAloneDivergesWhenServerHoldsOldRigAndClientHoldsNewRig`: **`Server = 旧 Armature (contract1)`・`Client = 新 Armature (contract2)` の同一個体**では、`EntityType` 単位の S2C 同期（`APPLIED`, `contract2`）のみでは **`Server = PAUSED (STALE_ENTITY_ARMATURE)` vs `Client = ALLOWED (REMOTE_SYNCED_MATCH)`** の乖離が起きることを実証。解消には最小の個体別 S2C 追従停止フラグ（例: `(entityId, uuid, serverFollowAllowed)`）が必要（承認待ち・未実装）。
+- **手動検証待ち／未確認**:
+  - 実 Client 接続が必要な検証（S2C 初回スナップショット受信、Server/Client 実 `contractHash`・`STRICT_GEOMETRY_PROXIMITY` 一致、Part 追従位置・ダメージ転送・ガードブレイク・処刑・死亡解放、再接続・Chunk 再読込、競合・取消・戦闘中延期・canonical 復帰、旧個体 vs 新規個体）。
+  - 複数クライアント（2 アカウント同時接続）は追加アカウント不在のため実環境未検証。
+- **承認境界**: **正式 FULL CI・個体別追従停止フラグ追加・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
