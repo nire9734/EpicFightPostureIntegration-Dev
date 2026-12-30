@@ -31,6 +31,7 @@ public final class NeoForgePostureClientEvents {
         ClientExecutionProtection.clear();
         NeoForgeServerSettings.clearRemoteSnapshot();
         ServerVersionNotice.clear();
+        dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.clearAll();
     }
 
     @SubscribeEvent
@@ -38,6 +39,9 @@ public final class NeoForgePostureClientEvents {
         if (event.getLevel().isClientSide()) {
             ClientExecutionProtection.clear();
             dev.nire9734.epicfightposture.client.ClientSpecialPlaybackDiagnostics.clear();
+            if (event.getLevel() instanceof net.minecraft.world.level.Level level) {
+                dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onLevelUnload(level);
+            }
         }
     }
 

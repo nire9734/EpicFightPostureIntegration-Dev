@@ -28,6 +28,14 @@ public final class MultipartParentPolicy {
     /** Explicit opt-in flag for isolated diagnostic verification only. */
     public static final String DIAGNOSTIC_ALLOW_PROPERTY = "efpi.diagnosticMultipartParent";
 
+    /**
+     * Explicit opt-in flag for verification builds testing the PRODUCTION
+     * multipart admission path (strictly requires {@code GEOMETRY_ANATOMY_VERIFIED}
+     * or {@code MESH_HINT_VERIFIED} part binding evidence). Shipped default remains
+     * {@code false} until final audit approval enables it.
+     */
+    public static final String PRODUCTION_CANDIDATE_PROPERTY = "efpi.enableMultipartProductionCandidate";
+
     /** Sanity bound for parent-relative part AABB distance (blocks). */
     public static final double DEFAULT_MAX_RELATIVE_OFFSET = 16.0;
 
@@ -113,6 +121,25 @@ public final class MultipartParentPolicy {
 
     public static boolean isDiagnosticOptInEnabled() {
         return Boolean.getBoolean(DIAGNOSTIC_ALLOW_PROPERTY);
+    }
+
+    public static boolean isProductionCandidateEnabled() {
+        return Boolean.getBoolean(PRODUCTION_CANDIDATE_PROPERTY);
+    }
+
+    /** True when either the production-candidate path or diagnostic opt-in is active. */
+    public static boolean isAnyAdmissionEnabled() {
+        return isProductionCandidateEnabled() || isDiagnosticOptInEnabled();
+    }
+
+    /** Returns {@link AdmissionMode#PRODUCTION} when the production candidate flag is active, else {@link AdmissionMode#DIAGNOSTIC}. */
+    public static AdmissionMode activeMode() {
+        return isProductionCandidateEnabled() ? AdmissionMode.PRODUCTION : AdmissionMode.DIAGNOSTIC;
+    }
+
+    public static boolean isAllowed(EligibilityDecision decision) {
+        return decision == EligibilityDecision.ALLOWED_PRODUCTION
+                || decision == EligibilityDecision.ALLOWED_DIAGNOSTIC_ONLY;
     }
 
     /**

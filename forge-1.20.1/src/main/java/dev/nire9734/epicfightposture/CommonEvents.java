@@ -90,6 +90,13 @@ public final class CommonEvents {
     }
 
     @SubscribeEvent
+    public static void onLevelUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() instanceof net.minecraft.world.level.Level level) {
+            dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.onLevelUnload(level);
+        }
+    }
+
+    @SubscribeEvent
     public static void onGuardBreakSoundStop(ServerStoppedEvent event) {
         GuardBreakSounds.clear(event.getServer());
         dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.clearAll();

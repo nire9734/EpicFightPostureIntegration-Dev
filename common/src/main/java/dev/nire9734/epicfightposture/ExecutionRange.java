@@ -190,7 +190,7 @@ public final class ExecutionRange {
     public static boolean usesDiagnosticMultipartPlacement(LivingEntity executor, LivingEntity target,
                                                            ExecutionTypeManager.Type type) {
         try {
-            return MultipartParentPolicy.isDiagnosticOptInEnabled()
+            return MultipartParentPolicy.isAnyAdmissionEnabled()
                     && target != null
                     && target.isMultipartEntity()
                     && diagnosticMultipartAdmitted.test(target)

@@ -276,9 +276,19 @@ public final class NeoForgeAutoCompatibility {
                         patch.getOriginal(), EntityPatch.class) == patch;
     }
 
+    public static boolean isStructuralMultipart(Class<?> entityClass) {
+        return entityClass != null && STRUCTURAL_MULTIPART.get(entityClass);
+    }
+
+    public static synchronized boolean isRegisteredSpider(EntityType<?> type) {
+        return type != null && SPIDER_OWNED.contains(type);
+    }
+
     /** New stun/execution/render admission requires a compatible current rig. */
     public static synchronized boolean canUsePatch(EntityPatch<?> patch) {
         if (!ownsReadyAttachedPatch(patch)) return false;
+        if (patch.getOriginal() instanceof LivingEntity living
+                && NeoForgeMultipartParentBridge.isQuarantined(living)) return false;
         EntityType<?> type = patch.getOriginal().getType();
         if (!isEnabled(type)) return false;
         RigSelection selected = RIG_SELECTIONS.get(type);
@@ -559,6 +569,12 @@ public final class NeoForgeAutoCompatibility {
         boolean allowed = decision == AutomaticPatchSafety.AttachmentDecision.ALLOWED
                 && NeoForgeServerSettings.canPrepareAutomaticPatch(
                         BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+        if (!allowed && decision == AutomaticPatchSafety.AttachmentDecision.STRUCTURAL_MULTIPART
+                && NeoForgeServerSettings.canPrepareAutomaticPatch(
+                        BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()))
+                && NeoForgeMultipartParentBridge.evaluateParent(entity, !isOwnedByEfpi(entity.getType()))) {
+            allowed = true;
+        }
         try {
             ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
             String cls = entity.getClass().getName();

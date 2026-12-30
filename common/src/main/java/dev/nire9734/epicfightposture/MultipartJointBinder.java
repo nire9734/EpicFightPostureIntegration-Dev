@@ -166,6 +166,26 @@ public final class MultipartJointBinder {
         }
     }
 
+    /**
+     * Strength of evidence backing a {@link BindingResult}.
+     * <ul>
+     *   <li>{@link #MESH_HINT_VERIFIED}: every bound part matches an external
+     *       Mesh/Skin-Weight owner hint with zero unmapped parts.</li>
+     *   <li>{@link #GEOMETRY_ANATOMY_VERIFIED}: no mesh hints available (e.g.
+     *       Dedicated Server without wire sync), yet every part has positive
+     *       non-degenerate bounds, sits strictly within {@code baseReach} of a
+     *       unique nearest joint and within the parent body envelope, and zero
+     *       parts remain unmapped.</li>
+     *   <li>{@link #PROXIMITY_ONLY_DIAGNOSTIC}: diagnostic fallback only;
+     *       MUST NOT be unconditionally accepted for production part follow.</li>
+     * </ul>
+     */
+    public enum BindingEvidence {
+        MESH_HINT_VERIFIED,
+        GEOMETRY_ANATOMY_VERIFIED,
+        PROXIMITY_ONLY_DIAGNOSTIC
+    }
+
     public record Binding(
             int partEntityId,
             long instanceToken,
@@ -178,12 +198,21 @@ public final class MultipartJointBinder {
             long skeletonGeneration,
             Map<Integer, Binding> bindings,
             Set<Integer> unmappedPartIds,
-            List<PartIdentity> topologyKey
+            List<PartIdentity> topologyKey,
+            BindingEvidence evidence
     ) {
         public BindingResult {
             bindings = Collections.unmodifiableMap(new LinkedHashMap<>(bindings));
             unmappedPartIds = Collections.unmodifiableSet(new LinkedHashSet<>(unmappedPartIds));
             topologyKey = List.copyOf(topologyKey);
+            evidence = evidence == null ? BindingEvidence.PROXIMITY_ONLY_DIAGNOSTIC : evidence;
+        }
+
+        /** True only when binding evidence meets production follow standards. */
+        public boolean isProductionFollowEligible() {
+            return evidence != BindingEvidence.PROXIMITY_ONLY_DIAGNOSTIC
+                    && unmappedPartIds.isEmpty()
+                    && !bindings.isEmpty();
         }
     }
 
@@ -247,6 +276,10 @@ public final class MultipartJointBinder {
 
         double baseReach = Math.max(0.5, entityHeight * 0.35);
         double minMargin = Math.max(0.08, entityHeight * 0.04);
+        Vec3 bodyCenter = new Vec3(0.0, 0.5 * entityHeight, 0.0);
+        double maxBodyEnvelope = entityHeight * 0.75;
+        boolean allMatchedMeshHints = !hints.isEmpty();
+        boolean allPassedStrictAnatomy = true;
 
         for (PartSample part : parts) {
             if (part == null || !part.isValid() || !seenParts.add(part.partEntityId())) {
@@ -277,14 +310,33 @@ public final class MultipartJointBinder {
             boolean hintMismatch = hint != null && (best == null || hint.intValue() != best.jointId());
             if (tooFar || ambiguous || hintMismatch) {
                 unmapped.add(part.partEntityId());
+                allMatchedMeshHints = false;
+                allPassedStrictAnatomy = false;
             } else {
                 Vec3 localOffset = best.mulTranspose(localCenter.sub(best.localPos()));
                 bindings.put(part.partEntityId(), new Binding(
                         part.partEntityId(), part.instanceToken(), best.jointId(), localOffset, bestDist));
+                if (hint == null) {
+                    allMatchedMeshHints = false;
+                }
+                boolean nonDegenerate = part.halfX() > 0.0 && part.halfY() > 0.0 && part.halfZ() > 0.0;
+                boolean withinStrictReach = bestDist <= baseReach;
+                boolean withinBodyEnvelope = localCenter.distanceTo(bodyCenter) <= maxBodyEnvelope + part.halfDiagonal();
+                if (!nonDegenerate || !withinStrictReach || !withinBodyEnvelope) {
+                    allPassedStrictAnatomy = false;
+                }
             }
         }
         Collections.sort(topology);
-        return Optional.of(new BindingResult(skeletonGeneration, bindings, unmapped, topology));
+        BindingEvidence evidence;
+        if (unmapped.isEmpty() && !bindings.isEmpty() && allMatchedMeshHints) {
+            evidence = BindingEvidence.MESH_HINT_VERIFIED;
+        } else if (unmapped.isEmpty() && !bindings.isEmpty() && allPassedStrictAnatomy) {
+            evidence = BindingEvidence.GEOMETRY_ANATOMY_VERIFIED;
+        } else {
+            evidence = BindingEvidence.PROXIMITY_ONLY_DIAGNOSTIC;
+        }
+        return Optional.of(new BindingResult(skeletonGeneration, bindings, unmapped, topology, evidence));
     }
 
     /**

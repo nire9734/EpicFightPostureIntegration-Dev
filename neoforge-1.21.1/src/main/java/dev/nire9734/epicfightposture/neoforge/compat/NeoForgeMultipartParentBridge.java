@@ -1,0 +1,423 @@
+package dev.nire9734.epicfightposture.neoforge.compat;
+
+import com.mojang.logging.LogUtils;
+import dev.nire9734.epicfightposture.ExecutionRange;
+import dev.nire9734.epicfightposture.ExecutionVictimProtection;
+import dev.nire9734.epicfightposture.HookGuard;
+import dev.nire9734.epicfightposture.MultipartJointBinder;
+import dev.nire9734.epicfightposture.MultipartParentPolicy;
+import dev.nire9734.epicfightposture.MultipartRuntimeController;
+import dev.nire9734.epicfightposture.NeoForgePostureServerEvents;
+import dev.nire9734.epicfightposture.PatchAdmissionDiagnostics;
+import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
+import dev.nire9734.epicfightposture.client.ClientPostureStore;
+import dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.entity.PartEntity;
+import org.slf4j.Logger;
+import yesman.epicfight.api.animation.Joint;
+import yesman.epicfight.api.animation.Pose;
+import yesman.epicfight.api.model.Armature;
+import yesman.epicfight.api.utils.math.OpenMatrix4f;
+import yesman.epicfight.gameasset.Animations;
+import yesman.epicfight.world.capabilities.EpicFightCapabilities;
+import yesman.epicfight.world.capabilities.entitypatch.EntityPatch;
+import yesman.epicfight.world.capabilities.entitypatch.GlobalMobPatch;
+import yesman.epicfight.world.capabilities.entitypatch.LivingEntityPatch;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Thin NeoForge 1.21.1 adapter connecting live multipart parent entities to the
+ * shared loader-independent {@link MultipartRuntimeController}.
+ *
+ * <p>Default production behavior remains completely unchanged and rejects
+ * structural multipart entities unless either
+ * {@link MultipartParentPolicy#PRODUCTION_CANDIDATE_PROPERTY} or
+ * {@link MultipartParentPolicy#DIAGNOSTIC_ALLOW_PROPERTY} is explicitly set.</p>
+ */
+public final class NeoForgeMultipartParentBridge {
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final int MAX_PARTS = 64;
+    public static final String DIAGNOSTIC_FOLLOW_PROPERTY = "efpi.diagnosticMultipartFollow";
+
+    private static final MultipartRuntimeController CONTROLLER = new MultipartRuntimeController();
+
+    private record EvalOutcome(
+            MultipartParentPolicy.EligibilityDecision decision,
+            MultipartParentPolicy.AdmissionMode mode,
+            long tick,
+            int parts,
+            String partOffsetSample,
+            int stable,
+            boolean externallyOwned
+    ) {
+        boolean allowed() {
+            return MultipartParentPolicy.isAllowed(decision);
+        }
+
+        boolean isTransientHold() {
+            return decision == MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING;
+        }
+    }
+
+    static {
+        ExecutionRange.installDiagnosticMultipartAdmitted(NeoForgeMultipartParentBridge::isExecutionPlacementAllowed);
+    }
+
+    private NeoForgeMultipartParentBridge() {}
+
+    public static boolean isFollowEnabled() {
+        return MultipartParentPolicy.isProductionCandidateEnabled()
+                || (MultipartParentPolicy.isDiagnosticOptInEnabled()
+                && Boolean.getBoolean(DIAGNOSTIC_FOLLOW_PROPERTY));
+    }
+
+    public static boolean isExecutionPlacementAllowed(LivingEntity target) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled()
+                || target == null || target.level() == null
+                || !target.isAlive() || target.isRemoved()) {
+            return false;
+        }
+        if (!NeoForgeAutoCompatibility.isStructuralMultipart(target.getClass())) {
+            return false;
+        }
+        MultipartRuntimeController.TrackKey key = keyOf(target);
+        if (!CONTROLLER.isAdmittedInstance(key, target)) {
+            return false;
+        }
+        if (!NeoForgeAutoCompatibility.isOwnedByEfpi(target.getType())) {
+            return false;
+        }
+        EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(target, EntityPatch.class);
+        return patch instanceof NeoForgeLightweightHumanoidPatch<?>;
+    }
+
+    private static MultipartRuntimeController.TrackKey keyOf(LivingEntity entity) {
+        Level level = entity.level();
+        boolean clientSide = level != null && level.isClientSide();
+        String levelKey = level == null ? "null" : level.dimension().location().toString();
+        return CONTROLLER.keyOf(clientSide, level, levelKey, entity.getUUID());
+    }
+
+    public static boolean isQuarantined(LivingEntity entity) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || entity == null) {
+            return false;
+        }
+        return CONTROLLER.isQuarantined(keyOf(entity));
+    }
+
+    public static boolean evaluateParent(LivingEntity parent, boolean externallyOwned) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || parent == null) {
+            return false;
+        }
+        EvalOutcome outcome = evaluateOutcome(parent, externallyOwned);
+        return outcome != null && outcome.allowed();
+    }
+
+    private static EvalOutcome evaluateOutcome(LivingEntity parent, boolean externallyOwned) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || parent == null) {
+            return null;
+        }
+        MultipartRuntimeController.TrackKey key = keyOf(parent);
+        if (CONTROLLER.isQuarantined(key)) {
+            return null;
+        }
+        Level level = parent.level();
+        long tick = level == null ? 0L : level.getGameTime();
+        MultipartParentPolicy.AdmissionMode mode = MultipartParentPolicy.activeMode();
+
+        List<MultipartParentPolicy.PartObservation> parts = new ArrayList<>();
+        double maxDist = 0.0;
+        String offsetSample = "none";
+        try {
+            PartEntity<?>[] rawParts = parent.getParts();
+            if (rawParts != null && rawParts.length > 0 && rawParts.length <= MAX_PARTS) {
+                for (PartEntity<?> child : rawParts) {
+                    if (child == null) {
+                        parts.clear();
+                        break;
+                    }
+                    Entity asEntity = child;
+                    boolean owned = !(asEntity instanceof LivingEntity)
+                            && child.getParent() == parent
+                            && child.level() == level
+                            && !child.isRemoved()
+                            && !child.isMultipartEntity();
+                    AABB box = child.getBoundingBox();
+                    var obs = new MultipartParentPolicy.PartObservation(
+                            child.getId(),
+                            owned ? parent.getId() : -1,
+                            owned,
+                            box.minX, box.minY, box.minZ,
+                            box.maxX, box.maxY, box.maxZ
+                    );
+                    double dist = obs.distanceFromParent(parent.getX(), parent.getY(), parent.getZ());
+                    if (dist >= maxDist) {
+                        maxDist = dist;
+                        offsetSample = String.format(Locale.ROOT, "(%.2f, %.2f, %.2f) d=%.2f owned=%s",
+                                obs.centerX() - parent.getX(),
+                                obs.centerY() - parent.getY(),
+                                obs.centerZ() - parent.getZ(),
+                                dist, owned);
+                    }
+                    parts.add(obs);
+                }
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            parts.clear();
+        }
+
+        var snap = new MultipartParentPolicy.GenerationSnapshot(
+                tick,
+                MultipartRuntimeController.observerGen(key),
+                parent.getId(),
+                true,
+                parent.isAlive(),
+                parent.isRemoved(),
+                parent.getX(),
+                parent.getY(),
+                parent.getZ(),
+                0,
+                parts
+        );
+        var decision = CONTROLLER.observe(
+                mode,
+                key,
+                snap,
+                externallyOwned,
+                MultipartParentPolicy.isProductionCandidateEnabled(),
+                MultipartParentPolicy.isDiagnosticOptInEnabled()
+        );
+        int stable = CONTROLLER.consecutiveStableTicks(key);
+
+        if (PatchAdmissionDiagnostics.first("neo-multipart-diag " + key.clientSide() + " " + key.parentUuid() + " " + decision)) {
+            LOGGER.info("EFPI NEOFORGE MULTIPART DIAG mode={} side={} id={} uuid={} level={} tick={} parts={} stable={} external={} maxPart={} decision={}",
+                    mode, key.clientSide() ? "CLIENT" : "SERVER", parent.getId(), key.parentUuid(), key.levelKey(),
+                    tick, parts.size(), stable, externallyOwned, offsetSample, decision);
+        }
+        return new EvalOutcome(decision, mode, tick, parts.size(), offsetSample, stable, externallyOwned);
+    }
+
+    public static void tickEntity(LivingEntity entity) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || entity == null || entity.level() == null) {
+            return;
+        }
+        if (!NeoForgeAutoCompatibility.isStructuralMultipart(entity.getClass())) {
+            return;
+        }
+        MultipartRuntimeController.TrackKey key = keyOf(entity);
+        if (CONTROLLER.isQuarantined(key)) {
+            return;
+        }
+        boolean externallyOwned = !NeoForgeAutoCompatibility.isOwnedByEfpi(entity.getType());
+        EvalOutcome outcome = evaluateOutcome(entity, externallyOwned);
+        if (outcome == null || !(entity instanceof Mob mob)) {
+            return;
+        }
+        EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+        if (outcome.allowed() && (existing == null || existing.getClass() == GlobalMobPatch.class)) {
+            if (CONTROLLER.isFailedAttach(key)) {
+                return;
+            }
+            if (NeoForgeAutoCompatibility.isRegisteredSpider(mob.getType())) {
+                CONTROLLER.markFailedAttach(key);
+                return;
+            }
+            boolean refreshed = NeoForgeExistingPatchRefresh.refreshSingle(mob, entity.level());
+            if (refreshed) {
+                CONTROLLER.markAdmitted(key, mob, isFollowEnabled());
+                if (!key.clientSide()) {
+                    HookGuard.run("neoforge multipart initial posture sync", () -> NeoForgePostureSync.syncInitialNow(mob));
+                }
+            } else {
+                CONTROLLER.markFailedAttach(key);
+            }
+        } else if (outcome.allowed() && existing instanceof NeoForgeLightweightHumanoidPatch<?>) {
+            CONTROLLER.markAdmitted(key, mob, isFollowEnabled());
+        } else if (!outcome.allowed() && existing instanceof NeoForgeLightweightHumanoidPatch<?>) {
+            if (outcome.isTransientHold()) {
+                CONTROLLER.pauseFollowForHold(key);
+                return;
+            }
+            if (CONTROLLER.markQuarantined(key)) {
+                quarantineCleanup(mob, existing, key.clientSide());
+                LOGGER.warn("EFPI NEOFORGE MULTIPART QUARANTINED side={} type={} uuid={} tick={} parts={} stable={} external={} partOffset={} decision={}",
+                        key.clientSide() ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
+                        outcome.tick(), outcome.parts(), outcome.stable(), outcome.externallyOwned(),
+                        outcome.partOffsetSample(), outcome.decision());
+            }
+        }
+    }
+
+    private static void updatePartFollow(
+            MultipartRuntimeController.TrackKey key, Mob mob, NeoForgeLightweightHumanoidPatch<?> patch, boolean clientSide) {
+        if (!mob.isAlive() || mob.isRemoved()) {
+            CONTROLLER.clearFollow(key);
+            return;
+        }
+        Armature arm = patch.getArmature();
+        PartEntity<?>[] rawParts = mob.getParts();
+        if (arm == null || rawParts == null || rawParts.length == 0) {
+            CONTROLLER.clearFollow(key);
+            return;
+        }
+        long skelGen = CONTROLLER.tokenOf(arm);
+        var entityPos = new MultipartJointBinder.Vec3(mob.getX(), mob.getY(), mob.getZ());
+        List<MultipartJointBinder.PartSample> samples = new ArrayList<>(rawParts.length);
+        Map<Integer, MultipartRuntimeController.PartMutator> mutators = new HashMap<>(rawParts.length * 2);
+        for (PartEntity<?> p : rawParts) {
+            Entity asEntity = p;
+            if (p == null || p.isRemoved() || p.getParent() != mob || p.level() != mob.level()
+                    || (asEntity instanceof LivingEntity)) {
+                CONTROLLER.clearFollow(key);
+                return;
+            }
+            AABB box = p.getBoundingBox();
+            var c = box.getCenter();
+            var worldCenter = new MultipartJointBinder.Vec3(c.x, c.y, c.z);
+            samples.add(new MultipartJointBinder.PartSample(
+                    p.getId(), CONTROLLER.tokenOf(p), worldCenter,
+                    0.5 * box.getXsize(), 0.5 * box.getYsize(), 0.5 * box.getZsize()));
+            mutators.put(p.getId(), new MultipartRuntimeController.PartMutator() {
+                @Override public int partId() { return p.getId(); }
+                @Override public boolean isStillOwned() { return !p.isRemoved() && p.getParent() == mob; }
+                @Override public double x() { return p.getX(); }
+                @Override public double y() { return p.getY() + 0.5 * p.getBbHeight(); }
+                @Override public double z() { return p.getZ(); }
+                @Override public void setPos(double x, double y, double z) {
+                    p.setPos(x, y - 0.5 * p.getBbHeight(), z);
+                }
+            });
+        }
+
+        boolean specialActive = clientSide
+                ? NeoForgeHumanoidRenderGate.shouldOverride(mob)
+                : ExecutionVictimProtection.active(mob);
+        boolean neutral = MultipartRuntimeController.isNeutralPose(
+                mob.getXRot(), mob.yHeadRot, mob.yBodyRot, mob.getDeltaMovement().horizontalDistanceSqr());
+        var snap = new MultipartRuntimeController.FollowSnapshot(
+                mob.level().getGameTime(),
+                skelGen,
+                mob.getBbHeight(),
+                entityPos,
+                mob.yBodyRot,
+                neutral,
+                specialActive,
+                samples,
+                Map.of()
+        );
+        MultipartParentPolicy.AdmissionMode mode = MultipartParentPolicy.activeMode();
+        var outcome = CONTROLLER.updateFollow(
+                key,
+                mode,
+                snap,
+                () -> collectArmatureJoints(arm, new Pose()),
+                () -> collectArmatureJoints(arm, patch.getAnimator().getPose(0)),
+                mutators,
+                MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET
+        );
+        if (outcome.boundNow() && outcome.binding() != null && CONTROLLER.shouldLogBound(key)) {
+            LOGGER.info("EFPI NEOFORGE MULTIPART FOLLOW BOUND (evidence={}) side={} type={} uuid={} mapped={} unmapped={} neutralTicks={}",
+                    outcome.binding().evidence(), clientSide ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid(),
+                    outcome.binding().bindings().size(), outcome.binding().unmappedPartIds().size(),
+                    CONTROLLER.neutralStableTicks(key));
+        } else if (outcome.rejectedProductionEvidence()
+                && PatchAdmissionDiagnostics.first("neo-multipart-prod-follow-reject " + key.clientSide() + " " + key.parentUuid())) {
+            LOGGER.warn("EFPI NEOFORGE MULTIPART FOLLOW SKIPPED in PRODUCTION mode: insufficient evidence={} side={} type={} uuid={}",
+                    outcome.binding() == null ? "NONE" : outcome.binding().evidence(),
+                    clientSide ? "CLIENT" : "SERVER", mob.getType(), key.parentUuid());
+        }
+    }
+
+    private static List<MultipartJointBinder.JointPose> collectArmatureJoints(Armature arm, Pose pose) {
+        OpenMatrix4f[] models = arm.getPoseAsTransformMatrix(pose, false);
+        List<MultipartJointBinder.JointPose> out = new ArrayList<>();
+        collectJoint(arm.rootJoint, models, out);
+        return out;
+    }
+
+    private static void collectJoint(Joint j, OpenMatrix4f[] models, List<MultipartJointBinder.JointPose> out) {
+        OpenMatrix4f m = models[j.getId()];
+        double[] rot = {
+                m.m00, m.m10, m.m20,
+                m.m01, m.m11, m.m21,
+                m.m02, m.m12, m.m22
+        };
+        out.add(new MultipartJointBinder.JointPose(j.getId(), new MultipartJointBinder.Vec3(m.m30, m.m31, m.m32), rot));
+        for (Joint child : j.getSubJoints()) collectJoint(child, models, out);
+    }
+
+    public static void tickPostEntityFollow(Level level) {
+        if (!isFollowEnabled() || level == null) {
+            return;
+        }
+        boolean clientSide = level.isClientSide();
+        long levelToken = CONTROLLER.tokenOf(level);
+        var it = CONTROLLER.followEntries().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            MultipartRuntimeController.TrackKey key = entry.getKey();
+            if (key.clientSide() != clientSide || key.levelToken() != levelToken) {
+                continue;
+            }
+            Object raw = entry.getValue().get();
+            if (!(raw instanceof Mob mob) || !mob.isAlive() || mob.isRemoved()
+                    || mob.level() != level || CONTROLLER.isQuarantined(key)) {
+                CONTROLLER.removeFollowEntry(key);
+                continue;
+            }
+            EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+            if (!(patch instanceof NeoForgeLightweightHumanoidPatch<?> humanoid)
+                    || !NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType())) {
+                CONTROLLER.removeFollowEntry(key);
+                continue;
+            }
+            HookGuard.run("neoforge multipart post-tick follow",
+                    () -> updatePartFollow(key, mob, humanoid, clientSide));
+        }
+    }
+
+    private static void quarantineCleanup(Mob mob, EntityPatch<?> existing, boolean clientSide) {
+        if (clientSide) {
+            HookGuard.run("neoforge multipart quarantine client posture", () -> ClientPostureStore.remove(mob.getId(), mob.getUUID()));
+            HookGuard.run("neoforge multipart quarantine client protection", () -> ClientExecutionProtection.receive(mob.getId(), mob.getUUID(), false));
+        } else {
+            HookGuard.run("neoforge multipart quarantine server posture", () -> NeoForgePostureServerEvents.forget(mob));
+            HookGuard.run("neoforge multipart quarantine server hud remove", () -> NeoForgePostureSync.removeNow(mob));
+            HookGuard.run("neoforge multipart quarantine server protection", () -> ExecutionVictimProtection.onLeave(mob));
+        }
+        if (existing instanceof LivingEntityPatch<?> livingPatch) {
+            HookGuard.run("neoforge multipart quarantine stop neutralize", () -> {
+                var animator = livingPatch.getAnimator();
+                if (animator != null) {
+                    animator.stopPlaying(Animations.BIPED_COMMON_NEUTRALIZED);
+                }
+            });
+        }
+    }
+
+    public static void onEntityLeave(Entity entity) {
+        if (entity == null || entity.level() == null) return;
+        Level level = entity.level();
+        CONTROLLER.onEntityLeave(level.isClientSide(), level,
+                level.dimension().location().toString(), entity.getUUID());
+    }
+
+    public static void onLevelUnload(Level level) {
+        if (level == null) return;
+        CONTROLLER.onLevelUnload(level.isClientSide(), level);
+    }
+
+    public static void clearAll() {
+        CONTROLLER.clearAll();
+    }
+}

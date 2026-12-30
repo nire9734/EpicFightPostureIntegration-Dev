@@ -39,6 +39,37 @@ public final class ModelPartSourceRigAdapter {
     }
 
     /**
+     * Converts multiple explicit, disjoint named {@link ModelPart} roots (e.g.
+     * {@code AgeableListModel} head/body parts or custom multi-root {@code EntityModel}
+     * rigs) without speculative reflection or guessed poses.
+     *
+     * <p>Rejects null/blank names, null parts, and shared root instances to
+     * guarantee non-destructive capture and deterministic hierarchy ownership.</p>
+     */
+    public static Capture captureNamedRoots(Map<String, ModelPart> namedRoots, SkeletonKey key) {
+        Objects.requireNonNull(namedRoots, "namedRoots");
+        Objects.requireNonNull(key, "key");
+        if (namedRoots.isEmpty()) {
+            throw new IllegalArgumentException("Multi-root ModelPart rig exposes no roots");
+        }
+        LinkedHashMap<String, ModelPart> validated = new LinkedHashMap<>(namedRoots.size());
+        IdentityHashMap<ModelPart, String> seen = new IdentityHashMap<>(namedRoots.size());
+        for (Map.Entry<String, ModelPart> entry : namedRoots.entrySet()) {
+            String name = entry.getKey();
+            ModelPart part = entry.getValue();
+            if (name == null || name.isBlank() || part == null) {
+                throw new IllegalArgumentException("Multi-root ModelPart entry must have non-blank name and non-null part");
+            }
+            if (seen.put(part, name) != null) {
+                throw new IllegalArgumentException("Multi-root ModelPart rig contains duplicate/shared root instance: " + name);
+            }
+            validated.put(name, part);
+        }
+        ModelPart syntheticRoot = new ModelPart(List.of(), validated);
+        return captureRoot(syntheticRoot, key);
+    }
+
+    /**
      * Converts any explicit {@link ModelPart} root tree (including non-{@code HierarchicalModel}
      * rigs such as vanilla {@code EntityModel} or {@code AgeableListModel} wrappers) without
      * speculative reflection or guessed poses.

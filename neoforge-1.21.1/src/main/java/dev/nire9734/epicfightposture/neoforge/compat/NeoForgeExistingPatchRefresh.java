@@ -6,6 +6,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -68,7 +69,24 @@ public final class NeoForgeExistingPatchRefresh {
         return new RendererDiscoveryRuntime.LiveRefresh(updated, failed);
     }
 
-    private static boolean refreshMob(Mob mob, ServerLevel level,
+    /** Refreshes a single already-spawned mob on either Server or Client side. */
+    public static boolean refreshSingle(Mob mob, Level level) {
+        if (mob == null || level == null || mob.isRemoved()
+                || !NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType())
+                || !NeoForgeAutoCompatibility.isEnabled(mob.getType())) {
+            return false;
+        }
+        try {
+            AttachmentType<AttachmentEntityPatchProvider> attachment = EpicFightAttachmentTypes.ENTITY_PATCH.get();
+            return refreshMob(mob, level, attachment);
+        } catch (RuntimeException exception) {
+            LOGGER.warn("EFPI could not attach live NeoForge patch to {} ({}) side={}",
+                    mob.getType(), mob.getUUID(), level.isClientSide() ? "CLIENT" : "SERVER", exception);
+            return false;
+        }
+    }
+
+    private static boolean refreshMob(Mob mob, Level level,
                                       AttachmentType<AttachmentEntityPatchProvider> attachment) {
         AttachmentEntityPatchProvider previous = mob.getData(attachment);
         EntityPatch<?> current = previous.getCapability();
@@ -105,7 +123,7 @@ public final class NeoForgeExistingPatchRefresh {
     }
 
     @SuppressWarnings("unchecked")
-    private static void initialize(EntityPatch<?> patch, Mob mob, ServerLevel level) {
+    private static void initialize(EntityPatch<?> patch, Mob mob, Level level) {
         EntityPatch<Mob> typed = (EntityPatch<Mob>) patch;
         typed.onConstructed(mob);
         typed.onJoinWorld(mob, level, true);

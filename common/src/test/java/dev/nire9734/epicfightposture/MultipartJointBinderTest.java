@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -172,5 +173,46 @@ class MultipartJointBinderTest {
         assertEquals(Optional.empty(), MultipartJointBinder.computeFollowTargets(SKEL_GEN, bound, parts, reflected, origin, 180.0, 16.0));
         assertEquals(Optional.empty(), MultipartJointBinder.computeFollowTargets(SKEL_GEN, bound, parts, degenerate, origin, 180.0, 16.0));
         assertEquals(Optional.empty(), MultipartJointBinder.computeFollowTargets(SKEL_GEN, bound, parts, dupJoints, origin, 180.0, 16.0));
+    }
+
+    @Test
+    void classifiesBindingEvidenceTiersForProductionGating() {
+        var origin = new MultipartJointBinder.Vec3(0.0, 0.0, 0.0);
+        var joints = List.of(
+                MultipartJointBinder.JointPose.at(HEAD, 0.0, 3.0, 0.0),
+                MultipartJointBinder.JointPose.at(CHEST, 0.0, 1.5, 0.0)
+        );
+        var clearPart = List.of(new MultipartJointBinder.PartSample(
+                10, 100L, new MultipartJointBinder.Vec3(0.0, 3.2, 0.0), 0.5, 0.5, 0.5));
+
+        // Mesh hint matches every part -> MESH_HINT_VERIFIED (production eligible)
+        var meshBound = MultipartJointBinder.bind(
+                SKEL_GEN, 4.0, origin, 180.0, clearPart, joints, Map.of(10, HEAD)).orElseThrow();
+        assertEquals(MultipartJointBinder.BindingEvidence.MESH_HINT_VERIFIED, meshBound.evidence());
+        assertTrue(meshBound.isProductionFollowEligible());
+
+        // No hints, strictly within baseReach & body envelope, non-degenerate, zero unmapped -> GEOMETRY_ANATOMY_VERIFIED
+        var geomBound = MultipartJointBinder.bind(
+                SKEL_GEN, 4.0, origin, 180.0, clearPart, joints, Map.of()).orElseThrow();
+        assertEquals(MultipartJointBinder.BindingEvidence.GEOMETRY_ANATOMY_VERIFIED, geomBound.evidence());
+        assertTrue(geomBound.isProductionFollowEligible());
+
+        // Degenerate zero-thickness part -> downgraded to PROXIMITY_ONLY_DIAGNOSTIC (NOT production eligible)
+        var flatPart = List.of(new MultipartJointBinder.PartSample(
+                10, 100L, new MultipartJointBinder.Vec3(0.0, 3.2, 0.0), 0.5, 0.0, 0.5));
+        var flatBound = MultipartJointBinder.bind(
+                SKEL_GEN, 4.0, origin, 180.0, flatPart, joints, Map.of()).orElseThrow();
+        assertEquals(MultipartJointBinder.BindingEvidence.PROXIMITY_ONLY_DIAGNOSTIC, flatBound.evidence());
+        assertFalse(flatBound.isProductionFollowEligible());
+
+        // Distant part leaving unmapped -> PROXIMITY_ONLY_DIAGNOSTIC (NOT production eligible)
+        var mixedParts = List.of(
+                new MultipartJointBinder.PartSample(10, 100L, new MultipartJointBinder.Vec3(0.0, 3.2, 0.0), 0.5, 0.5, 0.5),
+                new MultipartJointBinder.PartSample(11, 101L, new MultipartJointBinder.Vec3(0.0, 12.0, 0.0), 0.5, 0.5, 0.5)
+        );
+        var mixedBound = MultipartJointBinder.bind(
+                SKEL_GEN, 4.0, origin, 180.0, mixedParts, joints, Map.of()).orElseThrow();
+        assertEquals(MultipartJointBinder.BindingEvidence.PROXIMITY_ONLY_DIAGNOSTIC, mixedBound.evidence());
+        assertFalse(mixedBound.isProductionFollowEligible());
     }
 }

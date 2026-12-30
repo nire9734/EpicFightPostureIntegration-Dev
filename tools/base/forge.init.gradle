@@ -19,8 +19,12 @@ allprojects {
             }
             if (p.hasProperty('efpiCombatProbe')) {
                 property 'efpi.base.combat', 'true'
-                property 'efpi.diagnosticMultipartParent', 'true'
-                property 'efpi.diagnosticMultipartFollow', 'true'
+                if (p.hasProperty('efpiProductionCandidate')) {
+                    property 'efpi.enableMultipartProductionCandidate', 'true'
+                } else {
+                    property 'efpi.diagnosticMultipartParent', 'true'
+                    property 'efpi.diagnosticMultipartFollow', 'true'
+                }
                 property 'efpi.runtimeDiagnostics', 'true'
             }
         }

@@ -59,6 +59,15 @@ public final class NeoForgePostureSync {
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(mob, packet(mob, next, true));
     }
 
+    /** Pushes an initial pristine snapshot immediately after dynamic Server patch attach (M-08). */
+    public static void syncInitialNow(LivingEntity mob) {
+        if (mob == null || mob.level().isClientSide()) return;
+        PostureEngine.SyncState state = NeoForgePostureServerEvents.stateForTracking(mob);
+        if (state != null) {
+            syncNow(mob, state);
+        }
+    }
+
     public static void removeNow(LivingEntity mob) {
         Snapshot old = LAST.remove(mob);
         if (old != null && !mob.level().isClientSide()) {
@@ -87,6 +96,7 @@ public final class NeoForgePostureSync {
             LAST.remove(mob);
             NeoForgePostureServerEvents.forget(mob);
         }
+        dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onEntityLeave(mob);
     }
 
     private static PostureStatePayload packet(LivingEntity mob, Snapshot value, boolean present) {

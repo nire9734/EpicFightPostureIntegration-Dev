@@ -26,7 +26,9 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
+import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.shelmarow.combat_evolution.ai.CEHumanoidPatch;
 import net.shelmarow.combat_evolution.ai.iml.CustomExecuteEntity;
@@ -65,8 +67,18 @@ public final class NeoForgePostureServerEvents {
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class,
                 event -> HookGuard.run("guard break sound flush", () -> GuardBreakSounds.flush(
                         event.getServer())));
-        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class,
-                event -> GuardBreakSounds.clear(event.getServer()));
+        NeoForge.EVENT_BUS.addListener(LevelTickEvent.Post.class,
+                event -> HookGuard.run("neoforge multipart post-tick follow", () ->
+                        dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.tickPostEntityFollow(event.getLevel())));
+        NeoForge.EVENT_BUS.addListener(LevelEvent.Unload.class, event -> {
+            if (event.getLevel() instanceof net.minecraft.world.level.Level level) {
+                dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onLevelUnload(level);
+            }
+        });
+        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, event -> {
+            GuardBreakSounds.clear(event.getServer());
+            dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.clearAll();
+        });
         NeoForge.EVENT_BUS.addListener(RegisterCommandsEvent.class,
                 event -> PostureDebugCommands.register(event.getDispatcher(), ENGINE::debugBreak));
         NeoForgePostureSync.register();
@@ -97,7 +109,9 @@ public final class NeoForgePostureServerEvents {
     }
 
     private static void onTick(EntityTickEvent.Post event) {
-        if (!(event.getEntity() instanceof LivingEntity mob) || !(mob.level() instanceof ServerLevel)) return;
+        if (!(event.getEntity() instanceof LivingEntity mob)) return;
+        dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.tickEntity(mob);
+        if (!(mob.level() instanceof ServerLevel)) return;
         ExecutionVictimProtection.tick(mob);
         if (mob instanceof Player player) {
             PVP.tick(player);
@@ -267,6 +281,7 @@ public final class NeoForgePostureServerEvents {
             var patch = getPatch(mob);
             boolean owned = NeoForgeAutoCompatibility.ownsAttachedPatch(patch);
             return NeoForgeServerSettings.localSnapshot().blocksPosture(entityTypeId(mob), owned)
+                    || dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.isQuarantined(mob)
                     || (owned && !NeoForgeAutoCompatibility.canUsePatch(patch));
         }
 
