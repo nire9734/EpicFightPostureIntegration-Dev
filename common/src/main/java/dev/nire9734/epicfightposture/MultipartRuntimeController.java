@@ -179,6 +179,42 @@ public final class MultipartRuntimeController {
         return ref != null && ref.get() == entityInstance;
     }
 
+    /**
+     * Returns {@code true} ONLY when the entity is admitted, neither quarantined
+     * nor owner-unavailable, not paused by hold, holds a non-empty part binding
+     * matching {@code expectedSkeletonGeneration}, and satisfies production
+     * evidence requirements when {@code mode == PRODUCTION}.
+     *
+     * <p>Intentionally distinct from skeleton eligibility: an entity whose
+     * Armature matches the approved contract still returns {@code false} until
+     * neutral-pose part binding succeeds and remains active and unheld.</p>
+     */
+    public boolean isFollowEstablished(
+            TrackKey key,
+            Object entityInstance,
+            MultipartParentPolicy.AdmissionMode mode,
+            long expectedSkeletonGeneration
+    ) {
+        if (key == null || entityInstance == null || expectedSkeletonGeneration <= 0L) {
+            return false;
+        }
+        if (!isAdmittedInstance(key, entityInstance) || ownerUnavailableSinceTick.containsKey(key)) {
+            return false;
+        }
+        FollowState fs = followStates.get(key);
+        if (fs == null || fs.pausedByHold || fs.binding == null) {
+            return false;
+        }
+        if (fs.binding.skeletonGeneration() != expectedSkeletonGeneration) {
+            return false;
+        }
+        if (fs.binding.bindings().isEmpty()) {
+            return false;
+        }
+        return mode != MultipartParentPolicy.AdmissionMode.PRODUCTION
+                || fs.binding.isProductionFollowEligible();
+    }
+
     public MultipartParentPolicy.EligibilityDecision observe(
             MultipartParentPolicy.AdmissionMode mode,
             TrackKey key,

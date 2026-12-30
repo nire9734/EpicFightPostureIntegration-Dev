@@ -54,7 +54,51 @@ public final class NeoForgeMultipartParentBridge {
     private static final dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.ServerTracker SERVER_FOLLOW_GATE =
             new dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.ServerTracker();
 
-    /** Sends the current per-entity follow gate immediately when a player starts tracking. */
+    private static void syncFollowGate(Mob mob, boolean allowed, boolean forceSend) {
+        long approvalGen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
+        var msg = SERVER_FOLLOW_GATE.prepareUpdate(mob.getId(), mob.getUUID(), approvalGen, allowed, forceSend);
+        if (msg != null) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
+                    mob, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(msg));
+        }
+    }
+
+    private static void revokeFollowGate(Mob mob) {
+        var deny = SERVER_FOLLOW_GATE.prepareDenyAndForget(mob.getId(), mob.getUUID());
+        if (deny != null) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
+                    mob, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(deny));
+        }
+    }
+
+    private static void syncFollowGateToPlayer(net.minecraft.server.level.ServerPlayer player, Mob mob, boolean allowed) {
+        if (!allowed) {
+            // If previously allowed, revoke for all existing trackers too.
+            revokeFollowGate(mob);
+        }
+        long approvalGen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
+        var msg = SERVER_FOLLOW_GATE.prepareUpdate(mob.getId(), mob.getUUID(), approvalGen, allowed, true);
+        if (msg != null) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(
+                    player, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(msg));
+        }
+    }
+
+    private static boolean hasValidOwnedParts(Mob mob, PartEntity<?>[] rawParts) {
+        if (rawParts == null || rawParts.length == 0 || rawParts.length > MAX_PARTS) {
+            return false;
+        }
+        for (PartEntity<?> p : rawParts) {
+            Entity asEntity = p;
+            if (p == null || p.isRemoved() || p.getParent() != mob || p.level() != mob.level()
+                    || (asEntity instanceof LivingEntity)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Sends the current server-side follow establishment state when a player starts tracking. */
     public static void onStartTracking(net.minecraft.server.level.ServerPlayer player, LivingEntity entity) {
         if (!MultipartParentPolicy.isAnyAdmissionEnabled() || player == null
                 || !(entity instanceof Mob mob) || entity.level() == null || entity.level().isClientSide()) {
@@ -63,19 +107,29 @@ public final class NeoForgeMultipartParentBridge {
         if (!NeoForgeAutoCompatibility.isStructuralMultipart(mob.getClass())) {
             return;
         }
-        EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
-        if (!(patch instanceof NeoForgeLightweightHumanoidPatch<?> humanoid)) {
+        if (!isFollowEnabled()) {
+            syncFollowGateToPlayer(player, mob, false);
             return;
         }
-        long gen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
-        boolean allowed = mob.isAlive() && !mob.isRemoved()
-                && NeoForgeAutoCompatibility.evaluateFollowEligibility(
-                        mob.getType(), humanoid.getArmature(), false, mob.getId(), mob.getUUID()).allowed();
-        var msg = SERVER_FOLLOW_GATE.prepareUpdate(mob.getId(), mob.getUUID(), gen, allowed, true);
-        if (msg != null) {
-            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(
-                    player, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(msg));
+        EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+        if (!(patch instanceof NeoForgeLightweightHumanoidPatch<?> humanoid)) {
+            syncFollowGateToPlayer(player, mob, false);
+            return;
         }
+        Armature arm = humanoid.getArmature();
+        boolean ownershipOwned = NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType());
+        boolean partsValid = hasValidOwnedParts(mob, mob.getParts());
+        boolean followEstablished = arm != null && partsValid
+                && CONTROLLER.isFollowEstablished(
+                        keyOf(mob), mob, MultipartParentPolicy.activeMode(), CONTROLLER.tokenOf(arm));
+        boolean armatureEligible = arm != null
+                && NeoForgeAutoCompatibility.evaluateFollowEligibility(
+                        mob.getType(), arm, false, mob.getId(), mob.getUUID()).allowed();
+        boolean allowed = mob.isAlive() && !mob.isRemoved()
+                && ownershipOwned
+                && followEstablished
+                && armatureEligible;
+        syncFollowGateToPlayer(player, mob, allowed);
     }
 
     private record EvalOutcome(
@@ -261,6 +315,9 @@ public final class NeoForgeMultipartParentBridge {
         long nowTick = entity.level().getGameTime();
         if (!ownedByEfpi && !foreignOwner) {
             boolean escalate = CONTROLLER.recordOwnerUnavailable(key, nowTick);
+            if (!key.clientSide() && entity instanceof Mob heldMob) {
+                revokeFollowGate(heldMob);
+            }
             if (escalate && entity instanceof Mob mob) {
                 // M-20: release EFPI-owned state even when the patch itself disappeared or reverted
                 // to GlobalMobPatch; never stop animations on a foreign mod's patch.
@@ -306,6 +363,9 @@ public final class NeoForgeMultipartParentBridge {
         } else if (!outcome.allowed() && existing instanceof NeoForgeLightweightHumanoidPatch<?>) {
             if (outcome.isTransientHold()) {
                 CONTROLLER.pauseFollowForHold(key);
+                if (!key.clientSide()) {
+                    revokeFollowGate(mob);
+                }
                 return;
             }
             if (CONTROLLER.markQuarantined(key)) {
@@ -325,29 +385,19 @@ public final class NeoForgeMultipartParentBridge {
             if (clientSide) {
                 dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.remove(mob.getId(), mob.getUUID());
             } else {
-                var deny = SERVER_FOLLOW_GATE.prepareDenyAndForget(mob.getId(), mob.getUUID());
-                if (deny != null) {
-                    net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
-                            mob, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(deny));
-                }
+                revokeFollowGate(mob);
             }
             return;
         }
         Armature arm = patch.getArmature();
-        // M-25 / M-28 / M-29 / M-30 / M-31 + per-entity S2C gate.
+        // Skeleton eligibility check (distinct from actual Part binding/follow state below).
         var followDecision = NeoForgeAutoCompatibility.evaluateFollowEligibility(
                 mob.getType(), arm, clientSide, mob.getId(), mob.getUUID());
-        if (!clientSide) {
-            long approvalGen = NeoForgeAutoCompatibility.armatureGeneration(mob.getType());
-            var gateMsg = SERVER_FOLLOW_GATE.prepareUpdate(
-                    mob.getId(), mob.getUUID(), approvalGen, followDecision.allowed(), false);
-            if (gateMsg != null) {
-                net.neoforged.neoforge.network.PacketDistributor.sendToPlayersTrackingEntityAndSelf(
-                        mob, new dev.nire9734.epicfightposture.neoforge.network.EntityFollowGatePayload(gateMsg));
-            }
-        }
         if (!followDecision.allowed()) {
             CONTROLLER.clearFollow(key);
+            if (!clientSide) {
+                revokeFollowGate(mob);
+            }
             if (PatchAdmissionDiagnostics.first("neo-multipart-follow-ineligible " + clientSide + " "
                     + key.parentUuid() + " " + followDecision.reason())) {
                 var entry = NeoForgeAutoCompatibility.armatureStateEntry(mob.getType());
@@ -361,8 +411,11 @@ public final class NeoForgeMultipartParentBridge {
             return;
         }
         PartEntity<?>[] rawParts = mob.getParts();
-        if (arm == null || rawParts == null || rawParts.length == 0) {
+        if (arm == null || rawParts == null || rawParts.length == 0 || rawParts.length > MAX_PARTS) {
             CONTROLLER.clearFollow(key);
+            if (!clientSide) {
+                revokeFollowGate(mob);
+            }
             return;
         }
         long skelGen = CONTROLLER.tokenOf(arm);
@@ -374,6 +427,9 @@ public final class NeoForgeMultipartParentBridge {
             if (p == null || p.isRemoved() || p.getParent() != mob || p.level() != mob.level()
                     || (asEntity instanceof LivingEntity)) {
                 CONTROLLER.clearFollow(key);
+                if (!clientSide) {
+                    revokeFollowGate(mob);
+                }
                 return;
             }
             AABB box = p.getBoundingBox();
@@ -411,15 +467,36 @@ public final class NeoForgeMultipartParentBridge {
                 Map.of()
         );
         MultipartParentPolicy.AdmissionMode mode = MultipartParentPolicy.activeMode();
-        var outcome = CONTROLLER.updateFollow(
-                key,
-                mode,
-                snap,
-                () -> collectArmatureJoints(arm, new Pose()),
-                () -> collectArmatureJoints(arm, patch.getAnimator().getPose(0)),
-                mutators,
-                MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET
-        );
+        final MultipartRuntimeController.FollowOutcome outcome;
+        try {
+            outcome = CONTROLLER.updateFollow(
+                    key,
+                    mode,
+                    snap,
+                    () -> collectArmatureJoints(arm, new Pose()),
+                    () -> collectArmatureJoints(arm, patch.getAnimator().getPose(0)),
+                    mutators,
+                    MultipartParentPolicy.DEFAULT_MAX_RELATIVE_OFFSET
+            );
+        } catch (RuntimeException | Error failure) {
+            if (!clientSide) {
+                revokeFollowGate(mob);
+            }
+            throw failure;
+        }
+        if (!clientSide) {
+            boolean ownershipOwned = NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType());
+            boolean actualFollowAllowed = ownershipOwned
+                    && !outcome.rejectedProductionEvidence()
+                    && outcome.binding() != null
+                    && !outcome.binding().bindings().isEmpty()
+                    && CONTROLLER.isFollowEstablished(key, mob, mode, skelGen);
+            if (actualFollowAllowed) {
+                syncFollowGate(mob, true, false);
+            } else {
+                revokeFollowGate(mob);
+            }
+        }
         if (outcome.boundNow() && outcome.binding() != null && CONTROLLER.shouldLogBound(key)) {
             var liveSig = SyncedArmatureValidator.describeLiveArmature(arm);
             var stateEntry = NeoForgeAutoCompatibility.armatureStateEntry(mob.getType());
@@ -480,12 +557,18 @@ public final class NeoForgeMultipartParentBridge {
             Object raw = entry.getValue().get();
             if (!(raw instanceof Mob mob) || !mob.isAlive() || mob.isRemoved()
                     || mob.level() != level || CONTROLLER.isQuarantined(key)) {
+                if (!clientSide && raw instanceof Mob staleMob) {
+                    revokeFollowGate(staleMob);
+                }
                 CONTROLLER.removeFollowEntry(key);
                 continue;
             }
             EntityPatch<?> patch = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
             if (!(patch instanceof NeoForgeLightweightHumanoidPatch<?> humanoid)
                     || !NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType())) {
+                if (!clientSide) {
+                    revokeFollowGate(mob);
+                }
                 CONTROLLER.removeFollowEntry(key);
                 continue;
             }
@@ -496,9 +579,11 @@ public final class NeoForgeMultipartParentBridge {
 
     private static void quarantineCleanup(Mob mob, EntityPatch<?> existing, boolean clientSide) {
         if (clientSide) {
+            dev.nire9734.epicfightposture.compat.humanoid.EntityFollowGate.CLIENT.remove(mob.getId(), mob.getUUID());
             HookGuard.run("neoforge multipart quarantine client posture", () -> ClientPostureStore.remove(mob.getId(), mob.getUUID()));
             HookGuard.run("neoforge multipart quarantine client protection", () -> ClientExecutionProtection.receive(mob.getId(), mob.getUUID(), false));
         } else {
+            HookGuard.run("neoforge multipart quarantine server follow gate", () -> revokeFollowGate(mob));
             HookGuard.run("neoforge multipart quarantine server posture", () -> NeoForgePostureServerEvents.forget(mob));
             HookGuard.run("neoforge multipart quarantine server hud remove", () -> NeoForgePostureSync.removeNow(mob));
             HookGuard.run("neoforge multipart quarantine server protection", () -> ExecutionVictimProtection.onLeave(mob));

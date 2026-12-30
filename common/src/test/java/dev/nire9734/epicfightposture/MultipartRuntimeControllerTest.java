@@ -277,4 +277,70 @@ class MultipartRuntimeControllerTest {
         ctrl.onLevelUnload(false, level);
         assertEquals(0, ctrl.trackedEntityCount());
     }
+
+    @Test
+    void tracksFollowEstablishmentSeparatelyFromSkeletonEligibility() {
+        var ctrl = new MultipartRuntimeController();
+        Object level = new Object();
+        Object mob = new Object();
+        var key = ctrl.keyOf(false, level, "minecraft:overworld", UUID.randomUUID());
+        var parts = List.of(sample(10, 1L, 0.0, 3.2, 0.0, 0.5));
+        var mutators = Map.<Integer, MultipartRuntimeController.PartMutator>of(10, new FakePart(10, 0.0, 3.2, 0.0));
+
+        // Admitted but unbound -> NOT established.
+        ctrl.markAdmitted(key, mob, true);
+        assertFalse(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+
+        // After 1 neutral tick (not yet bound) -> still NOT established.
+        var s1 = new MultipartRuntimeController.FollowSnapshot(
+                10L, 7L, 4.0, new MultipartJointBinder.Vec3(0, 0, 0), 180.0, true, false, parts, Map.of());
+        assertFalse(ctrl.updateFollow(key, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC,
+                s1, MultipartRuntimeControllerTest::bindJoints, MultipartRuntimeControllerTest::bindJoints, mutators, 16.0).boundNow());
+        assertFalse(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+
+        // After 2 consecutive neutral ticks with strict geometry -> established for matching skelGen=7 only.
+        var s2 = new MultipartRuntimeController.FollowSnapshot(
+                11L, 7L, 4.0, new MultipartJointBinder.Vec3(0, 0, 0), 180.0, true, false, parts, Map.of());
+        assertTrue(ctrl.updateFollow(key, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC,
+                s2, MultipartRuntimeControllerTest::bindJoints, MultipartRuntimeControllerTest::bindJoints, mutators, 16.0).boundNow());
+        assertTrue(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+        assertTrue(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.PRODUCTION, 7L));
+        assertFalse(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 8L));
+
+        // HOLD_STABILIZING immediately revokes establishment.
+        ctrl.pauseFollowForHold(key);
+        assertFalse(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+        ctrl.markAdmitted(key, mob, true);
+        assertTrue(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+
+        // Owner loss immediately revokes establishment; recovery restores it.
+        ctrl.recordOwnerUnavailable(key, 12L);
+        assertFalse(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+        ctrl.clearOwnerUnavailable(key);
+        ctrl.markAdmitted(key, mob, true);
+        assertTrue(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+
+        // Quarantine permanently revokes establishment.
+        ctrl.markQuarantined(key);
+        assertFalse(ctrl.isFollowEstablished(key, mob, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 7L));
+
+        // Proximity-only evidence: allowed in DIAGNOSTIC, rejected in PRODUCTION even before specialActive!
+        var key2 = ctrl.keyOf(false, level, "minecraft:overworld", UUID.randomUUID());
+        Object mob2 = new Object();
+        ctrl.markAdmitted(key2, mob2, true);
+        var flatParts = List.of(new MultipartJointBinder.PartSample(
+                20, 2L, new MultipartJointBinder.Vec3(0.0, 3.2, 0.0), 0.5, 0.0, 0.5));
+        var flatMutators = Map.<Integer, MultipartRuntimeController.PartMutator>of(20, new FakePart(20, 0.0, 3.2, 0.0));
+        var f1 = new MultipartRuntimeController.FollowSnapshot(
+                20L, 5L, 4.0, new MultipartJointBinder.Vec3(0, 0, 0), 180.0, true, false, flatParts, Map.of());
+        var f2 = new MultipartRuntimeController.FollowSnapshot(
+                21L, 5L, 4.0, new MultipartJointBinder.Vec3(0, 0, 0), 180.0, true, false, flatParts, Map.of());
+        ctrl.updateFollow(key2, MultipartParentPolicy.AdmissionMode.PRODUCTION,
+                f1, MultipartRuntimeControllerTest::bindJoints, MultipartRuntimeControllerTest::bindJoints, flatMutators, 16.0);
+        var flatBound = ctrl.updateFollow(key2, MultipartParentPolicy.AdmissionMode.PRODUCTION,
+                f2, MultipartRuntimeControllerTest::bindJoints, MultipartRuntimeControllerTest::bindJoints, flatMutators, 16.0);
+        assertTrue(flatBound.boundNow());
+        assertFalse(ctrl.isFollowEstablished(key2, mob2, MultipartParentPolicy.AdmissionMode.PRODUCTION, 5L));
+        assertTrue(ctrl.isFollowEstablished(key2, mob2, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 5L));
+    }
 }
