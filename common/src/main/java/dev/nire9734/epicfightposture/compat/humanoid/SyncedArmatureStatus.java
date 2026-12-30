@@ -23,8 +23,50 @@ public final class SyncedArmatureStatus {
     public static final int FORMAT_VERSION = 1;
     public static final int MAX_ENTRIES = 2048;
     public static final int MAX_FRAME_BYTES = 24_000;
+    /** Safe per-packet budget leaving headroom for headers and VarInt encoding. */
+    public static final int SNAPSHOT_CHUNK_BUDGET_BYTES = 16_000;
     public static final String CANONICAL_HASH = "canonical";
     public static final String NONE_CONTRACT_HASH = "none";
+
+    /** Conservative upper-bound wire size of one encoded entry (UTF-8 ID + fields). */
+    public static int estimateEntryBytes(Entry entry) {
+        int idBytes = entry.id().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 5;
+        int appliedBytes = entry.appliedHash().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 2;
+        int contractBytes = entry.contractHash().getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 2;
+        return idBytes + appliedBytes + contractBytes + 1 + 1 + 10 + 1;
+    }
+
+    /**
+     * Splits a full snapshot across multiple bounded messages so even
+     * {@link #MAX_ENTRIES} (2048) never exceeds {@link #MAX_FRAME_BYTES}.
+     * Message 0 carries {@code fullSnapshot = true}; any continuation chunks
+     * carry {@code fullSnapshot = false} with monotonically increasing revisions.
+     */
+    public static List<Message> splitSnapshot(long baseRevision, List<Entry> entries, int byteBudget) {
+        if (baseRevision <= 0L) {
+            throw new IllegalArgumentException("Invalid base revision: " + baseRevision);
+        }
+        Objects.requireNonNull(entries, "entries");
+        if (entries.isEmpty()) {
+            return List.of(new Message(FORMAT_VERSION, true, baseRevision, List.of()));
+        }
+        List<Message> chunks = new java.util.ArrayList<>();
+        List<Entry> current = new java.util.ArrayList<>();
+        int used = 0;
+        long rev = baseRevision;
+        for (Entry entry : entries) {
+            int size = estimateEntryBytes(entry);
+            if (!current.isEmpty() && used + size > byteBudget) {
+                chunks.add(new Message(FORMAT_VERSION, chunks.isEmpty(), rev++, current));
+                current = new java.util.ArrayList<>();
+                used = 0;
+            }
+            current.add(entry);
+            used += size;
+        }
+        chunks.add(new Message(FORMAT_VERSION, chunks.isEmpty(), rev, current));
+        return List.copyOf(chunks);
+    }
 
     /** Shared client-side singleton cleared on disconnect, server switch, and world stop. */
     public static final ClientStore CLIENT = new ClientStore();

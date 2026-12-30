@@ -138,13 +138,31 @@ public final class SyncedArmatureState {
         return revision;
     }
 
-    /** Builds a full S2C snapshot message for login / late join. */
+    /** Builds a full S2C snapshot message (single chunk when small). */
     public synchronized SyncedArmatureStatus.Message snapshotMessage() {
         var list = entries.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(ResourceLocation::toString)))
                 .map(e -> toStatusEntry(e.getKey(), e.getValue()))
                 .toList();
         return new SyncedArmatureStatus.Message(SyncedArmatureStatus.FORMAT_VERSION, true, revision, list);
+    }
+
+    /**
+     * Builds size-bounded S2C snapshot packets safe for up to
+     * {@link SyncedArmatureStatus#MAX_ENTRIES} entries, reserving monotonic
+     * revisions atomically when multiple chunks are required.
+     */
+    public synchronized List<SyncedArmatureStatus.Message> snapshotMessages() {
+        var list = entries.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(ResourceLocation::toString)))
+                .map(e -> toStatusEntry(e.getKey(), e.getValue()))
+                .toList();
+        List<SyncedArmatureStatus.Message> messages = SyncedArmatureStatus.splitSnapshot(
+                revision, list, SyncedArmatureStatus.SNAPSHOT_CHUNK_BUDGET_BYTES);
+        if (messages.size() > 1) {
+            revision = messages.get(messages.size() - 1).revision();
+        }
+        return messages;
     }
 
     /** Builds a single-type S2C UPSERT delta message at the current revision. */

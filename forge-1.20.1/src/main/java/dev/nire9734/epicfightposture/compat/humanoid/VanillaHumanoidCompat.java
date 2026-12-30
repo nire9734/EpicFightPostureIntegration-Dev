@@ -444,6 +444,11 @@ public final class VanillaHumanoidCompat {
         return armatureState.snapshotMessage();
     }
 
+    /** Size-bounded S2C snapshot packets safe for large modpacks. */
+    public static synchronized java.util.List<SyncedArmatureStatus.Message> armatureStatusSnapshots() {
+        return armatureState.snapshotMessages();
+    }
+
     private static void broadcastUpsert(MinecraftServer server, ResourceLocation id) {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER || server == null || id == null) {
             return;

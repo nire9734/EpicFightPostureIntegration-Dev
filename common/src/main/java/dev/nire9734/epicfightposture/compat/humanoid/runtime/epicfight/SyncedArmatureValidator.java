@@ -12,6 +12,7 @@ import yesman.epicfight.api.model.Armature;
 import yesman.epicfight.api.utils.math.OpenMatrix4f;
 import yesman.epicfight.model.armature.HumanoidArmature;
 
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -49,7 +50,7 @@ public final class SyncedArmatureValidator {
     private static final Map<Armature, CachedCheck> COMPARISON_CACHE =
             Collections.synchronizedMap(new WeakHashMap<>());
 
-    private record CachedCheck(String expectedKey, boolean matched) {}
+    private record CachedCheck(String expectedKey, WeakReference<Armature> expectedRef, boolean matched) {}
 
     /**
      * Full deformation contract signature covering ALL joints (including auxiliary
@@ -104,7 +105,7 @@ public final class SyncedArmatureValidator {
         ArmatureContractSignature sig = contractOf(live);
         boolean matched = sig.valid() && expectedContractHash.equals(sig.contractHash());
         if (expectedKey != null) {
-            COMPARISON_CACHE.put(live, new CachedCheck(expectedKey, matched));
+            COMPARISON_CACHE.put(live, new CachedCheck(expectedKey, null, matched));
         }
         return matched;
     }
@@ -116,13 +117,14 @@ public final class SyncedArmatureValidator {
         }
         if (expectedKey != null) {
             CachedCheck cached = COMPARISON_CACHE.get(live);
-            if (cached != null && expectedKey.equals(cached.expectedKey())) {
+            if (cached != null && expectedKey.equals(cached.expectedKey())
+                    && cached.expectedRef() != null && cached.expectedRef().get() == expected) {
                 return cached.matched();
             }
         }
         boolean matched = matchesContract(live, expected, DEFAULT_POS_EPSILON, DEFAULT_MATRIX_EPSILON);
         if (expectedKey != null) {
-            COMPARISON_CACHE.put(live, new CachedCheck(expectedKey, matched));
+            COMPARISON_CACHE.put(live, new CachedCheck(expectedKey, new WeakReference<>(expected), matched));
         }
         return matched;
     }

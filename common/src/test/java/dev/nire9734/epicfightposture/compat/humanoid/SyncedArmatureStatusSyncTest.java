@@ -205,4 +205,81 @@ class SyncedArmatureStatusSyncTest {
         assertTrue(SyncedArmatureValidator.matchesCachedContractHash(sameRebuilt, "k1", sigClean.contractHash()));
         assertFalse(SyncedArmatureValidator.matchesCachedContractHash(shiftedHelper, "k1", sigClean.contractHash()));
     }
+
+    @Test
+    void largeMaxEntriesSnapshotSplitsUnderFrameBudgetAndReassembles() {
+        SyncedArmatureState server = new SyncedArmatureState();
+        HumanoidJointPositions skel = HumanoidJointPositionsTest.upright(2.0f);
+        for (int i = 0; i < SyncedArmatureStatus.MAX_ENTRIES; i++) {
+            ResourceLocation id = ResourceLocation.tryParse("bigpack:humanoid_entity_" + i);
+            server.recordApplied(id, skel.canonicalHash(), skel);
+            server.recordContractHash(id, "0123456789abcdef");
+        }
+        var chunks = server.snapshotMessages();
+        assertTrue(chunks.size() > 1, "2048 entries must split into multiple packets");
+        assertTrue(chunks.get(0).fullSnapshot());
+        long prevRev = 0L;
+        SyncedArmatureStatus.ClientStore client = new SyncedArmatureStatus.ClientStore();
+        for (int i = 0; i < chunks.size(); i++) {
+            var chunk = chunks.get(i);
+            if (i > 0) assertFalse(chunk.fullSnapshot());
+            assertTrue(chunk.revision() > prevRev);
+            prevRev = chunk.revision();
+            int estBytes = chunk.entries().stream().mapToInt(SyncedArmatureStatus::estimateEntryBytes).sum();
+            assertTrue(estBytes <= SyncedArmatureStatus.SNAPSHOT_CHUNK_BUDGET_BYTES,
+                    "chunk bytes " + estBytes + " exceeded budget");
+            assertTrue(client.apply(chunk));
+        }
+        assertTrue(client.isSynced());
+        assertEquals(SyncedArmatureStatus.MAX_ENTRIES, client.snapshot().size());
+        // Future delta after split snapshot must strictly advance beyond the last chunk revision.
+        ResourceLocation probe = ResourceLocation.tryParse("bigpack:humanoid_entity_0");
+        server.recordWithheldConflict(probe, false, "late_conflict");
+        var delta = server.upsertDelta(probe);
+        assertTrue(delta.revision() > prevRev);
+        assertTrue(client.apply(delta));
+        assertFalse(client.entry(probe).followEligible());
+    }
+
+    @Test
+    void comparisonCacheInvalidatesWhenExpectedArmatureInstanceChanges() {
+        HumanoidArmature live = makeArmature(2.22f, 0.0f);
+        HumanoidArmature expectedSame = makeArmature(2.22f, 0.0f);
+        HumanoidArmature expectedReplaced = makeArmature(1.0f, 0.0f);
+
+        // Same key, identical instance -> true.
+        assertTrue(SyncedArmatureValidator.matchesCachedContract(live, expectedSame, "same-key"));
+        // Same key, replaced expected Armature instance -> MUST invalidate and return false!
+        assertFalse(SyncedArmatureValidator.matchesCachedContract(live, expectedReplaced, "same-key"));
+    }
+
+    @Test
+    void provesEntityTypeSyncAloneDivergesWhenServerHoldsOldRigAndClientHoldsNewRig() {
+        ResourceLocation boss = ResourceLocation.tryParse("cataclysm:boss");
+        HumanoidArmature oldRig = makeArmature(1.8f, 0.0f);
+        HumanoidArmature newRig = makeArmature(2.22f, 0.0f);
+        String newContract = SyncedArmatureValidator.contractOf(newRig).contractHash();
+
+        SyncedArmatureState server = new SyncedArmatureState();
+        SyncedArmatureStatus.ClientStore client = new SyncedArmatureStatus.ClientStore();
+        server.recordApplied(boss, HumanoidJointPositionsTest.upright(2.22f).canonicalHash(),
+                HumanoidJointPositionsTest.upright(2.22f));
+        server.recordContractHash(boss, newContract);
+        assertTrue(client.apply(server.snapshotMessage()));
+
+        // Same entity UUID: Server still holds oldRig (e.g. pre-update entity),
+        // Client holds newRig matching the latest EntityType S2C contract.
+        boolean serverMatches = SyncedArmatureValidator.matchesContract(
+                oldRig, newRig,
+                SyncedArmatureValidator.DEFAULT_POS_EPSILON,
+                SyncedArmatureValidator.DEFAULT_MATRIX_EPSILON);
+        boolean clientMatches = SyncedArmatureValidator.matchesCachedContractHash(
+                newRig, "remote-test", client.entry(boss).contractHash());
+
+        var serverDecision = server.evaluateFollow(boss, true, true, serverMatches);
+        assertFalse(serverDecision.allowed(), "Server correctly pauses follow on stale oldRig entity");
+        assertEquals(SyncedArmatureState.EntityRole.STALE_EXISTING, serverDecision.role());
+        assertTrue(client.entry(boss).followEligible() && clientMatches,
+                "Client sees EntityType=APPLIED and newRig==contractHash, so without per-entity pause bit Client allows follow!");
+    }
 }

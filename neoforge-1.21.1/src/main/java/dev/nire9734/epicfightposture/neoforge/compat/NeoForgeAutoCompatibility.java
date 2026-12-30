@@ -523,6 +523,11 @@ public final class NeoForgeAutoCompatibility {
         return ARMATURE_STATE.snapshotMessage();
     }
 
+    /** Size-bounded S2C snapshot packets safe for large modpacks. */
+    public static synchronized java.util.List<SyncedArmatureStatus.Message> armatureStatusSnapshots() {
+        return ARMATURE_STATE.snapshotMessages();
+    }
+
     private static void broadcastUpsert(MinecraftServer server, ResourceLocation id) {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER || server == null || id == null) {
             return;
