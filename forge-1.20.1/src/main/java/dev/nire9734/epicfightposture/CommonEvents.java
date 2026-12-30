@@ -49,7 +49,10 @@ public final class CommonEvents {
 
     @SubscribeEvent
     public static void onExecutionVictimLeave(EntityLeaveLevelEvent event) {
-        HookGuard.run("execution victim leave", () -> ExecutionVictimProtection.onLeave(event.getEntity()));
+        HookGuard.run("execution victim leave", () -> {
+            ExecutionVictimProtection.onLeave(event.getEntity());
+            dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.onEntityLeave(event.getEntity());
+        });
     }
 
     // Only flush already completed hits here. The current event's amount
@@ -80,6 +83,7 @@ public final class CommonEvents {
     @SubscribeEvent
     public static void onGuardBreakSoundStop(ServerStoppedEvent event) {
         GuardBreakSounds.clear(event.getServer());
+        dev.nire9734.epicfightposture.compat.humanoid.ForgeMultipartParentBridge.clearAll();
     }
 
     @SubscribeEvent

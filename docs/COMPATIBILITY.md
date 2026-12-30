@@ -54,8 +54,11 @@ Rendererの種類から対応候補を見つける処理と、実個体にPatch�
   - 非Living・外部所有・非アクティブ・非有限の親座標/Part AABB・負/変化した世代・空/重複/自己所有/所有者不一致Part・範囲外オフセット・トポロジ変化を拒否。
   - 連続安定tick（既定 `DEFAULT_MIN_STABLE_TICKS = 2`）を満たすまで `HOLD_STABILIZING`。
   - `AdmissionMode.PRODUCTION`（`generalProdApproved` のみで `ALLOWED_PRODUCTION`、既定 `HOLD_PRODUCTION_DISABLED`）と `AdmissionMode.DIAGNOSTIC`（`-Defpi.diagnosticMultipartParent=true` のみで `ALLOWED_DIAGNOSTIC_ONLY`、既定 `HOLD_DIAGNOSTIC_DISABLED`）を厳格に分離。
+  - **実個体観測・診断接続**: `MultipartParentObserver`（`(levelKey, parentUuid, generation)` 単位の連続安定 tick 観測・ライフサイクル管理）と Forge `ForgeMultipartParentBridge`（`-Defpi.diagnosticMultipartParent=true` 限定、`EntityLeaveLevelEvent` / `ServerStoppedEvent` で自動破棄）を `VanillaHumanoidCompat.canPreparePatch` へ接続。**既定（本番）は完全に無変更で `STRUCTURAL_MULTIPART` を保守的に拒否。**
   - **重複ダメージ監査結果（実経路）**: `Netherite_Monstrosity_Part` は非Livingの `PartEntity` であり Forge `LivingAttackEvent`/`LivingDamageEvent` が発火しない。`hurt` は同一 `DamageSource` 参照を `1.5f` 倍して `parent.attackEntityFromPart` → `parent.hurt`（親1回のみ）へ転送し、`CommonEvents.onLivingDamage` / `PostureManager.flushPreviousDamage` は親の実際のHP差分を処理する。そのため **現行 `CommonEvents` / `PostureManager` 経路では Part 転送による重複 Posture 計算は発生せず、`DamageForwardingGuard` の本番強制接続は行っていない。**
-  - NeoForge `build.gradle` の明示 source/test set へ追加済み。**実ゲーム接続・一般本番許可は未実施・別承認。**
+  - **ModelPart 取得範囲の明記**: 現在の `ModelPartSourceRigAdapter` は `HierarchicalModel` の公開 `root()` を対象とする。非 `HierarchicalModel` の無制限 reflection や推測姿勢補完は行わない。
+  - **評価段階の区別**: アニメーション資産の取得成功（例: `minecraft:spider` 暗殺の診断用 Accessor 取得）は、実機能の対応適格性・実戦再生の成立を意味しない。
+  - NeoForge `build.gradle` の明示 source/test set へ追加済み。**一般本番許可は未実施・別承認。**
 
 ## Netherite Monstrosityの現在地（観測）
 

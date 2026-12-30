@@ -23,6 +23,11 @@ public final class BodyProfilePipeline {
         this.detectors = List.copyOf(detectors);
     }
 
+    /** Default active body-profile pipeline (currently HUMANOID; extensible for future profiles). */
+    public static BodyProfilePipeline defaultPipeline() {
+        return defaultHumanoidPipeline();
+    }
+
     public static BodyProfilePipeline defaultHumanoidPipeline() {
         return new BodyProfilePipeline(List.of(HumanoidBodyProfileDetector.INSTANCE));
     }

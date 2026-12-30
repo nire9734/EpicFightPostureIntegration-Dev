@@ -533,6 +533,12 @@ public final class VanillaHumanoidCompat {
                 true, STRUCTURAL_MULTIPART.get(entity.getClass()), entity::isMultipartEntity);
         boolean allowed = decision == AutomaticPatchSafety.AttachmentDecision.ALLOWED
                 && PostureServerConfig.canPrepareAutomaticPatch(EntityType.getKey(entity.getType()));
+        if (!allowed && decision == AutomaticPatchSafety.AttachmentDecision.STRUCTURAL_MULTIPART
+                && entity instanceof LivingEntity living
+                && PostureServerConfig.canPrepareAutomaticPatch(EntityType.getKey(entity.getType()))
+                && ForgeMultipartParentBridge.evaluateDiagnostic(living, false)) {
+            allowed = true;
+        }
         traceFactory(entity, decision, allowed);
         return allowed;
     }
