@@ -1,55 +1,144 @@
 <!doctype html>
 <html lang="ja">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EFPI 3.4.1 Preview</title>
 <style>
-body{margin:0;background:#161c21;color:#eee;font:15px system-ui;display:grid;grid-template-rows:auto auto 1fr;height:100vh}
-header,section{padding:12px 16px;background:#222b31;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-section{font:13px monospace;background:#192126} select,button{font:inherit;background:#2d383f;color:#eee;padding:5px;border:1px solid #56636b;border-radius:4px}
-canvas{width:100%;height:100%;display:block;min-height:0;touch-action:none} #seek{width:min(30vw,360px)}
+:root{color-scheme:dark}
+body{margin:0;background:#111418;color:#e6edf3;font:13px system-ui;display:flex;flex-direction:column;height:100dvh}
+header,#status{padding:7px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{background:#161b22;border-bottom:1px solid #30363d}
+header strong{margin-right:5px}
+.controls{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+select,button{font:inherit;background:#21262d;color:inherit;padding:3px 6px;border:1px solid #30363d;border-radius:4px}
+button:not(:disabled):hover{background:#30363d;cursor:pointer}
+#seek{width:124px} #clock{min-width:7em;font-variant-numeric:tabular-nums}
+#status{margin:0;background:#0d1117;border-bottom:1px solid #21262d;color:#b4bfcd;font:12px ui-monospace,monospace}
+#status b{color:#79b8ff}
+main{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);min-height:60vh}
+.panel{display:flex;flex-direction:column;min-width:0;border-right:1px solid #30363d}
+.panel:last-child{border-right:0}
+.panel[hidden]{display:none}
+.panel h2{margin:0;padding:8px 12px;font-size:12px;background:#161b22;border-bottom:1px solid #21262d}
+.panel[data-view="animated"] h2{color:#79b8ff}
+.panel canvas,.notice{flex:1;min-height:0}
+.panel canvas{flex:1 1 0;height:0;width:100%;display:block;touch-action:none;cursor:grab}
+.panel canvas:active{cursor:grabbing}
+.panel canvas[hidden],.notice[hidden]{display:none}
+.notice{margin:0;display:grid;place-content:center;text-align:center;padding:16px;color:#d2a875}
+footer{padding:6px 12px;font-size:11px;color:#b4bfcd;background:#0d1117;border-top:1px solid #21262d}
+@media(max-width:740px){
+  body{height:auto;min-height:100dvh}
+  main{grid-auto-flow:row;grid-auto-rows: minmax(300px,1fr)}
+  .panel{border-right:0;border-bottom:1px solid #30363d}
+}
 </style>
+</head>
+<body>
 <header>
+<strong>EFPI 3.4.1</strong>
 <label>Mob <select id="mob"></select></label>
 <label>Clip <select id="clip"></select></label>
-<button id="play">再生</button>
+<div class="controls">
+<button id="prev" type="button" aria-label="前のコマ" title="←">◀</button>
+<button id="play" type="button" title="Space">再生</button>
+<button id="next" type="button" aria-label="次のコマ" title="→">▶</button>
 <input id="seek" type="range" min="0" value="0" aria-label="シーク"><output id="clock"></output>
-<label><input type="checkbox" id="bind">Bind</label>
-<label><input type="checkbox" id="original">元Renderer</label>
-<label><input type="checkbox" id="bones">骨格</label>
-<label><input type="checkbox" id="wire">Wireframe</label>
+<select id="fps" aria-label="表示フレームレート"><option value="60">60 fps</option><option value="30">30 fps</option></select>
+<select id="speed" aria-label="再生速度"><option value=".1">0.1×</option><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</div>
+<div class="controls">
+<select id="shade" aria-label="描画モード"><option value="texture">Texture</option><option value="solid">Solid</option></select>
+<label><input type="checkbox" id="bind">Bind Pose</label>
 <label><input type="checkbox" id="floor" checked>地面</label>
+<label><input type="checkbox" id="wire">Wire</label>
+<label><input type="checkbox" id="bones">骨格</label>
+</div>
+<div class="controls">
+<label><input type="checkbox" id="show-bind" checked>左</label>
+<label><input type="checkbox" id="show-animated" checked>中央</label>
+<label><input type="checkbox" id="original" checked>右</label>
+<button id="front" type="button">正面</button><button id="side" type="button">側面</button><button id="top" type="button">上面</button><button id="reset" type="button">リセット</button>
+</div>
 </header>
-<section id="status" aria-live="polite"></section>
-<canvas id="view" aria-label="モデルプレビュー"></canvas>
+<p id="status" aria-live="polite"></p>
+<main>
+<section class="panel" data-view="bind"><h2>3.4.1 Bind Pose</h2><canvas aria-label="3.4.1 Bind Pose"></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="animated"><h2>3.4.1 アニメーション</h2><canvas aria-label="3.4.1 アニメーション"></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="original"><h2>元Renderer（静止）</h2><canvas aria-label="元Rendererの静止姿勢"></canvas><p class="notice" hidden></p></section>
+</main>
+<footer>全パネル共通のカメラ・倍率・地面。Spaceで再生／停止、←／→でコマ送り、ドラッグで回転、ホイールで拡大縮小。</footer>
 <script id="base-data" type="application/json">__BASE_DATA__</script>
 <script>
 "use strict";
 const data=JSON.parse(document.getElementById("base-data").textContent);
 const el=id=>document.getElementById(id);
-const mob=el("mob"),clip=el("clip"),seek=el("seek"),canvas=el("view"),ctx=canvas.getContext("2d");
+const mob=el("mob"),clip=el("clip"),seek=el("seek"),play=el("play");
+const panels=[...document.querySelectorAll(".panel")].map(section=>{
+  const canvas=section.querySelector("canvas");
+  return {section,canvas,ctx:canvas.getContext("2d"),notice:section.querySelector(".notice"),view:section.dataset.view};
+});
 const textures=new Map();
-let model,selection,frame=0,playing=false,yaw=0.42,last=0,playStart=0,modelScale=1;
-for (const id of Object.keys(data.targets)) mob.add(new Option(id,id));
+const visibility={bind:el("show-bind"),animated:el("show-animated"),original:el("original")};
+const defaultCamera={yaw:0.35,pitch:0.18,zoom:1};
+const camera={...defaultCamera};
+let model,selection,frame=0,playing=false,time=0,extent=3.5,previous=performance.now(),dirty=true,frameDirty=true;
+const invalidate=()=>{dirty=true;};
+
+for(const id of Object.keys(data.targets)) mob.add(new Option(id,id));
+
 function chooseTarget(){
-  model=data.models[mob.value]; clip.replaceChildren(); playing=false; el("play").textContent="再生";
+  model=data.models[mob.value];
+  clip.replaceChildren();
   for(const [id,c] of Object.entries(model?.clips ?? {})){
-    if(c.frames?.length) clip.add(new Option(id+(c.selectionEligible?"":" (診断)"),id));
+    if(c.frames?.length) clip.add(new Option(`${id}${c.selectionEligible?"":" (診断)"} · ${c.frames.at(-1).time.toFixed(2)} s`,id));
   }
-  if(model && !textures.has(model.id) && model.texture){const image=new Image();image.src=model.texture;textures.set(model.id,image);}
-  el("original").disabled=!model?.sourceDraw?.length;
-  el("original").checked=Boolean(!model?.mesh && model?.sourceDraw?.length);
+  if(model?.texture&&!textures.has(model.id)){
+    const image=new Image();
+    image.onload=invalidate;
+    image.src=model.texture;
+    textures.set(model.id,image);
+  }
+  extent=3.5;
+  if(model?.mesh){
+    const points=model.mesh.positions;
+    for(let i=0;i<points.length;i+=3) includeExtent(points[i],points[i+1],points[i+2]);
+  }
+  for(const draw of model?.sourceDraw ?? []){
+    for(const p of draw.vertices) includeExtent(...p);
+  }
   chooseClip();
 }
-function chooseClip(){
-  selection=model?.clips?.[clip.value]; frame=0; playStart=performance.now();
-  seek.max=Math.max(0,(selection?.frames.length??1)-1); seek.value=0;
-  const r=data.targets[mob.value];
-  el("status").textContent=[r.result,r.clientPatch||r.serverPatch,r.backend||r.backendRejection,selection?.animation,
-    selection?"登録クリップを実メッシュで評価。実戦時のイベントやブレンドは収録範囲外。":"選択されたアニメーションなし"].filter(Boolean).join(" / ");
+function includeExtent(x,y,z){
+  extent=Math.max(extent,2.35*Math.hypot(x,z),1.45*Math.abs(y));
 }
+function pause(){
+  playing=false;
+  play.textContent="再生";
+}
+function chooseClip(){
+  pause();
+  selection=model?.clips?.[clip.value];
+  frame=0;
+  time=0;
+  seek.max=Math.max(0,(selection?.frames.length??1)-1);
+  for(const control of [clip,seek,play,el("prev"),el("next")]) control.disabled=!selection;
+  const row=data.targets[mob.value];
+  const status=el("status");
+  const name=document.createElement("b");
+  name.textContent=mob.value;
+  status.replaceChildren(name);
+  const patch=(row.clientPatch||row.serverPatch||"").split(".").at(-1);
+  const details=[patch,row.backend||row.backendRejection,selection?.animation];
+  if(selection&&!selection.selectionEligible) details.push("診断用クリップ");
+  if(!model?.mesh&&row.structuralMultipart) details.push("Multipart により Patch 未装着");
+  if(details.some(Boolean)) status.append("｜"+details.filter(Boolean).join(" · "));
+  invalidate();
+}
+
 function move(m,x,y,z){return [m[0]*x+m[1]*y+m[2]*z+m[3], m[4]*x+m[5]*y+m[6]*z+m[7], m[8]*x+m[9]*y+m[10]*z+m[11]];}
-function drawTexture(texture,xy,uv){
+function drawTexture(ctx,texture,xy,uv){
   const [[x0,y0],[x1,y1],[x2,y2]]=xy;
   const [[u0,v0],[u1,v1],[u2,v2]]=uv;
   const A=u1-u0,B=v1-v0,C=u2-u0,D=v2-v0;
@@ -60,43 +149,43 @@ function drawTexture(texture,xy,uv){
   ctx.save();ctx.clip();ctx.transform(a,b,c,d,x0-a*u0-c*v0,y0-b*u0-d*v0);ctx.drawImage(texture,0,0);ctx.restore();
   return true;
 }
-function path(points){
+function path(ctx,points){
   ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);
   for(const p of points.slice(1))ctx.lineTo(p[0],p[1]);ctx.closePath();
 }
-function draw(now){
-  requestAnimationFrame(draw);
+function renderPanel(panel,sharedScale){
+  const {section,canvas,ctx,notice,view}=panel;
+  if(section.hidden) return;
+  const original=view==="original";
+  const available=original?model?.sourceDraw?.length:model?.mesh;
+  canvas.hidden=!available;
+  notice.hidden=Boolean(available);
+  if(!available){
+    notice.textContent=original?"元Rendererの記録なし":"装着済み骨格・メッシュの記録なし";
+    return;
+  }
   const w=canvas.clientWidth,h=canvas.clientHeight;
-  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  if(!w||!h) return;
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
+    canvas.width=Math.round(w*dpr);
+    canvas.height=Math.round(h*dpr);
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,w,h);
-  if(!model){
-    ctx.fillStyle="#c4cbd0";ctx.font="16px system-ui";
-    ctx.fillText("描画用の骨格・メッシュの組は取得されていません",24,44);return;
-  }
-  const original=el("original").checked;
-  if(playing&&selection&&!el("bind").checked&&!original){
-    const t=selection.frames.at(-1).time;
-    const elapsed=Math.max(0,(now-playStart)/1000);
-    frame=Math.min(selection.frames.length-1,Math.floor((elapsed%Math.max(t,1e-6))*60));
-  }
-  seek.value=frame;
-  const bind=el("bind").checked;
-  const f=bind?model.bind:(selection?.frames[frame]??model.live);
-  el("clock").value=original?"元Renderer":bind?"BIND":selection?`${f.time.toFixed(3)} s`:"LIVE POSE";
-  const mesh=model.mesh, positions=mesh?.positions;
-  let maxY=0;
-  if(original){
-    for(const draw of model.sourceDraw)for(const [,y] of draw.vertices)maxY=Math.max(maxY,y);
-  }else{
-    for(let i=1;i<positions.length;i+=3)maxY=Math.max(maxY,positions[i]);
-  }
-  modelScale=Math.min(w,h)/Math.max(3.5,maxY*1.45);
-  const cos=Math.cos(yaw),sin=Math.sin(yaw);
-  const project=([x,y,z])=>[w/2+modelScale*(x*cos+z*sin), h*.76-modelScale*(y+(z*cos-x*sin)*.19),z*cos-x*sin];
+  ctx.imageSmoothingEnabled=false;
+  const f=view==="bind"||el("bind").checked?model.bind:(selection?.frames[frame]??model.live);
+  const cos=Math.cos(camera.yaw),sin=Math.sin(camera.yaw);
+  const lift=Math.cos(camera.pitch),tilt=Math.sin(camera.pitch);
+  const project=([x,y,z])=>{
+    const depth=z*cos-x*sin;
+    return [w/2+sharedScale*(x*cos+z*sin),h*.75-sharedScale*(y*lift+depth*tilt),depth*lift-y*tilt];
+  };
   if(el("floor").checked){
-    ctx.strokeStyle="#34434b";
-    for(let i=-5;i<=5;i++)for(const points of [[[i,0,-5],[i,0,5]],[[-5,0,i],[5,0,i]]]){
-      const [a,b]=points.map(project);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    ctx.strokeStyle="#303b48";
+    for(let i=-5;i<=5;i++)for(const line of [[[i,0,-5],[i,0,5]],[[-5,0,i],[5,0,i]]]){
+      const [a,b]=line.map(project);
+      ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
     }
   }
   const triangles=[];
@@ -106,24 +195,25 @@ function draw(now){
       const polygon=draw.vertices.slice(i,i+draw.arity);
       for(let k=1;k+1<polygon.length;k++){
         const tri=[polygon[0],polygon[k],polygon[k+1]];
-        add(tri.map(project),tri.map(v=>v.slice(3,5)));
+        add(tri.map(project),tri.map(p=>p.slice(3,5)));
       }
     }
   }else{
+    const mesh=model.mesh;
     function skinned(i,partTransform){
       const p=[0,0,0];
-      const raw=positions.slice(i*3,i*3+3);
+      const raw=mesh.positions.slice(i*3,i*3+3);
       const start=partTransform?move(partTransform,...raw):raw;
       for(let k=0;k<mesh.counts[i];k++){
         const v=move(f.skin[mesh.joints[i][k]],...start);
         const weight=mesh.weights[mesh.weightIndices[i][k]];
-        for(let j=0;j<3;j++)p[j]+=v[j]*weight;
+        for(let j=0;j<3;j++) p[j]+=v[j]*weight;
       }
       return project(p);
     }
     const points=mesh.counts.map((_,i)=>skinned(i,null));
     for(const part of Object.values(mesh.parts)){
-      if(part.hidden)continue;
+      if(part.hidden) continue;
       for(let i=0;i<part.corners.length;i+=3){
         const corners=part.corners.slice(i,i+3);
         const xy=corners.map(([j])=>part.partTransform?skinned(j,part.partTransform):points[j]);
@@ -132,10 +222,10 @@ function draw(now){
     }
   }
   triangles.sort((a,b)=>a.depth-b.depth);
-  const texture=textures.get(model.id);
+  const texture=el("shade").value==="texture"?textures.get(model.id):null;
   for(const {uv,xy} of triangles){
-    path(xy);
-    const visible=texture?.complete&&texture.naturalWidth&&drawTexture(texture,xy,uv.map(([u,v])=>
+    path(ctx,xy);
+    const visible=texture?.complete&&texture.naturalWidth&&drawTexture(ctx,texture,xy,uv.map(([u,v])=>
       [u*texture.naturalWidth,v*texture.naturalHeight]));
     if(!visible){ctx.fillStyle="#9bb3be";ctx.fill();}
     if(el("wire").checked){ctx.strokeStyle="#172025";ctx.stroke();}
@@ -144,17 +234,107 @@ function draw(now){
     ctx.strokeStyle="#ffd76f";ctx.fillStyle="#fff1b7";ctx.lineWidth=2;
     for(const j of model.joints){
       const a=project(move(f.model[j.id],0,0,0));
-      if(j.parent>=0){const b=project(move(f.model[j.parent],0,0,0));ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+      if(j.parent>=0){
+        const b=project(move(f.model[j.parent],0,0,0));
+        ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+      }
       ctx.fillRect(a[0]-2,a[1]-2,4,4);
     }
     ctx.lineWidth=1;
   }
 }
-mob.onchange=chooseTarget;clip.onchange=chooseClip;
-seek.oninput=()=>{playing=false;el("play").textContent="再生";frame=Number(seek.value);};
-el("play").onclick=()=>{if(!selection||el("original").checked)return;playing=!playing;el("play").textContent=playing?"停止":"再生";playStart=performance.now()-1000*selection.frames[frame].time;};
-canvas.onpointerdown=e=>{last=e.clientX;canvas.setPointerCapture(e.pointerId);};
-canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){yaw+=(e.clientX-last)*.015;last=e.clientX;}};
-chooseTarget();requestAnimationFrame(draw);
+
+function draw(now){
+  requestAnimationFrame(draw);
+  const interval=Math.min(.1,Math.max(0,(now-previous)/1000));
+  previous=now;
+  if(playing&&selection&&!el("bind").checked){
+    const duration=selection.frames.at(-1).time;
+    time=(time+interval*Number(el("speed").value))%duration;
+    const step=el("fps").value==="30"?2:1;
+    const next=Math.min(selection.frames.length-1,Math.floor(time*60/step)*step);
+    if(next!==frame){frame=next;frameDirty=true;}
+  }
+  if(!dirty&&!frameDirty) return;
+  seek.value=frame;
+  el("clock").value=el("bind").checked&&model?.mesh?"BIND":selection?`${selection.frames[frame].time.toFixed(3)} s`:"—";
+  for(const panel of panels) panel.section.hidden=!visibility[panel.view].checked;
+  const sizes=panels.filter(panel=>!panel.section.hidden).map(panel=>Math.min(panel.section.clientWidth,panel.section.clientHeight));
+  if(sizes.length){
+    const sharedScale=Math.min(...sizes)/extent*camera.zoom;
+    for(const panel of panels){
+      if(dirty||panel.view==="animated") renderPanel(panel,sharedScale);
+    }
+  }
+  dirty=false;
+  frameDirty=false;
+}
+
+function seekFrame(value){
+  if(!selection) return;
+  pause();
+  frame=value;
+  time=selection.frames[frame].time;
+  invalidate();
+}
+function stepFrame(direction){
+  if(!selection) return;
+  const n=selection.frames.length;
+  seekFrame((frame+direction*(el("fps").value==="30"?2:1)+n)%n);
+}
+mob.onchange=chooseTarget;
+clip.onchange=chooseClip;
+seek.oninput=()=>seekFrame(Number(seek.value));
+play.onclick=()=>{
+  if(!selection) return;
+  if(el("bind").checked) el("bind").checked=false;
+  playing=!playing;
+  play.textContent=playing?"停止":"再生";
+  invalidate();
+};
+el("prev").onclick=()=>stepFrame(-1);
+el("next").onclick=()=>stepFrame(1);
+for(const id of ["bind","floor","wire","bones","shade","show-bind","show-animated","original"]) el(id).onchange=invalidate;
+function preset(yaw,pitch){
+  Object.assign(camera,{yaw,pitch});
+  invalidate();
+}
+el("front").onclick=()=>preset(0,.08);
+el("side").onclick=()=>preset(Math.PI/2,.08);
+el("top").onclick=()=>preset(0,1.45);
+el("reset").onclick=()=>{Object.assign(camera,defaultCamera);invalidate();};
+for(const {canvas} of panels){
+  let pointer;
+  canvas.onpointerdown=e=>{
+    if(pointer) return;
+    pointer={id:e.pointerId,x:e.clientX,y:e.clientY};
+    canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onlostpointercapture=e=>{if(pointer?.id===e.pointerId) pointer=null;};
+  canvas.onpointermove=e=>{
+    if(pointer?.id!==e.pointerId) return;
+    camera.yaw+=(e.clientX-pointer.x)*.008;
+    camera.pitch=Math.max(-1.45,Math.min(1.45,camera.pitch+(e.clientY-pointer.y)*.008));
+    pointer.x=e.clientX;
+    pointer.y=e.clientY;
+    invalidate();
+  };
+  canvas.onwheel=e=>{
+    e.preventDefault();
+    camera.zoom=Math.max(.3,Math.min(4,camera.zoom*Math.exp(-e.deltaY*.001)));
+    invalidate();
+  };
+}
+window.addEventListener("keydown",e=>{
+  if(e.target.matches("input,select,button")||!selection) return;
+  if(e.code==="Space"){e.preventDefault();play.click();}
+  if(e.code==="ArrowLeft"||e.code==="ArrowRight"){
+    e.preventDefault();stepFrame(e.code==="ArrowLeft"?-1:1);
+  }
+});
+window.addEventListener("resize",invalidate);
+chooseTarget();
+requestAnimationFrame(draw);
 </script>
+</body>
 </html>
