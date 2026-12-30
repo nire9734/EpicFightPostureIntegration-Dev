@@ -33,6 +33,11 @@ public final class NeoForgeModelPartBackend {
                 && ModelPartSourceRigAdapter.extractPublicRoots(model).isEmpty()) return null;
         ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
         if (id == null) return null;
+        // M-23: structural root extraction alone does not prove canonical render-time transforms.
+        if (!ModelPartSourceRigAdapter.hasVerifiedStandardRenderBasis(model)) {
+            LOGGER.debug("EFPI NeoForge ModelPart held {}: unverified custom renderToBuffer/basis", id);
+            return null;
+        }
         try {
             var result = RuntimeMeshOwnership.callOwned(() ->
                     ModelPartHumanoidMeshAdapter.analyseAndBakeEntityModel(

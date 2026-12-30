@@ -150,6 +150,71 @@ class ModelPartSourceRigAdapterTest {
                 SpiderModel.createSpiderBodyLayer().bakeRoot());
         assertTrue(ModelPartSourceRigAdapter.extractPublicRoots(vanillaHumanoid).isEmpty());
         assertTrue(ModelPartSourceRigAdapter.extractPublicRoots(vanillaSpider).isEmpty());
+
+        // M-23: non-HierarchicalModel passes structural capture but is held by render-basis guard.
+        assertFalse(ModelPartSourceRigAdapter.hasVerifiedStandardRenderBasis(duckRootModel));
+        assertFalse(ModelPartSourceRigAdapter.hasVerifiedStandardRenderBasis(multiRootModel));
+
+        // M-23: standard HierarchicalModel passes; custom renderToBuffer override is held.
+        net.minecraft.client.model.HierarchicalModel<Entity> standardHierarchical =
+                new net.minecraft.client.model.HierarchicalModel<Entity>() {
+                    @Override public ModelPart root() { return bipedRoot; }
+                    @Override public void setupAnim(Entity e, float a, float b, float c, float d, float f) {}
+                };
+        net.minecraft.client.model.HierarchicalModel<Entity> customRenderHierarchical =
+                new net.minecraft.client.model.HierarchicalModel<Entity>() {
+                    @Override public ModelPart root() { return bipedRoot; }
+                    @Override public void setupAnim(Entity e, float a, float b, float c, float d, float f) {}
+                    @Override public void renderToBuffer(PoseStack ps, VertexConsumer vc, int l, int o,
+                                                         float r, float g, float b, float a) {}
+                };
+        assertTrue(ModelPartSourceRigAdapter.hasVerifiedStandardRenderBasis(standardHierarchical));
+        assertFalse(ModelPartSourceRigAdapter.hasVerifiedStandardRenderBasis(customRenderHierarchical));
+    }
+
+    @Test
+    void rejectsIntraRootSharedNodeOversizedCollectionAndNonPositiveScale() {
+        // M-21: two parents within the SAME root referencing one shared child ModelPart.
+        ModelPart shared = new ModelPart(List.of(), Map.of());
+        ModelPart left = new ModelPart(List.of(), Map.of("shared", shared));
+        ModelPart right = new ModelPart(List.of(), Map.of("shared", shared));
+        ModelPart singleRoot = new ModelPart(List.of(), Map.of("left", left, "right", right));
+        assertFalse(ModelPartSourceRigAdapter.validateRootGraph(Map.of("root", singleRoot)));
+
+        // M-22: oversized Iterable (> 512) rejected during collection before graph validation.
+        List<ModelPart> huge = new java.util.ArrayList<>(520);
+        for (int i = 0; i < 520; i++) {
+            huge.add(new ModelPart(List.of(), Map.of()));
+        }
+        EntityModel<Entity> hugeIterableModel = new EntityModel<Entity>() {
+            @SuppressWarnings("unused")
+            public Iterable<ModelPart> parts() { return huge; }
+            @Override public void setupAnim(Entity e, float a, float b, float c, float d, float f) {}
+            @Override public void renderToBuffer(PoseStack ps, VertexConsumer vc, int l, int o,
+                                                 float r, float g, float b, float a) {}
+        };
+        assertTrue(ModelPartSourceRigAdapter.extractPublicRoots(hugeIterableModel).isEmpty());
+
+        // M-22: oversized Map (> 512) rejected before entry enumeration.
+        Map<String, ModelPart> hugeMap = new LinkedHashMap<>();
+        for (int i = 0; i < 520; i++) {
+            hugeMap.put("p" + i, new ModelPart(List.of(), Map.of()));
+        }
+        EntityModel<Entity> hugeMapModel = new EntityModel<Entity>() {
+            @SuppressWarnings("unused")
+            public Map<String, ModelPart> parts() { return hugeMap; }
+            @Override public void setupAnim(Entity e, float a, float b, float c, float d, float f) {}
+            @Override public void renderToBuffer(PoseStack ps, VertexConsumer vc, int l, int o,
+                                                 float r, float g, float b, float a) {}
+        };
+        assertTrue(ModelPartSourceRigAdapter.extractPublicRoots(hugeMapModel).isEmpty());
+
+        // M-23: negative / zero / NaN scale rejected.
+        ModelPart badScale = new ModelPart(List.of(), Map.of());
+        badScale.yScale = -1.0F;
+        assertFalse(ModelPartSourceRigAdapter.validateRootGraph(Map.of("bad", badScale)));
+        badScale.yScale = Float.NaN;
+        assertFalse(ModelPartSourceRigAdapter.validateRootGraph(Map.of("bad", badScale)));
     }
 
     private static ModelPart buildSyntheticHumanoidRoot() {

@@ -125,7 +125,14 @@ public final class ModelPartSourceRigAdapter {
             }
             Object value = method.invoke(model);
             if (value instanceof Map<?, ?> map && !map.isEmpty()) {
+                // M-22: enforce bound before enumerating/collecting entries.
+                if (map.size() > MAX_MODEL_PART_COUNT) {
+                    return new LinkedHashMap<>();
+                }
                 for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (roots.size() >= MAX_MODEL_PART_COUNT) {
+                        return new LinkedHashMap<>();
+                    }
                     if (!(entry.getKey() instanceof String k) || k.isBlank()
                             || !(entry.getValue() instanceof ModelPart part)) {
                         return new LinkedHashMap<>();
@@ -139,6 +146,10 @@ public final class ModelPartSourceRigAdapter {
             if (value instanceof Iterable<?> iterable) {
                 int i = 0;
                 for (Object item : iterable) {
+                    // M-22: stop enumerating immediately once the node limit is exceeded.
+                    if (i >= MAX_MODEL_PART_COUNT) {
+                        return new LinkedHashMap<>();
+                    }
                     if (!(item instanceof ModelPart part)) {
                         return new LinkedHashMap<>();
                     }
@@ -158,6 +169,9 @@ public final class ModelPartSourceRigAdapter {
                 && cursor != AgeableListModel.class
                 && cursor != HierarchicalModel.class) {
             for (Method method : cursor.getDeclaredMethods()) {
+                if (roots.size() >= MAX_MODEL_PART_COUNT) {
+                    return new LinkedHashMap<>();
+                }
                 int mods = method.getModifiers();
                 if (!Modifier.isPublic(mods) || Modifier.isStatic(mods) || method.isSynthetic()
                         || method.getParameterCount() != 0
@@ -178,6 +192,48 @@ public final class ModelPartSourceRigAdapter {
             cursor = cursor.getSuperclass();
         }
         return roots;
+    }
+
+    /**
+     * M-23: Distinguishes structural public {@link ModelPart} extraction from
+     * a verified, reproducible render-time coordinate basis.
+     *
+     * <p>Only {@link HierarchicalModel} subclasses that inherit the standard
+     * {@code renderToBuffer -> root().render(...)} contract without overriding it
+     * are admitted automatically. Non-{@code HierarchicalModel} {@code EntityModel}s
+     * (whose {@code renderToBuffer} is abstract/custom) and models with custom
+     * {@code renderToBuffer} overrides may apply arbitrary {@code PoseStack}
+     * scales, translations, rotations, or conditionals, so they are held rather
+     * than assumed to match {@link #canonicalModelStack()}.</p>
+     */
+    public static boolean hasVerifiedStandardRenderBasis(EntityModel<?> model) {
+        if (model == null || model instanceof HumanoidModel<?> || model instanceof SpiderModel<?>) {
+            return false;
+        }
+        if (!(model instanceof HierarchicalModel<?>)) {
+            return false;
+        }
+        Class<?> type = model.getClass();
+        while (type != null && type != Object.class) {
+            for (Method method : type.getDeclaredMethods()) {
+                int mods = method.getModifiers();
+                if (Modifier.isStatic(mods) || method.isSynthetic()) {
+                    continue;
+                }
+                String name = method.getName();
+                if (!"renderToBuffer".equals(name) && !"m_7695_".equals(name)) {
+                    continue;
+                }
+                if (method.getParameterCount() == 8 || method.getParameterCount() == 5) {
+                    return type == HierarchicalModel.class;
+                }
+            }
+            if (type == HierarchicalModel.class) {
+                return true;
+            }
+            type = type.getSuperclass();
+        }
+        return false;
     }
 
     private static Method findPublicZeroArg(Class<?> type, String name) {
@@ -216,42 +272,40 @@ public final class ModelPartSourceRigAdapter {
             return false;
         }
 
-        IdentityHashMap<ModelPart, ModelPart> ownerRoot = new IdentityHashMap<>();
+        Set<ModelPart> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         int[] totalVisited = {0};
         for (ModelPart root : roots.values()) {
-            Set<ModelPart> activeStack = Collections.newSetFromMap(new IdentityHashMap<>());
-            if (!dfsValidate(root, root, 0, activeStack, ownerRoot, childrenField, totalVisited)) {
+            if (!dfsValidate(root, 0, visited, childrenField, totalVisited)) {
                 return false;
             }
         }
         return true;
     }
 
-    @SuppressWarnings("unchecked")
     private static boolean dfsValidate(
-            ModelPart root,
             ModelPart node,
             int depth,
-            Set<ModelPart> activeStack,
-            IdentityHashMap<ModelPart, ModelPart> ownerRoot,
+            Set<ModelPart> visited,
             Field childrenField,
             int[] totalVisited) {
         if (node == null || depth > MAX_MODEL_PART_DEPTH) {
             return false;
         }
-        if (activeStack.contains(node)) {
-            // Cycle detected in ModelPart child graph.
-            return false;
-        }
-        ModelPart previousOwner = ownerRoot.putIfAbsent(node, root);
-        if (previousOwner != null && previousOwner != root) {
-            // Cross-root overlap (ancestor/descendant or shared child between roots).
+        // M-21: reject cycles, cross-root overlaps, AND intra-root multi-parent shared nodes.
+        if (!visited.add(node)) {
             return false;
         }
         if (++totalVisited[0] > MAX_MODEL_PART_COUNT) {
             return false;
         }
-        activeStack.add(node);
+        // M-23: require finite initial pose and finite positive scale on every node.
+        PartPose init = node.getInitialPose();
+        if (!Float.isFinite(init.x) || !Float.isFinite(init.y) || !Float.isFinite(init.z)
+                || !Float.isFinite(init.xRot) || !Float.isFinite(init.yRot) || !Float.isFinite(init.zRot)
+                || !Float.isFinite(node.xScale) || !Float.isFinite(node.yScale) || !Float.isFinite(node.zScale)
+                || node.xScale <= 0.0F || node.yScale <= 0.0F || node.zScale <= 0.0F) {
+            return false;
+        }
         try {
             Object rawChildren = childrenField.get(node);
             if (rawChildren instanceof Map<?, ?> map) {
@@ -259,15 +313,13 @@ public final class ModelPartSourceRigAdapter {
                     if (!(childObj instanceof ModelPart child)) {
                         return false;
                     }
-                    if (!dfsValidate(root, child, depth + 1, activeStack, ownerRoot, childrenField, totalVisited)) {
+                    if (!dfsValidate(child, depth + 1, visited, childrenField, totalVisited)) {
                         return false;
                     }
                 }
             }
         } catch (IllegalAccessException ignored) {
             return false;
-        } finally {
-            activeStack.remove(node);
         }
         return true;
     }

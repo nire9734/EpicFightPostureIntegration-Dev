@@ -66,6 +66,11 @@ public final class ModelPartHumanoidClientCompat implements HumanoidRenderBacken
         if (entityId == null) {
             return Inspection.rejected();
         }
+        // M-23: structural root extraction alone does not prove canonical render-time transforms.
+        if (!ModelPartSourceRigAdapter.hasVerifiedStandardRenderBasis(entityModel)) {
+            LOGGER.debug("EFPI ModelPart held {}: unverified custom renderToBuffer/basis", entityId);
+            return Inspection.rejected();
+        }
 
         try {
             SkeletonKey key = new SkeletonKey(entityId.toString(), entityModel.getClass().getName());
