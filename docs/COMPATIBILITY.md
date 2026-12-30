@@ -48,13 +48,13 @@ Rendererの種類から対応候補を見つける処理と、実個体にPatch�
 
 ### 5. 身体型・取得backend分離とMultipart親安全契約（`feature/body-profile-compatibility`）
 
-- **ARCH / DETECT**: `common` の `compat.profile`（`ModelBackendKind` / `BodyProfileKind` / `CompatClassification` / `BodyProfileContracts` / `BodyProfileDetector` / `HumanoidBodyProfileDetector` / `BodyProfilePipeline`）で、モデル実装方式ごとの `SourceRigSnapshot` 取得と、身体型ごとの認識・骨格Descriptor生成を分離。`HumanoidBodyProfileDetector` は既存 3.4.1 の `ConservativeHumanoidSemanticAnalyzer`・`HumanoidSkeletonResolver` を再利用。複数身体型一致時は `rejected:ambiguous_profiles` で保留。`BodyProfilePipeline.uniqueBackend` を Forge `HumanoidBackendRegistry`・NeoForge `NeoForgeBackendSelection` の双方に接続。既存カテゴリ（`VANILLA_HUMANOID` / `EXTENDED_HUMANOID` / `VANILLA_SPIDER`）およびバニラ蜘蛛専用契約を維持。
+- **ARCH / DETECT**: `common` の `compat.profile`（`ModelBackendKind` / `BodyProfileKind` / `CompatClassification` / `BodyProfileContracts` / `BodyProfileDetector` / `HumanoidBodyProfileDetector` / `BodyProfilePipeline`）で、モデル実装方式ごとの `SourceRigSnapshot` 取得と、身体型ごとの認識・骨格Descriptor生成を分離。**実処理経路（`ModelPartHumanoidMeshAdapter.analyseAndBake` / `GeckoResolvedHumanoidRig.resolve` / `LionfishHumanoidMeshAdapter.analyseAndBake`）の 3 箇所すべてを `BodyProfilePipeline.evaluate()` へ直接接続済み（二重解析なし・Forge/NeoForge 双方で自動反映）。** `HumanoidBodyProfileDetector` は既存 3.4.1 の `ConservativeHumanoidSemanticAnalyzer`・`HumanoidSkeletonResolver` を再利用。複数身体型一致時は `rejected:ambiguous_profiles` で保留。`BodyProfilePipeline.uniqueBackend` を Forge `HumanoidBackendRegistry`・NeoForge `NeoForgeBackendSelection` の双方に接続。既存カテゴリ（`VANILLA_HUMANOID` / `EXTENDED_HUMANOID` / `VANILLA_SPIDER`）およびバニラ蜘蛛専用契約を維持。
 - **Lionfish到達木取得**: `LionfishSourceRigAdapter.capture` が `model.root()` および `getAllParts()` の祖先走査から到達可能ルートを収集（推測姿勢なし・既存の `reflectedPartNames` 維持）。
 - **MULTIPART**: `common` の `MultipartParentPolicy`（`evaluateParent` / `AdmissionMode` / `DamageForwardingGuard`）で以下を契約化。
   - 非Living・外部所有・非アクティブ・非有限の親座標/Part AABB・負/変化した世代・空/重複/自己所有/所有者不一致Part・範囲外オフセット・トポロジ変化を拒否。
   - 連続安定tick（既定 `DEFAULT_MIN_STABLE_TICKS = 2`）を満たすまで `HOLD_STABILIZING`。
   - `AdmissionMode.PRODUCTION`（`generalProdApproved` のみで `ALLOWED_PRODUCTION`、既定 `HOLD_PRODUCTION_DISABLED`）と `AdmissionMode.DIAGNOSTIC`（`-Defpi.diagnosticMultipartParent=true` のみで `ALLOWED_DIAGNOSTIC_ONLY`、既定 `HOLD_DIAGNOSTIC_DISABLED`）を厳格に分離。
-  - `DamageForwardingGuard` は Cataclysm 3.31 `Netherite_Monstrosity_Part.hurt`（同一 `DamageSource` 参照を `1.5f` 倍で `parent.attackEntityFromPart` へ転送）の確認に基づき、`(parentEntityId, attackerEntityId, sourceToken)` の有界tick窓（4 tick / 64 key）で重複判定。同一tickの正当な複数攻撃（別 `sourceToken`）は通過させ、交互重複（A, B, A, B）は抑止。
+  - **重複ダメージ監査結果（実経路）**: `Netherite_Monstrosity_Part` は非Livingの `PartEntity` であり Forge `LivingAttackEvent`/`LivingDamageEvent` が発火しない。`hurt` は同一 `DamageSource` 参照を `1.5f` 倍して `parent.attackEntityFromPart` → `parent.hurt`（親1回のみ）へ転送し、`CommonEvents.onLivingDamage` / `PostureManager.flushPreviousDamage` は親の実際のHP差分を処理する。そのため **現行 `CommonEvents` / `PostureManager` 経路では Part 転送による重複 Posture 計算は発生せず、`DamageForwardingGuard` の本番強制接続は行っていない。**
   - NeoForge `build.gradle` の明示 source/test set へ追加済み。**実ゲーム接続・一般本番許可は未実施・別承認。**
 
 ## Netherite Monstrosityの現在地（観測）

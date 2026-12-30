@@ -1,11 +1,12 @@
 package dev.nire9734.epicfightposture.compat.humanoid.client;
 
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.HumanoidSkinWeightResolver;
-import dev.nire9734.epicfightposture.compat.humanoid.rig.ConservativeHumanoidSemanticAnalyzer;
 import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSemanticAnalysis;
-import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSkeletonResolver;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfilePipeline;
+import dev.nire9734.epicfightposture.compat.profile.HumanoidBodyProfileDetector;
+import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -44,8 +45,14 @@ public final class ModelPartHumanoidMeshAdapter {
         Objects.requireNonNull(key, "key");
         try {
             ModelPartSourceRigAdapter.Capture capture = ModelPartSourceRigAdapter.capture(model, key);
-            HumanoidSemanticAnalysis analysis = ConservativeHumanoidSemanticAnalyzer.INSTANCE.analyze(capture.snapshot());
-            HumanoidSkeletonDescriptor descriptor = HumanoidSkeletonResolver.resolve(capture.snapshot(), analysis);
+            BodyProfilePipeline.Outcome outcome = BodyProfilePipeline.defaultHumanoidPipeline()
+                    .evaluate(ModelBackendKind.MODEL_PART, capture.snapshot());
+            if (!outcome.accepted()
+                    || !(outcome.artifact() instanceof HumanoidBodyProfileDetector.HumanoidRigArtifact rig)) {
+                return Result.unsupported(outcome.reason());
+            }
+            HumanoidSemanticAnalysis analysis = rig.analysis();
+            HumanoidSkeletonDescriptor descriptor = rig.descriptor();
             HumanoidSkinWeightResolver weights = new HumanoidSkinWeightResolver(capture.snapshot(), analysis, descriptor);
             Set<String> excludedGeometry = ModelPartAlternateGeometry.excludedGeometryNodes(capture.snapshot(), analysis);
             SkinnedMesh mesh = bakeBody(capture, weights, excludedGeometry);

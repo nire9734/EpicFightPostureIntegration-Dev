@@ -9,9 +9,11 @@ import dev.nire9734.epicfightposture.compat.humanoid.retarget.HumanoidSkinWeight
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.SecondaryDeformationPolicy;
 import dev.nire9734.epicfightposture.compat.humanoid.rig.ConservativeHumanoidSemanticAnalyzer;
 import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSemanticAnalysis;
-import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSkeletonResolver;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfilePipeline;
+import dev.nire9734.epicfightposture.compat.profile.HumanoidBodyProfileDetector;
+import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -49,8 +51,14 @@ public final class LionfishHumanoidMeshAdapter {
         Objects.requireNonNull(key, "key");
         try {
             LionfishSourceRigAdapter.Capture capture = LionfishSourceRigAdapter.capture(model, key);
-            HumanoidSemanticAnalysis analysis = ConservativeHumanoidSemanticAnalyzer.INSTANCE.analyze(capture.snapshot());
-            HumanoidSkeletonDescriptor descriptor = HumanoidSkeletonResolver.resolve(capture.snapshot(), analysis);
+            BodyProfilePipeline.Outcome outcome = BodyProfilePipeline.defaultHumanoidPipeline()
+                    .evaluate(ModelBackendKind.LIONFISH, capture.snapshot());
+            if (!outcome.accepted()
+                    || !(outcome.artifact() instanceof HumanoidBodyProfileDetector.HumanoidRigArtifact rig)) {
+                return Result.unsupported(outcome.reason());
+            }
+            HumanoidSemanticAnalysis analysis = rig.analysis();
+            HumanoidSkeletonDescriptor descriptor = rig.descriptor();
             HumanoidSkinWeightResolver weights = new HumanoidSkinWeightResolver(capture.snapshot(), analysis, descriptor);
             BakeOutput baked = bake(model, capture, weights, false);
             return baked == null || baked.mesh() == null

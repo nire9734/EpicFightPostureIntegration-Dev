@@ -1,15 +1,16 @@
 package dev.nire9734.epicfightposture.compat.humanoid.client;
 
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.HumanoidSkinWeightResolver;
-import dev.nire9734.epicfightposture.compat.humanoid.rig.ConservativeHumanoidSemanticAnalyzer;
 import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSemanticAnalysis;
-import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSkeletonResolver;
 import dev.nire9734.epicfightposture.compat.humanoid.rig.SemanticJointCandidate;
 import dev.nire9734.epicfightposture.compat.humanoid.rig.SourceRigSnapshot;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidJoint;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.JointOrigin;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import dev.nire9734.epicfightposture.compat.profile.BodyProfilePipeline;
+import dev.nire9734.epicfightposture.compat.profile.HumanoidBodyProfileDetector;
+import dev.nire9734.epicfightposture.compat.profile.ModelBackendKind;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
@@ -60,10 +61,14 @@ public final class GeckoResolvedHumanoidRig {
             }
 
             GeckoSourceRigAdapter.Capture capture = GeckoSourceRigAdapter.capture(model, key, operations);
-            HumanoidSemanticAnalysis analysis =
-                    ConservativeHumanoidSemanticAnalyzer.INSTANCE.analyze(capture.snapshot());
-            HumanoidSkeletonDescriptor descriptor =
-                    HumanoidSkeletonResolver.resolve(capture.snapshot(), analysis);
+            BodyProfilePipeline.Outcome outcome = BodyProfilePipeline.defaultHumanoidPipeline()
+                    .evaluate(ModelBackendKind.GECKO_LIB, capture.snapshot());
+            if (!outcome.accepted()
+                    || !(outcome.artifact() instanceof HumanoidBodyProfileDetector.HumanoidRigArtifact rig)) {
+                throw new IllegalArgumentException(outcome.reason());
+            }
+            HumanoidSemanticAnalysis analysis = rig.analysis();
+            HumanoidSkeletonDescriptor descriptor = rig.descriptor();
             HumanoidSkinWeightResolver weights =
                     new HumanoidSkinWeightResolver(capture.snapshot(), analysis, descriptor);
 
