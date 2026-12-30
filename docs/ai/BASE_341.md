@@ -81,3 +81,5 @@ Coral Golemの最大離隔増分はGuard 0.595（1.467秒、Arm_R/Chestの支配
 同期補足。専用Forgeの探索報告は権限2、サーバー発行nonce、分割報告の完了、環境指紋、カテゴリの整合を検証する。承認後は既存個体の状態を尊重して `ForgeExistingPatchRefresh` を呼ぶ。ガードブレイクや処刑中の表示は追跡中のクライアントへのPosture・処刑保護パケットとEFのAnimator同期に依存。CEタスクは `ExecutionTaskStartMixin` が攻撃側・被害側の再生呼び出しを観測し、確定後にYaw・被害側保護を適用する。診断プレビューの再生はこの同期経路自体の実行証明と区別する。
 
 Chromeのヘッドレス実ブラウザで、10体の選択、Coral Golemのテクスチャと処刑タイムライン、Bind・骨格・Wireframeの切替、Netherite Monstrosityの元Rendererだけの表示を確認。JavaScript例外0。
+
+比較画面の左は各登録ClipのArmatureに対応するEF標準Mesh（BIPED・Enderman・Iron Golem・Spider）、中央は実個体の3.4.1メッシュ。左は同じ登録Clipの元Poseを、中央は既存のRenderer補正後のPoseを、共通の採取時刻で表示する。右の元Rendererは比較表示時のみY軸で180°回転する。
