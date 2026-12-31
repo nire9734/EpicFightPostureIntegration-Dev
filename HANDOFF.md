@@ -1,48 +1,38 @@
-# HANDOFF — MULTIPART 両 loader 実機監査・正式 FULL CI 完了／統括承認待ち（コード固定 `b214da2`）
+# HANDOFF — BIND / RETARGET 並行研究開発開始・初期試作＆4方式数値比較完了（`feature/animation-quality`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `b214da24d9f45885f5192bc845e74b650ae01954`**）。
-- **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054`・code `0022078`）、**Forge 1.20.1 Dedicated Server 実機検証**（`b214da2`）、**FIX.1〜FIX.5**。
-- **統括承認待ち**: **MULTIPART 正式完了**（両 loader Dedicated Server 実機監査 + 正式 FULL CI 完了、一般既定有効化・`BIND`/`RETARGET`・`main` 統合・公開は未承認）。
-- **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
-- **プロトコル・永続化形式（変更なし）**: `rig-sync v4` / `REPORT_FORMAT_V3` / `schema: 4` / 既定 `efpi.enableMultipartProductionCandidate=false`。
+- 作業ブランチ: **`feature/animation-quality`**（分岐元: `feature/body-profile-compatibility` / `93da403731995d8fe18d91db8fa8cd4b0bc942fc`）。
+- 保全基準ブランチ: `feature/body-profile-compatibility`（検証済み成果として未変更維持・コード固定 `b214da24d9f45885f5192bc845e74b650ae01954` / FULL CI Run [`52876084558`](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52876084558) 全 3 ジョブ success）。
+- **正式完了承認済み**: `ARCH` / `DETECT`（CI Run `52773480054`・code `0022078`）、`MULTIPART`（検証範囲内・code `b214da2`・FULL CI Run `52876084558`。**一般 Multipart 既定有効化は別途判断・既定 `efpi.enableMultipartProductionCandidate=false` 維持**）。
+- **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND / RETARGET（並行） → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
+- **プロトコル・本番実行経路**: `rig-sync v4` / `REPORT_FORMAT_V3` / `schema: 4`、既存 EF/CE 本番処理・移動・戦闘イベント・同期・Multipart 保護は**未変更**。
 
-## 正式 FULL CI（固定コード `b214da2`）
+## 初期実装・共通契約（`common/src/main/java/.../compat/humanoid/retarget/`・本番未接続）
 
-- **Run ID**: [`52876084558`](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52876084558)（`workflow_dispatch`・`head_sha=aa36e7861f4d3949083da54cf3d13e4a48f5d388`、`b214da2` との差分は `HANDOFF.md` のみ）。
-- **結果**: **completed / success（全 3 ジョブ合格）**
-  - `Forge 1.20.1 (Java 17)`: **success**（`BUILD SUCCESSFUL in 2m 18s`、`reobfJar` / `reobfJarJar` / `checkHumanoidCoreDependencies` / `verify_forge_health_commit.py` mapped+SRG / `verify_fix7_package.py forge` / JAR artifact `2,537,688 B`）
-  - `NeoForge 1.21.1 (Java 21)`: **success**（`BUILD SUCCESSFUL in 1m 7s`、`verify_fix7_package.py neoforge` / `test_compare_compatibility_reports.py` 7/7 / JAR artifact `2,322,054 B`）
-  - `Windows Gradle bootstrap`: **success**（Gradle 8.8 / 9.2.1、`9m 19s`）
-- **ローカル累積テスト基準（`b214da2`）**: Forge **597/597 passed**、NeoForge **564/564 passed**。
-
-## 保全済み検証 JAR（`.efpi-local/manual-verify-b214da2/`）
-
-- Forge 1.20.1: `466602FF5E2BB95AB7F191034DF3854C8002E8FED5A1A6C447C31B8B92317109`
-- NeoForge 1.21.1: `33BE0DFBAAF8C849DEF1F574A614EE9BB31EDCA35A8CC858101985C3B63335B7`
-- 旧保全 JAR（`434fb7d`〜`a2172f0`）は未変更維持。
-
-## MULTIPART 実機検証・ログ監査結果（`b214da2`・コード変更なし）
-
-| 環境・保全ログ | 確認済み項目 |
+| ファイル | 役割 |
 | --- | --- |
-| **Forge 1.20.1 Dedicated Server**（**正式完了承認済み**）<br>`.efpi-local/manual-verify-b214da2/manual-logs/`<br>`.efpi-local/manual-verify-b214da2/reapproval-logs/` | ・25/25 登録・`cataclysm:ignis` 受理・`coral_golem` 登録（実戦は `a2172f0` で確認済み）<br>・`Ignis` GB=1・処刑=1・fail/timeout=0、`Monstrosity` GB=10/処刑=9（再承認回 GB=3/処刑=3）・fail/timeout=0<br>・初回 `HOLD_AWAITING_INITIAL_REGISTRATION` → `HOLD_STABILIZING` deferred（擬似失敗 0）→ `ATTACHED` / `FOLLOW BOUND`<br>・死亡解放（`2b648f49` `REJECT_PARENT_INACTIVE` → `QUARANTINED`）・骨格契約署名両側一致（`skelHash=fa3cb1ca989b7ca9`, `patchJoints=20`, `patchHierarchy=8ff7583ebf3ee348`, `patchPosHash=6f43c62363504144`, `liveBindDelta=0.0000`）<br>・稼働中取消（22 骨格復帰・両側 `FOLLOW PAUSED`）→ 再接続再承認（既存 3 個体復帰・新規 `e077e9a9` 装着）<br>・意図しない隔離 / EFPI 例外 / 同期異常 0、正常停止済み |
-| **NeoForge 1.21.1 Dedicated Server**（`neoforge-21.1.264` スタンドアロン `forgeserver`・**ログ監査完了**）<br>`.efpi-local/manual-verify-b214da2/neoforge-manual-logs/`<br>`.efpi-local/manual-verify-b214da2/neoforge-restart-logs/` | ・Client/Server JAR SHA-256 完全一致・依存 5 Mod SHA-256 完全一致・Java 21<br>・26/26 登録（4 vanilla + 22 extended）・`conflicts=0`<br>・`Ignis`（`contract=5850e8c80c8fef41`, GB=1・処刑=1）・`Coral Golem`（`contract=bf25645473cf3427`, GB=1・処刑=1）<br>・`Monstrosity` 4 体（`80b6d7c8` / `0ae61cce` / `043fb5df` / `b3351bfe`）装着・Part 追従・`EntityFollowGate`・GB=4・処刑=4・fail/timeout=0、死亡解放（3 体 `REJECT_PARENT_INACTIVE` → `QUARANTINED`）<br>・Chunk 再読込（`043fb5df`）・稼働中取消（22 骨格復帰・`FOLLOW PAUSED`）→ 再接続再承認（既存復帰・新規 `b3351bfe` 装着）<br>・限定再起動（同一ワールド・空キャッシュ）: `HOLD_AWAITING_INITIAL_REGISTRATION`（`043fb5df`）→ `HOLD_STABILIZING` deferred（擬似失敗 0）→ `ALLOWED_PRODUCTION` / `FOLLOW BOUND`・承認維持下での切断/再接続復帰（GB=2・処刑=2）・骨格契約署名両側一致（Forge と同一ハッシュ）<br>・意図しない隔離 / EFPI 例外 / 同期異常 0、正常停止済み |
+| `AffineMat3x4.java` | 純 Java 17 倍精度 3×4 アフィン＋Higham 極分解（旧 4.0.0 `AffineBindMotion.factor()` 選択移植。非剛体歪み除去・反転/特異/非有限行列拒否） |
+| `RigQualityContracts.java` | **BIND ↔ RETARGET 共通入出力契約**（`BindRig` / `RetargetOptions` / `RetargetPose` / `PoseRetargeter` / `ComparisonVariant` A・B・C・D） |
+| `PoseRetargeting.java` | `CURRENT`（現行基準 A/C）と `REFERENCE_FIT`（旧 4.0.0 `ReferenceRigFitter.applySourcePose()` 選択移植 B/D：極分解回転・非拡大 Root 視覚オフセット・比例非 Root 局所並進・未対応補助関節保持） |
+| `HumanoidBindRefiner.java` | 汎用・opt-in `BIND` 改善試作（① 逆転胴体軸復元 `CHEST.y <= ROOT.y`、② 水平非脚ブランチ検出・`TORSO (7)` 再割当、③ `+Y` 安全胴体 Weight）。巨大立方体細分化は既存 `SkinningSubdivision` を再利用 |
+| `BindRetargetQualityTest.java` | 同一性・Bind 保持・極分解・反転拒否・Root モード・比例局所並進・補助関節保持・`Maledictus`/`Ignis`/正常対照・4 方式分離の単体テスト |
 
-## 既知の制約・未検証範囲
+- **テスト結果**: Forge 1.20.1（Java 17）**`BindRetargetQualityTest` 7/7 passed**（`57s`）、NeoForge 1.21.1（Java 21）**`BindRetargetQualityTest` 7/7 passed**（`30s`）。`neoforge-1.21.1/build.gradle` 変更不要（`compat/humanoid/retarget/**` は既存 source/test set に含まれる）。
 
-- **一般 Multipart 本番既定有効化**: 未承認（既定 `efpi.enableMultipartProductionCandidate=false`）。
-- **対象範囲**: 実 Multipart 実証は `cataclysm:netherite_monstrosity` 単一 Mob に限定。Multipart 全般の一般互換実証ではない。
-- **複数クライアント・非 OP**: 2 アカウント以上の同時接続および非 OP クライアントでの同期検証は未実施。
-- **Part 対応根拠**: Server 側は `STRICT_GEOMETRY_PROXIMITY`（厳格近接・包絡判定であり、意味的身体領域・Mesh 所有関係の証明ではない）。
-- **FIX.4（案B）限界**: ピボット座標のみのため、正当な浮遊人型（`Ignis`）と意図的上方移動した同規模骨格は区別不能（認証済み OP2 境界内。必要時は `BIND` で案Aを再評価）。
-- **軽微な運用・ログ注記**:
-  - `renderer-discovery.json` の `pending_*` 永続形式表記（実行時受理・同期・TSV は正常）。
-  - NeoForge 再起動検証サーバー `mods/` に同一 SHA-256 の重複バックアップ JAR 1 個が存在（NeoForge が重複排除し動作影響なし）。
-  - Forge `b214da2` では `coral_golem` 未召喚（`a2172f0` および NeoForge `b214da2` で実戦確認済み）。
-  - `MoreHitboxesMultipartCompatibility` は現行維持（将来課題）。
-- **`BIND` 引継ぎ課題（実装未承認）**: `Maledictus`（胴体軸反転 `CHEST.y < ROOT.y`）・`Ignis`（腰装甲の脚関節所属）・`Netherite Monstrosity`（右脚/左脚変形品質）。
+## 4 方式（A/B/C/D）実キャプチャ数値評価（`.efpi-local/forge-base-20261230-094417-555/capture/`・ローカル保全 `.efpi-local/bind-retarget-4way/report_4way.json`）
 
-## 次の作業・承認境界
+| 対象 | クリップ（`eligible`） | 観測された改善（A/B → C/D） | A vs B 関節変位差 |
+| --- | --- | --- | --- |
+| **Maledictus**（`ratio=1.882`）<br>逆転 `CHEST.y: 1.275→1.856` | `guard_break` (`true`)<br>`execution` (`true`)<br>`assassination` (`false`/診断) | 上体 vs `CHEST(8)` 誤差:<br>`1.959m → 0.000m`<br>`2.127m → 0.000m`<br>`0.526m → 0.000m` | `0.107m`<br>`0.099m`<br>`0.270m` |
+| **Ignis**（`ratio=1.775`）<br>水平非脚 240 頂点 → `TORSO(7)` | `guard_break` (`true`)<br>`execution` (`true`)<br>`assassination` (`false`/診断) | 水平腰装甲 vs `TORSO(7)` 振れ:<br>`0.879/0.877m → 0.000m`<br>`1.170/1.171m → 0.000m`<br>`1.438/1.408m → 0.000m` | `0.094m`<br>`0.087m`<br>`0.238m` |
+| **Netherite Monstrosity**（`ratio=2.209`）<br>未細分化脚 `1.81m`（中間頂点 0） | `guard_break` (`false`/診断) | 未細分化脚コード崩れ `0.489m`（`SkinningSubdivision` 16 分割で辺伸縮 `1.049×`） | `0.146m` |
+| **正常対照**（`Coral Golem` / `Zombie` / `Skeleton` / `Iron Golem`） | 全 3 種 (`true`) | `BIND C` による変化 **0**。`Zombie` A vs B `<= 0.00003m`、`Iron Golem`（固有骨格）`0.00000m`、`Coral Golem`（`ratio=0.655`）`0.042/0.039/0.106m` | — |
 
-- **待機中**: `MULTIPART` 正式完了の統括承認。
-- **未承認・保留**: 一般 Multipart 既定有効化、`BIND` / `RETARGET` 着手、`main` 統合、公開。
+- 全 7 体・全クリップで **Bind Pose 保持誤差 `<= 1.7e-7`**（float キャプチャ精度、`double` 厳密 `~1e-16`）、`RETARGET B/D` は EF 実クリップの非剛体歪み（`5.4e-4` / `6.0e-4` / `9.1e-4`）を除去、`root_delta = 0.0000`（`ROTATION_ONLY`）。
+
+## 残存課題・次の改善方針
+
+- **未接続・未検証**: `BIND C` / `RETARGET B` の実アダプタ接続（`ModelPartHumanoidMeshAdapter` への `SkinningSubdivision` 導入、`HumanoidSkeletonResolver` / `HumanoidSkinWeightResolver` の opt-in 接続）、4 方式の視覚比較基盤（HTML 方式またはゲーム内方式）。
+- **`Netherite Monstrosity` 再キャプチャ**: 現行ローカルキャプチャは `MULTIPART` 完了前のもので `guard_break`（診断）のみ。`efpi.enableMultipartProductionCandidate=true` 下で `execution` 含む再取得と、**脚部細分化単独 vs 外側 `KNEE` ピボット（`+0.212m`）補正**の分離評価が必要。
+- **`Ignis` 境界頂点**: `256` 水平腰装甲頂点のうち `240` が単独再割当対象、残り `16` 混合境界頂点の実形状確認が必要。
+- **同期契約制約**: `BIND C` の Weight/細分化は Client 描画のみ、胴体ピボット補正は既存 `rig-sync v4` 17 関節形式内。一方 `RETARGET B` の実行時姿勢変換は本番接続時に **Server Part 追従との姿勢整合** が必須。
+- **承認境界**: 初期実装段階のため開発者の手動実機検証はまだ不要。一般 Multipart 既定有効化、新方式の本番既定採用、大規模通信変更、`main` 統合、既存ブランチ削除、公開は未承認。

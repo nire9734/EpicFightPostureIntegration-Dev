@@ -6,16 +6,17 @@
 
 公開3.4.1を実用基盤として改良する。4.0.0の完全自動認識研究とは分離し、既存対応を狭めないこと、自然なアニメーションを増やすこと、ゲーム内安全性を優先する。版番号および正式な全工程数は未定。
 
-次バージョンの工程順序: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` は後続バージョンへ延期。既存バニラ蜘蛛型の互換性は維持し、新規蜘蛛型への拡張は行わない）。
+次バージョンの工程順序: `BASE → ARCH → DETECT → MULTIPART → BIND / RETARGET（並行） → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` は後続バージョンへ延期。既存バニラ蜘蛛型の互換性は維持し、新規蜘蛛型への拡張は行わない）。
+
+作業ブランチ: `feature/animation-quality`（`feature/body-profile-compatibility` の `93da403731995d8fe18d91db8fa8cd4b0bc942fc` から分岐。旧ブランチは検証済み基準として保全）。
 
 | 工程 | 目的と進め方 | 完了判断の根拠 | 状態 |
 | --- | --- | --- | --- |
 | BASE | 3.4.1の実装・試験・Capture/Replay・プレビューの基準化 | 実Clip/Mesh/CPU出力の照合、観測範囲の明記 | BASE.1–7調査済み、実戦/NeoForge等は未検証 |
 | ARCH | モデル実装と身体型を分離し、共通取得・型ごとの認識/変換・既存実行基盤を接続 | 3モデル実装の共通取得、独立した人型/蜘蛛型契約、既存機能回帰 | **正式完了**（CI Run `52773480054`・`f29a6b1` / code `0022078`） |
 | DETECT | ModelPart等の取得範囲・人型認識を必要な範囲で改善 | 既存陽性・負例維持、新対象の対応根拠と実Patch/Renderer | **正式完了**（CI Run `52773480054`・`f29a6b1` / code `0022078`・M-21〜M-23 修正済み） |
-| MULTIPART | 独立Partを持つ親の安全互換。Netherite Monstrosityを初期例 | 子Patch拒否、親の所有権/初期化、動作別のPart同期・ダメージ・復帰 | **検証完了・統括承認待ち**（コード `b214da2`・Forge/NeoForge Dedicated Server 実機監査完了・FULL CI Run `52876084558` 確認・一般既定有効化未承認） |
-| BIND | 身体領域・所属関節・Skin Weightを適正化し、各部位の自然な変形基盤を構築 | 身体領域誤認改善、主要/付属部位の所属判定、翼/尾/角/装飾の階層・Weight適正化、本体と追加描画レイヤー整合、実アニメーション動的検証 | 後続（**実装未承認**・初期課題: Maledictus・Ignis） |
-| RETARGET | 現行人型の動きの自然さを改善 | Coral Golem等で対応・Pivot/軸/Weightを分離し、正常対照の品質を維持。視覚/数値・実機の証拠 | 後続、正式実装は別判断 |
+| MULTIPART | 独立Partを持つ親の安全互換。Netherite Monstrosityを初期例 | 子Patch拒否、親の所有権/初期化、動作別のPart同期・ダメージ・復帰 | **正式完了**（検証範囲内・code `b214da2`・FULL CI Run `52876084558`。**一般既定有効化は別途判断・既定無効維持**） |
+| BIND / RETARGET（並行） | 3.4.1基盤を維持し、共通入出力契約（`RigQualityContracts`）の上で BIND（割当・骨格・Weight・細分化）と RETARGET（旧4.0.0 `ReferenceRigFitter.applySourcePose()` 選択再利用）を独立改善・4方式（A/B/C/D）比較 | 同一 Mob/Clip/時刻/座標での 4 方式比較、正常対照回帰、視覚比較、Multipart 同期契約影響整理 | **研究・試験実装進行中**（`feature/animation-quality`・初期試作と数値 4 方式比較完了、本番未接続） |
 | VERIFY | 各工程の回帰と正式統合確認 | 両loader、実機、専用server、固定SHA、発動/終了/異常時 | 横断工程 |
 | RELEASE | 監査・配布準備・利用者向け変更記録 | 正式候補の確認、開発者の公開承認 | 未着手 |
 

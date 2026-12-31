@@ -43,6 +43,25 @@ flowchart TD
 
 図は自動互換の主要正常経路。独立した外部実行・ネイティブPatch・死亡・失敗時の扱いは詳細仕様を参照。ネイティブEF/他Mod所有のPatchは自動Patchに置き換えず、固有の実行契約を維持する。
 
+## BIND / RETARGET 共通入出力契約（評価層・本番未接続）
+
+`feature/animation-quality` では、`compat.humanoid.retarget` に **BIND**（身体パーツ割当・骨格・Skin Weight・細分化）と **RETARGET**（姿勢変換）を論理的に分離する共通契約（`RigQualityContracts` / `AffineMat3x4`）を定義している。既存 EF/CE の本番再生・同期・移動・戦闘イベントは変更しない。
+
+```mermaid
+flowchart LR
+  S["Source Rig + Clip Pose"] --> R["RETARGET (PoseRetargeter)"]
+  B["BIND (BindRig + Mesh/Weights)"] --> R
+  O["RetargetOptions (RootMode / Scale / BindAlign)"] --> R
+  R --> P["RetargetPose (model[], skin[], polarDiagnostics)"]
+```
+
+| 方式 | BIND | RETARGET | 実装 |
+| --- | --- | --- | --- |
+| A（現行基準） | 現行 3.4.1（`e4c7f60` 以降） | 現行ローカル差分適用 | `PoseRetargeting.CURRENT` |
+| B（RETARGET 単独） | 現行 3.4.1 | 極分解回転＋非Root比例並進＋非拡大Root変位 | `PoseRetargeting.REFERENCE_FIT` |
+| C（BIND 単独） | `HumanoidBindRefiner`＋`SkinningSubdivision` | 現行ローカル差分適用 | opt-in 評価経路 |
+| D（統合版） | `HumanoidBindRefiner`＋`SkinningSubdivision` | `PoseRetargeting.REFERENCE_FIT` | 両方組合せ |
+
 ## 仕様書の分担
 
 | 文書 | 現在の責務 |

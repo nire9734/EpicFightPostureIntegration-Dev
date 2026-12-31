@@ -37,6 +37,15 @@
 - 研究の数値は固定入力・評価条件の結果で、未知Mobへの保証ではない。再利用では3.4.1基準、既存対応、負例、プレビュー、実行安全の回帰を別々に確認する。
 - 採用された実装だけ現行仕様へ反映し、未採用の実験は根拠をこの索引から辿れるようにする。詳細文書の重複作成や全履歴再読は不要。
 
+### BIND / RETARGET における旧 4.0.0（`b684291`）の選択再利用判断
+
+| 処理 | 判断 | 理由・制約 |
+| --- | --- | --- |
+| `ReferenceRigFitter.applySourcePose()` のモデル空間回転抽出・非Root比例並進差分・非拡大Root視覚オフセット・未対応付属関節の局所保持 | **選択再利用（試作）** | `PoseRetargeting.REFERENCE_FIT` として `common` に独立実装。同一骨格一致・Bind 保持・補助関節保持を単体テスト実証。**本番未接続**（Server Part 追従との姿勢整合が前提）。 |
+| `AffineBindMotion.factor()` の Higham 極分解・反転/特異行列拒否 | **選択再利用（試作）** | `AffineMat3x4.factorPolar()` として最小実装。実キャプチャの float32 非剛体歪み（`guard_break: 5.4e-4` / `execution: 6.0e-4` / `assassination: 9.1e-4`）を除去しつつ反転行列を安全拒否。 |
+| `BodyRegionMatcher` 全面置換・`CommonBodyRigBuilder`・`JOINT`/`ATTACH` 局所最適化・旧プレビュー基盤全面移植 | **不採用** | 3.4.1 実績経路を破壊せず、過去実験で採用 0・従属部位悪化が判明済みの最適化は反復しない。 |
+| `SkinningSubdivision`（現行 3.4.1 共通ヘルパ） | **拡張利用（試作）** | Lionfish 側で既に実績あり。`ModelPartHumanoidMeshAdapter` 未呼出により `Netherite Monstrosity` の `1.81m` 脚が中間頂点 0 でせん断する主因と特定。 |
+
 ## 原文保全とref整理
 
 文書再編前の [Dev main全体](https://github.com/nire9734/EpicFightPostureIntegration-Dev/tree/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs)（e7623ddbcfbac1648a4543bc3d6455b6a43fa358）は新mainの祖先として残る。旧仕様・BASE・MULTIPART・研究の原文はこの固定ツリーにあり、現行ツリーから取り除いても内容は保持される。[作業準備時の承認範囲](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/913379203a14750d87d37e5efc09b6c4c33fbc3c/docs/ai/current/ROADMAP.md) も作業ブランチの祖先に残る。旧4.0.0のFOUNDATION.1–9、INTEGRATION.1、構造/取付研究、旧3.5.0の監査・保守記録は必要時のみ上記から取得。
