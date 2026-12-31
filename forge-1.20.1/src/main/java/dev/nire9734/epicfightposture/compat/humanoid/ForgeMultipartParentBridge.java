@@ -315,6 +315,26 @@ public final class ForgeMultipartParentBridge {
         long nowTick = entity.level().getGameTime();
         if (ownerState == EpicFightPatchOwnership.State.MISSING
                 || ownerState == EpicFightPatchOwnership.State.UNKNOWN) {
+            EntityPatch<?> current = EpicFightCapabilities.getEntityPatch(entity, EntityPatch.class);
+            boolean isOurPatch = current instanceof LightweightHumanoidPatch;
+            // FIX.3: On Dedicated Server before initial OP discovery registers this EntityType,
+            // keep Posture/follow/overrides disabled WITHOUT escalating to terminal quarantine.
+            boolean dedicatedServer = !key.clientSide()
+                    && net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.DEDICATED_SERVER;
+            boolean alreadyApproved = !dedicatedServer
+                    || RendererDiscoveryStore.isRuntimeApproved(net.minecraft.world.entity.EntityType.getKey(entity.getType()));
+            if (dedicatedServer && CONTROLLER.isAwaitingInitialRegistration(
+                    key, ownerState == EpicFightPatchOwnership.State.MISSING, isOurPatch, alreadyApproved)) {
+                CONTROLLER.pauseFollowForHold(key);
+                if (entity instanceof Mob heldMob) {
+                    revokeFollowGate(heldMob);
+                }
+                if (PatchAdmissionDiagnostics.first("multipart-await-init " + key.parentUuid())) {
+                    LOGGER.info("EFPI MULTIPART DIAG HOLD_AWAITING_INITIAL_REGISTRATION side=SERVER type={} uuid={} owner=MISSING; waiting for discovery approval",
+                            entity.getType(), key.parentUuid());
+                }
+                return;
+            }
             // World-leave / registry-teardown clears CUSTOM_CAPABILITIES (State.MISSING) briefly.
             // Pause follow & gate patch overrides immediately (fail-closed) without a false
             // REJECT_EXTERNAL_OWNER alarm. If unavailable persists >= 40 ticks (2.0s) in live
@@ -326,8 +346,6 @@ public final class ForgeMultipartParentBridge {
             if (escalate && entity instanceof Mob mob) {
                 // M-20: release EFPI-owned state even when the patch itself disappeared or reverted
                 // to GlobalMobPatch; never stop animations on a foreign mod's patch.
-                EntityPatch<?> current = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
-                boolean isOurPatch = current instanceof LightweightHumanoidPatch;
                 boolean isForeignPatch = current != null && !isOurPatch && current.getClass() != GlobalMobPatch.class;
                 if (CONTROLLER.markQuarantined(key)) {
                     quarantineCleanup(mob, isOurPatch ? current : null, key.clientSide());

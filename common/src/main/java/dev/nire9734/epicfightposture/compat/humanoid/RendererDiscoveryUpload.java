@@ -25,8 +25,10 @@ import java.util.function.Function;
 public final class RendererDiscoveryUpload {
     /** Legacy report format carrying only entity classifications. */
     public static final int REPORT_FORMAT_V1 = 1;
-    /** Report format carrying classifications plus optional 17-joint canonical bind coordinates. */
+    /** Report format carrying classifications plus optional 17-joint canonical bind coordinates (unscaled). */
     public static final int REPORT_FORMAT_V2 = 2;
+    /** Report format carrying classifications plus 17-joint coordinates and renderer scale (sx, sy, sz). */
+    public static final int REPORT_FORMAT_V3 = 3;
     /** Upper bound on chunks per report; also bounds server-side buffering. */
     public static final int MAX_CHUNKS = 64;
     /** Encoded-id and skeleton budget per chunk; leaves headroom for headers under 32767 bytes. */
@@ -44,9 +46,16 @@ public final class RendererDiscoveryUpload {
                 || count * 2L > remainingBudget) throw new IllegalArgumentException("Invalid renderer report category budget");
     }
 
-    /** Reject before map allocation; each skeleton entry requires id (>=2 bytes) + 51 float32s (204 bytes). */
+    /** Reject before map allocation; each skeleton entry requires id (>=2 bytes) + 51 float32s (204 bytes) [+ 3 scale float32s in v3]. */
     public static void requireSkeletonBudget(int count, int remainingBytes, int remainingBudget) {
-        long minPerEntry = 2L + HumanoidJointPositions.COORD_WIRE_BYTES;
+        requireSkeletonBudget(count, remainingBytes, remainingBudget, REPORT_FORMAT_V2);
+    }
+
+    public static void requireSkeletonBudget(int count, int remainingBytes, int remainingBudget, int formatVersion) {
+        int payloadBytes = formatVersion == REPORT_FORMAT_V3
+                ? HumanoidJointPositions.ENTRY_WIRE_BYTES_V3
+                : HumanoidJointPositions.COORD_WIRE_BYTES;
+        long minPerEntry = 2L + payloadBytes;
         if (count < 0 || count > MAX_SKELETONS_PER_REPORT
                 || count * minPerEntry > remainingBytes
                 || count * minPerEntry > remainingBudget) {
@@ -72,7 +81,8 @@ public final class RendererDiscoveryUpload {
         }
 
         public Chunk {
-            if (formatVersion != REPORT_FORMAT_V1 && formatVersion != REPORT_FORMAT_V2) {
+            if (formatVersion != REPORT_FORMAT_V1 && formatVersion != REPORT_FORMAT_V2
+                    && formatVersion != REPORT_FORMAT_V3) {
                 throw new IllegalArgumentException("Unsupported renderer report format version: " + formatVersion);
             }
             inspected = List.copyOf(inspected);
@@ -163,7 +173,7 @@ public final class RendererDiscoveryUpload {
                         + toWire.apply(entry.getKey()));
             }
         }
-        int formatVersion = safeSkeletons.isEmpty() ? REPORT_FORMAT_V1 : REPORT_FORMAT_V2;
+        int formatVersion = safeSkeletons.isEmpty() ? REPORT_FORMAT_V1 : REPORT_FORMAT_V3;
 
         List<List<T>> categories = List.of(
                 sorted(inspected, toWire), sorted(vanillaHumanoid, toWire),
@@ -188,7 +198,7 @@ public final class RendererDiscoveryUpload {
             }
         }
         for (T id : sortedSkeletonKeys) {
-            int size = encodedUtfSize(toWire.apply(id)) + HumanoidJointPositions.COORD_WIRE_BYTES;
+            int size = encodedUtfSize(toWire.apply(id)) + HumanoidJointPositions.ENTRY_WIRE_BYTES_V3;
             if (size > byteBudget) {
                 throw new IllegalArgumentException("Single skeleton entry exceeds chunk byte budget");
             }
@@ -263,7 +273,8 @@ public final class RendererDiscoveryUpload {
                 pending.remove(operator);
                 return Result.rejected("missing header");
             }
-            if (formatVersion != REPORT_FORMAT_V1 && formatVersion != REPORT_FORMAT_V2) {
+            if (formatVersion != REPORT_FORMAT_V1 && formatVersion != REPORT_FORMAT_V2
+                    && formatVersion != REPORT_FORMAT_V3) {
                 pending.remove(operator);
                 return Result.rejected("unsupported format version " + formatVersion);
             }
@@ -299,7 +310,7 @@ public final class RendererDiscoveryUpload {
             }
 
             if (skeletons != null && !skeletons.isEmpty()) {
-                if (formatVersion != REPORT_FORMAT_V2) {
+                if (formatVersion != REPORT_FORMAT_V2 && formatVersion != REPORT_FORMAT_V3) {
                     pending.remove(operator);
                     return Result.rejected("unexpected skeletons in v1 report");
                 }

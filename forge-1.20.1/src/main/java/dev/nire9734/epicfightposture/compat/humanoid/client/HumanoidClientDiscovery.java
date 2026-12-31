@@ -135,11 +135,12 @@ public final class HumanoidClientDiscovery {
     public static void handleServerRequest(UUID nonce) {
         if (!PostureServerConfig.isLocalAutomaticCompatibilityEnabled()) return;
         ScanSnapshot scan = serverReportSnapshot;
+        Map<ResourceLocation, HumanoidJointPositions> scaledSkeletons = withMeasuredRenderScales(scan.extendedSkeletons());
         String fingerprint = HumanoidEnvironmentFingerprint.current();
         List<RendererDiscoveryUpload.Chunk<ResourceLocation>> chunks;
         try {
             chunks = RendererDiscoveryUpload.split(scan.inspected(), scan.vanillaHumanoid(),
-                    scan.extendedHumanoid(), scan.vanillaSpider(), scan.extendedSkeletons(),
+                    scan.extendedHumanoid(), scan.vanillaSpider(), scaledSkeletons,
                     ResourceLocation::toString, RendererDiscoveryUpload.CHUNK_ID_BYTE_BUDGET);
         } catch (IllegalArgumentException tooLarge) {
             LOGGER.warn("EFPI could not send its renderer discovery report: {}", tooLarge.getMessage());
@@ -148,6 +149,55 @@ public final class HumanoidClientDiscovery {
         for (RendererDiscoveryUpload.Chunk<ResourceLocation> chunk : chunks) {
             BridgeNetwork.sendToServer(new HumanoidDiscoveryUploadPacket(nonce, fingerprint, chunk));
         }
+    }
+
+    /**
+     * Measures each LivingEntityRenderer's actual PoseStack.scale(sx, sy, sz) using
+     * an un-added temporary client entity so server-side dimension checks compare
+     * rendered world proportions instead of unscaled model coordinates.
+     */
+    private static Map<ResourceLocation, HumanoidJointPositions> withMeasuredRenderScales(
+            Map<ResourceLocation, HumanoidJointPositions> skeletons) {
+        if (skeletons == null || skeletons.isEmpty()) {
+            return Map.of();
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null || mc.getEntityRenderDispatcher() == null) {
+            return skeletons;
+        }
+        var renderers = mc.getEntityRenderDispatcher().renderers;
+        Map<ResourceLocation, HumanoidJointPositions> result = new java.util.HashMap<>(skeletons.size() * 2 + 1);
+        for (Map.Entry<ResourceLocation, HumanoidJointPositions> entry : skeletons.entrySet()) {
+            ResourceLocation id = entry.getKey();
+            HumanoidJointPositions pos = entry.getValue();
+            EntityType<?> type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(id);
+            EntityRenderer<?> renderer = type == null ? null : renderers.get(type);
+            if (type != null && renderer instanceof LivingEntityRenderer<?, ?> livingRenderer
+                    && livingRenderer instanceof dev.nire9734.epicfightposture.mixin.client.LivingEntityRendererScaleInvoker invoker) {
+                net.minecraft.world.entity.Entity temp = null;
+                try {
+                    temp = type.create(mc.level);
+                    if (temp instanceof net.minecraft.world.entity.LivingEntity living) {
+                        var stack = new com.mojang.blaze3d.vertex.PoseStack();
+                        invoker.efpi$invokeScale(living, stack, 0.0F);
+                        var scale = stack.last().pose().getScale(new org.joml.Vector3f());
+                        if (HumanoidJointPositions.isValidRenderScale(scale.x)
+                                && HumanoidJointPositions.isValidRenderScale(scale.y)
+                                && HumanoidJointPositions.isValidRenderScale(scale.z)) {
+                            pos = pos.withRenderScale(scale.x, scale.y, scale.z);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    LOGGER.debug("EFPI kept unit render scale for {} after scale probe failed", id);
+                } finally {
+                    if (temp != null) {
+                        try { temp.discard(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            result.put(id, pos);
+        }
+        return Map.copyOf(result);
     }
 
     private static void collectOverlap(

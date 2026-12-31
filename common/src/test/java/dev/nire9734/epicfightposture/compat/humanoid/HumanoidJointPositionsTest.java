@@ -109,5 +109,35 @@ class HumanoidJointPositionsTest {
         float[] far = a.toFloatArray();
         far[3] += 0.05f;
         assertFalse(a.matches(new HumanoidJointPositions(far), HumanoidJointPositions.MATCH_EPSILON));
+
+        // Render scale disagreement MUST be detected by equals() and matches().
+        HumanoidJointPositions scaledA = a.withRenderScale(1.75f, 1.75f, 1.75f);
+        HumanoidJointPositions scaledB = a.withRenderScale(1.0f, 1.0f, 1.0f);
+        assertNotEquals(scaledA, scaledB);
+        assertFalse(scaledA.matches(scaledB, HumanoidJointPositions.MATCH_EPSILON));
+    }
+
+    @Test
+    void validatesWorldScaledProportionsWithoutRelaxingRatioThresholds() {
+        // Real Coral Golem proportions: unscaled pivot height 0.99332047, renderer scale 1.75, entity height 2.7.
+        // upright(h) has pivot span (1.48 - 0.05) * h = 1.43 * h.
+        float heightFactor = 0.99332047f / 1.43f;
+        HumanoidJointPositions unscaled = upright(heightFactor);
+        assertEquals(0.99332047f, unscaled.bounds().height(), 1e-4f);
+        // Unscaled ratio = 0.3679 < 0.45 -> rejected as expected (threshold NOT relaxed!).
+        assertNotNull(unscaled.validateForEntity(1.5f, 2.7f));
+
+        // With actual renderer scale 1.75x: scaled height = 1.7383, ratio = 0.6438 -> accepted!
+        HumanoidJointPositions scaled = unscaled.withRenderScale(1.75f, 1.75f, 1.75f);
+        assertNull(scaled.validateForEntity(1.5f, 2.7f));
+        // Unscaled canonical hash is unchanged so ArmatureFactory & client contract stay aligned.
+        assertEquals(unscaled.canonicalHash(), scaled.canonicalHash());
+
+        // Out-of-bounds or tampered render scale must fail closed.
+        assertNotNull(unscaled.withRenderScale(0.05f, 0.05f, 0.05f).validateStructure());
+        assertNotNull(unscaled.withRenderScale(20.0f, 20.0f, 20.0f).validateStructure());
+        assertThrows(IllegalArgumentException.class, () -> unscaled.withRenderScale(Float.NaN, 1.0f, 1.0f));
+        // Spoofed scale inflating player height beyond hitbox ratio must still be rejected.
+        assertNotNull(upright(1.0f).withRenderScale(3.0f, 3.0f, 3.0f).validateForEntity(0.6f, 1.8f));
     }
 }

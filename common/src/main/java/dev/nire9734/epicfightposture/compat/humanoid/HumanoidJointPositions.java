@@ -33,9 +33,13 @@ import java.util.Objects;
  */
 public final class HumanoidJointPositions {
     public static final int FORMAT_VERSION = 1;
+    /** Skeleton payload version appending renderer scale (sx, sy, sz) float32 triple. */
+    public static final int FORMAT_VERSION_WITH_SCALE = 2;
     public static final int JOINT_COUNT = HumanoidTopology.ORDER.size();
     public static final int FLOAT_COUNT = JOINT_COUNT * 3;
     public static final int COORD_WIRE_BYTES = FLOAT_COUNT * Float.BYTES;
+    public static final int SCALE_WIRE_BYTES = 3 * Float.BYTES;
+    public static final int ENTRY_WIRE_BYTES_V3 = COORD_WIRE_BYTES + SCALE_WIRE_BYTES;
 
     /** Maximum per-joint Euclidean disagreement tolerated between two OP reports. */
     public static final float MATCH_EPSILON = 0.02F;
@@ -43,8 +47,10 @@ public final class HumanoidJointPositions {
     public static final float MIN_HEIGHT = 0.2F;
     public static final float MAX_HEIGHT = 20.0F;
     public static final float MAX_ABS_COORD = 64.0F;
+    public static final float MIN_RENDER_SCALE = 0.1F;
+    public static final float MAX_RENDER_SCALE = 10.0F;
 
-    /** Bounds comparing the synced joint skeleton to the server's EntityType hitbox. */
+    /** Bounds comparing the world-scaled synced joint skeleton to the server's EntityType hitbox. */
     public static final float MIN_ENTITY_HEIGHT_RATIO = 0.45F;
     public static final float MAX_ENTITY_HEIGHT_RATIO = 1.60F;
     public static final float MIN_HEAD_HEIGHT_RATIO = 0.40F;
@@ -52,13 +58,24 @@ public final class HumanoidJointPositions {
     public static final float MAX_HORIZONTAL_TO_SIZE_RATIO = 3.0F;
 
     private final float[] coords;
+    private final float renderScaleX;
+    private final float renderScaleY;
+    private final float renderScaleZ;
     private final String hash;
 
     public HumanoidJointPositions(float[] rawCoords) {
+        this(rawCoords, 1.0F, 1.0F, 1.0F);
+    }
+
+    public HumanoidJointPositions(float[] rawCoords, float renderScaleX, float renderScaleY, float renderScaleZ) {
         Objects.requireNonNull(rawCoords, "rawCoords");
         if (rawCoords.length != FLOAT_COUNT) {
             throw new IllegalArgumentException(
                     "Expected " + FLOAT_COUNT + " joint coordinates, got " + rawCoords.length);
+        }
+        if (!Float.isFinite(renderScaleX) || !Float.isFinite(renderScaleY) || !Float.isFinite(renderScaleZ)) {
+            throw new IllegalArgumentException("Non-finite render scale: ("
+                    + renderScaleX + ", " + renderScaleY + ", " + renderScaleZ + ")");
         }
         this.coords = new float[FLOAT_COUNT];
         for (int i = 0; i < FLOAT_COUNT; i++) {
@@ -68,7 +85,18 @@ public final class HumanoidJointPositions {
             }
             this.coords[i] = v == 0.0F ? 0.0F : v;
         }
+        this.renderScaleX = renderScaleX == 0.0F ? 0.0F : renderScaleX;
+        this.renderScaleY = renderScaleY == 0.0F ? 0.0F : renderScaleY;
+        this.renderScaleZ = renderScaleZ == 0.0F ? 0.0F : renderScaleZ;
         this.hash = computeHash(this.coords);
+    }
+
+    public float renderScaleX() { return renderScaleX; }
+    public float renderScaleY() { return renderScaleY; }
+    public float renderScaleZ() { return renderScaleZ; }
+
+    public HumanoidJointPositions withRenderScale(float scaleX, float scaleY, float scaleZ) {
+        return new HumanoidJointPositions(this.coords, scaleX, scaleY, scaleZ);
     }
 
     public static HumanoidJointPositions fromDescriptor(HumanoidSkeletonDescriptor descriptor) {
@@ -128,6 +156,11 @@ public final class HumanoidJointPositions {
      * Returns {@code null} when valid, or a short rejection reason otherwise.
      */
     public String validateStructure() {
+        if (!isValidRenderScale(renderScaleX)
+                || !isValidRenderScale(renderScaleY)
+                || !isValidRenderScale(renderScaleZ)) {
+            return "render scale out of bounds: (" + renderScaleX + ", " + renderScaleY + ", " + renderScaleZ + ")";
+        }
         for (int i = 0; i < FLOAT_COUNT; i++) {
             float v = coords[i];
             if (!Float.isFinite(v) || Math.abs(v) > MAX_ABS_COORD) {
@@ -167,29 +200,39 @@ public final class HumanoidJointPositions {
             return structural;
         }
         BodyBounds bounds = bounds();
-        float skelHeight = bounds.height();
-        float heightRatio = skelHeight / entityHeight;
+        float rawHeight = bounds.height();
+        float scaledHeight = rawHeight * renderScaleY;
+        float heightRatio = scaledHeight / entityHeight;
         if (heightRatio < MIN_ENTITY_HEIGHT_RATIO || heightRatio > MAX_ENTITY_HEIGHT_RATIO) {
-            return "skeleton height " + skelHeight + " inconsistent with entity height " + entityHeight
+            return "skeleton height " + rawHeight + " (scaleY=" + renderScaleY
+                    + ", scaled=" + scaledHeight + ") inconsistent with entity height " + entityHeight
                     + " (ratio=" + heightRatio + ")";
         }
-        float headY = position(HumanoidJoint.HEAD).y();
-        float headRatio = headY / entityHeight;
+        float rawHeadY = position(HumanoidJoint.HEAD).y();
+        float scaledHeadY = rawHeadY * renderScaleY;
+        float headRatio = scaledHeadY / entityHeight;
         if (headRatio < MIN_HEAD_HEIGHT_RATIO || headRatio > MAX_HEAD_HEIGHT_RATIO) {
-            return "head pivot y=" + headY + " inconsistent with entity height " + entityHeight
+            return "head pivot y=" + rawHeadY + " (scaleY=" + renderScaleY
+                    + ", scaled=" + scaledHeadY + ") inconsistent with entity height " + entityHeight
                     + " (ratio=" + headRatio + ")";
         }
+        float scaledMinY = bounds.min().y() * renderScaleY;
         float minAllowedY = -Math.max(1.0F, entityHeight * 0.5F);
         float maxAllowedMinY = Math.max(0.75F, entityHeight * 0.75F);
-        if (bounds.min().y() < minAllowedY || bounds.min().y() > maxAllowedMinY) {
-            return "skeleton minY " + bounds.min().y() + " inconsistent with entity height " + entityHeight;
+        if (scaledMinY < minAllowedY || scaledMinY > maxAllowedMinY) {
+            return "skeleton minY " + bounds.min().y() + " (scaleY=" + renderScaleY
+                    + ", scaled=" + scaledMinY + ") inconsistent with entity height " + entityHeight;
         }
-        float maxHoriz = Math.max(bounds.width(), bounds.depth());
+        float maxHoriz = Math.max(bounds.width() * renderScaleX, bounds.depth() * renderScaleZ);
         float maxAllowedHoriz = Math.max(entityWidth, entityHeight) * MAX_HORIZONTAL_TO_SIZE_RATIO;
         if (maxHoriz > maxAllowedHoriz) {
             return "skeleton horizontal span " + maxHoriz + " exceeds entity bound " + maxAllowedHoriz;
         }
         return null;
+    }
+
+    public static boolean isValidRenderScale(float s) {
+        return Float.isFinite(s) && s >= MIN_RENDER_SCALE && s <= MAX_RENDER_SCALE;
     }
 
     /** Reconstructs a validated descriptor suitable for {@code HumanoidArmatureFactory}. */
@@ -234,6 +277,9 @@ public final class HumanoidJointPositions {
                 max = dist;
             }
         }
+        max = Math.max(max, Math.abs(renderScaleX - other.renderScaleX));
+        max = Math.max(max, Math.abs(renderScaleY - other.renderScaleY));
+        max = Math.max(max, Math.abs(renderScaleZ - other.renderScaleZ));
         return max;
     }
 
@@ -260,16 +306,24 @@ public final class HumanoidJointPositions {
     public boolean equals(Object obj) {
         if (this == obj) return true;
         if (!(obj instanceof HumanoidJointPositions other)) return false;
-        return Arrays.equals(coords, other.coords);
+        return Float.compare(renderScaleX, other.renderScaleX) == 0
+                && Float.compare(renderScaleY, other.renderScaleY) == 0
+                && Float.compare(renderScaleZ, other.renderScaleZ) == 0
+                && Arrays.equals(coords, other.coords);
     }
 
     @Override
     public int hashCode() {
-        return Arrays.hashCode(coords);
+        int result = Arrays.hashCode(coords);
+        result = 31 * result + Float.hashCode(renderScaleX);
+        result = 31 * result + Float.hashCode(renderScaleY);
+        result = 31 * result + Float.hashCode(renderScaleZ);
+        return result;
     }
 
     @Override
     public String toString() {
-        return "HumanoidJointPositions[hash=" + hash + ", height=" + bounds().height() + "]";
+        return "HumanoidJointPositions[hash=" + hash + ", height=" + bounds().height()
+                + ", scale=(" + renderScaleX + "," + renderScaleY + "," + renderScaleZ + ")]";
     }
 }

@@ -42,7 +42,7 @@ class RendererDiscoverySkeletonSyncTest {
         RendererDiscoveryUpload.Result<String> result = null;
         for (int i = 0; i < reversed.size(); i++) {
             var c = reversed.get(i);
-            assertEquals(RendererDiscoveryUpload.REPORT_FORMAT_V2, c.formatVersion());
+            assertEquals(RendererDiscoveryUpload.REPORT_FORMAT_V3, c.formatVersion());
             result = assembler.accept(op, nonce, FP, c.index(), c.count(),
                     c.inspected(), c.vanillaHumanoid(), c.extendedHumanoid(), c.vanillaSpider(),
                     c.formatVersion(), c.skeletons());
@@ -50,8 +50,40 @@ class RendererDiscoverySkeletonSyncTest {
                     ? RendererDiscoveryUpload.Status.COMPLETE
                     : RendererDiscoveryUpload.Status.INCOMPLETE, result.status());
         }
-        assertEquals(RendererDiscoveryUpload.REPORT_FORMAT_V2, result.report().formatVersion());
+        assertEquals(RendererDiscoveryUpload.REPORT_FORMAT_V3, result.report().formatVersion());
         assertEquals(skeletons, result.report().skeletons());
+    }
+
+    @Test
+    void uploadV3PreservesRenderScaleAndSchema4PersistsIt() {
+        Set<String> extended = Set.of("cataclysm:coral_golem");
+        HumanoidJointPositions scaled = HumanoidJointPositionsTest.upright(0.99332047f)
+                .withRenderScale(1.75f, 1.75f, 1.75f);
+        List<RendererDiscoveryUpload.Chunk<String>> chunks = RendererDiscoveryUpload.split(
+                extended, Set.of(), extended, Set.of(), Map.of("cataclysm:coral_golem", scaled), s -> s, 600);
+        RendererDiscoveryUpload.Assembler<String> assembler = new RendererDiscoveryUpload.Assembler<>();
+        UUID op = UUID.randomUUID();
+        UUID nonce = UUID.randomUUID();
+        RendererDiscoveryUpload.Result<String> res = null;
+        for (var c : chunks) {
+            assertEquals(RendererDiscoveryUpload.REPORT_FORMAT_V3, c.formatVersion());
+            res = assembler.accept(op, nonce, FP, c.index(), c.count(),
+                    c.inspected(), c.vanillaHumanoid(), c.extendedHumanoid(), c.vanillaSpider(),
+                    c.formatVersion(), c.skeletons());
+        }
+        assertEquals(RendererDiscoveryUpload.Status.COMPLETE, res.status());
+        assertEquals(1.75f, res.report().skeletons().get("cataclysm:coral_golem").renderScaleY(), 1e-6f);
+
+        ResourceLocation golem = ResourceLocation.tryParse("cataclysm:coral_golem");
+        RendererDiscoveryStore.bootstrap("srv-scale", configDir);
+        assertTrue(RendererDiscoveryStore.acceptOperatorReport(
+                op, FP, Set.of(golem), Set.of(), Set.of(golem), Set.of(), Map.of(golem, scaled)).accepted());
+        RendererDiscoveryStore.bootstrap("srv-scale", configDir);
+        HumanoidJointPositions reloaded = RendererDiscoveryStore.approvedSkeleton(golem);
+        assertNotNull(reloaded);
+        assertEquals(1.75f, reloaded.renderScaleX(), 1e-6f);
+        assertEquals(1.75f, reloaded.renderScaleY(), 1e-6f);
+        assertEquals(1.75f, reloaded.renderScaleZ(), 1e-6f);
     }
 
     @Test
@@ -138,11 +170,110 @@ class RendererDiscoverySkeletonSyncTest {
         assertEquals(skelA, RendererDiscoveryStore.approvedSkeleton(boss));
         assertTrue(RendererDiscoveryStore.skeletonConflicts().isEmpty());
 
-        // Legacy schema-2 cache is ignored on bootstrap.
+        // Legacy schema-2/3 caches are ignored on bootstrap (schema 4 required for renderScale).
         Path cache = configDir.resolve("epicfight_posture_integration/cache/renderer-discovery.json");
         Files.writeString(cache, "{\"schema\":2,\"server_fingerprint\":\"srv\"}");
         assertTrue(RendererDiscoveryStore.bootstrap("srv", configDir).extendedHumanoid().isEmpty());
         assertNull(RendererDiscoveryStore.approvedSkeleton(boss));
+        Files.writeString(cache, "{\"schema\":3,\"server_fingerprint\":\"srv\"}");
+        assertTrue(RendererDiscoveryStore.bootstrap("srv", configDir).extendedHumanoid().isEmpty());
+        assertNull(RendererDiscoveryStore.approvedSkeleton(boss));
+    }
+
+    @Test
+    void processorIsolatesInvalidSkeletonPerEntityTypeWithoutBlockingHealthyTargets() {
+        ResourceLocation badMob = ResourceLocation.tryParse("cataclysm:bad_mob");
+        ResourceLocation goodMob = ResourceLocation.tryParse("cataclysm:netherite_monstrosity");
+        RendererDiscoveryStore.bootstrap("srv-proc", configDir);
+        RendererDiscoveryReportProcessor.invalidateRuntimeValidation();
+
+        UUID opA = UUID.randomUUID();
+        UUID opB = UUID.randomUUID();
+        HumanoidJointPositions valid = HumanoidJointPositionsTest.upright(2.22f);
+        HumanoidJointPositions wrongSize = HumanoidJointPositionsTest.upright(1.0f);
+
+        // FIX.1: Mixed report -> invalid mob withheld (not in pendingExtended or approvedSkeletons),
+        // healthy mob STILL accepted and registered!
+        List<ResourceLocation> registered = new ArrayList<>();
+        var mixed = RendererDiscoveryReportProcessor.process(
+                opA, FP, Set.of(badMob, goodMob), Set.of(), Set.of(badMob, goodMob), Set.of(),
+                Map.of(badMob, wrongSize, goodMob, valid),
+                id -> new float[]{2.5f, 4.0f},
+                (id, pos) -> true,
+                id -> true,
+                (id, kind) -> { registered.add(id); return true; },
+                affected -> new RendererDiscoveryRuntime.LiveRefresh(affected.size(), 0));
+        assertEquals(RendererDiscoveryShared.ValidationError.NONE, mixed.validationError());
+        assertTrue(mixed.accepted());
+        assertTrue(mixed.rejectedSkeletons().containsKey(badMob));
+        assertFalse(mixed.rejectedSkeletons().containsKey(goodMob));
+        assertTrue(registered.contains(goodMob));
+        assertFalse(registered.contains(badMob));
+        assertTrue(RendererDiscoveryStore.isRuntimeApproved(goodMob, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID));
+        assertFalse(RendererDiscoveryStore.isRuntimeApproved(badMob, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID));
+        assertEquals(valid, RendererDiscoveryStore.approvedSkeleton(goodMob));
+        assertNull(RendererDiscoveryStore.approvedSkeleton(badMob));
+
+        // Armature build failure isolates only that entity type.
+        var badArm = RendererDiscoveryReportProcessor.process(
+                opA, FP, Set.of(badMob, goodMob), Set.of(), Set.of(badMob, goodMob), Set.of(),
+                Map.of(badMob, valid, goodMob, valid),
+                id -> new float[]{2.5f, 4.0f},
+                (id, pos) -> !badMob.equals(id),
+                id -> true,
+                (id, kind) -> true,
+                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertTrue(badArm.accepted());
+        assertTrue(badArm.rejectedSkeletons().containsKey(badMob));
+        assertEquals(valid, RendererDiscoveryStore.approvedSkeleton(goodMob));
+        assertNull(RendererDiscoveryStore.approvedSkeleton(badMob));
+
+        // OP B submits invalid skeleton for goodMob -> conflict drops goodMob & its old skeleton!
+        var opBInvalid = RendererDiscoveryReportProcessor.process(
+                opB, FP, Set.of(goodMob), Set.of(), Set.of(goodMob), Set.of(),
+                Map.of(goodMob, wrongSize),
+                id -> new float[]{2.5f, 4.0f},
+                (id, pos) -> true,
+                id -> true,
+                (id, kind) -> true,
+                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertTrue(opBInvalid.accepted());
+        assertTrue(opBInvalid.rejectedSkeletons().containsKey(goodMob));
+        assertFalse(RendererDiscoveryStore.isRuntimeApproved(goodMob, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID));
+        assertNull(RendererDiscoveryStore.approvedSkeleton(goodMob));
+
+        // Revoking OP B restores OP A's valid goodMob cleanly.
+        var rev = RendererDiscoveryReportProcessor.revoke(
+                FP + "@" + opB, new RendererDiscoverySessions(), new RendererDiscoveryUpload.Assembler<>(),
+                (id, kind) -> true,
+                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertEquals(RendererDiscoveryStore.Revocation.REMOVED, rev.status());
+        assertEquals(valid, RendererDiscoveryStore.approvedSkeleton(goodMob));
+
+        // Re-scan from OP A turning goodMob invalid clears its old approved skeleton.
+        var rescanInvalid = RendererDiscoveryReportProcessor.process(
+                opA, FP, Set.of(goodMob), Set.of(), Set.of(goodMob), Set.of(),
+                Map.of(goodMob, wrongSize),
+                id -> new float[]{2.5f, 4.0f},
+                (id, pos) -> true,
+                id -> true,
+                (id, kind) -> true,
+                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertTrue(rescanInvalid.accepted());
+        assertNull(RendererDiscoveryStore.approvedSkeleton(goodMob));
+        assertFalse(RendererDiscoveryStore.isRuntimeApproved(goodMob, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID));
+
+        // Protocol-level orphan skeleton STILL rejects the entire report.
+        var orphan = RendererDiscoveryReportProcessor.process(
+                opA, FP, Set.of(goodMob), Set.of(goodMob), Set.of(), Set.of(),
+                Map.of(badMob, valid),
+                id -> new float[]{2.5f, 4.0f},
+                (id, pos) -> true,
+                id -> true,
+                (id, kind) -> true,
+                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertEquals(RendererDiscoveryShared.ValidationError.INCONSISTENT, orphan.validationError());
+        assertFalse(orphan.accepted());
     }
 
     @Test
@@ -154,31 +285,6 @@ class RendererDiscoverySkeletonSyncTest {
         UUID opA = UUID.randomUUID();
         UUID opB = UUID.randomUUID();
         HumanoidJointPositions valid = HumanoidJointPositionsTest.upright(2.22f);
-        HumanoidJointPositions wrongSize = HumanoidJointPositionsTest.upright(1.0f);
-
-        // Tampered size rejected without polluting store.
-        var bad = RendererDiscoveryReportProcessor.process(
-                opA, FP, Set.of(boss), Set.of(), Set.of(boss), Set.of(),
-                Map.of(boss, wrongSize),
-                id -> new float[]{2.5f, 4.0f},
-                (id, pos) -> true,
-                id -> true,
-                (id, kind) -> true,
-                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
-        assertEquals(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, bad.validationError());
-        assertFalse(bad.accepted());
-        assertNull(RendererDiscoveryStore.approvedSkeleton(boss));
-
-        // Armature build failure rejected.
-        var badArm = RendererDiscoveryReportProcessor.process(
-                opA, FP, Set.of(boss), Set.of(), Set.of(boss), Set.of(),
-                Map.of(boss, valid),
-                id -> new float[]{2.5f, 4.0f},
-                (id, pos) -> false,
-                id -> true,
-                (id, kind) -> true,
-                affected -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
-        assertEquals(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, badArm.validationError());
 
         // Valid report succeeds.
         int[] registerCalls = {0};

@@ -46,8 +46,9 @@ public final class HumanoidDiscoveryUploadPacket {
         writeIds(buf, packet.chunk.vanillaHumanoid());
         writeIds(buf, packet.chunk.extendedHumanoid());
         writeIds(buf, packet.chunk.vanillaSpider());
-        if (packet.chunk.formatVersion() == RendererDiscoveryUpload.REPORT_FORMAT_V2) {
-            writeSkeletons(buf, packet.chunk.skeletons());
+        if (packet.chunk.formatVersion() == RendererDiscoveryUpload.REPORT_FORMAT_V2
+                || packet.chunk.formatVersion() == RendererDiscoveryUpload.REPORT_FORMAT_V3) {
+            writeSkeletons(buf, packet.chunk.skeletons(), packet.chunk.formatVersion());
         }
     }
 
@@ -70,8 +71,9 @@ public final class HumanoidDiscoveryUploadPacket {
         int formatVersion = RendererDiscoveryUpload.REPORT_FORMAT_V1;
         Map<ResourceLocation, HumanoidJointPositions> skeletons = Map.of();
         if (buf.readableBytes() > 0) {
-            formatVersion = RendererDiscoveryUpload.REPORT_FORMAT_V2;
-            skeletons = readSkeletons(buf, remaining);
+            int[] parsedVersion = {RendererDiscoveryUpload.REPORT_FORMAT_V2};
+            skeletons = readSkeletons(buf, remaining, parsedVersion);
+            formatVersion = parsedVersion[0];
         }
         if (buf.readableBytes() != 0) {
             throw new IllegalArgumentException("Unexpected trailing bytes in renderer discovery chunk");
@@ -109,43 +111,65 @@ public final class HumanoidDiscoveryUploadPacket {
         return ids;
     }
 
-    private static void writeSkeletons(FriendlyByteBuf buf, Map<ResourceLocation, HumanoidJointPositions> skeletons) {
+    private static void writeSkeletons(FriendlyByteBuf buf,
+                                       Map<ResourceLocation, HumanoidJointPositions> skeletons,
+                                       int formatVersion) {
         if (skeletons.size() > RendererDiscoveryUpload.MAX_SKELETONS_PER_REPORT) {
             throw new IllegalArgumentException("Too many skeletons in renderer discovery packet");
         }
-        buf.writeVarInt(HumanoidJointPositions.FORMAT_VERSION);
+        boolean includeScale = formatVersion == RendererDiscoveryUpload.REPORT_FORMAT_V3;
+        buf.writeVarInt(includeScale
+                ? HumanoidJointPositions.FORMAT_VERSION_WITH_SCALE
+                : HumanoidJointPositions.FORMAT_VERSION);
         buf.writeVarInt(skeletons.size());
         skeletons.entrySet().stream()
                 .sorted(Comparator.comparing(e -> e.getKey().toString()))
                 .forEach(entry -> {
+                    HumanoidJointPositions pos = entry.getValue();
                     buf.writeResourceLocation(entry.getKey());
-                    for (float v : entry.getValue().toFloatArray()) {
+                    for (float v : pos.toFloatArray()) {
                         buf.writeFloat(v);
+                    }
+                    if (includeScale) {
+                        buf.writeFloat(pos.renderScaleX());
+                        buf.writeFloat(pos.renderScaleY());
+                        buf.writeFloat(pos.renderScaleZ());
                     }
                 });
     }
 
-    private static Map<ResourceLocation, HumanoidJointPositions> readSkeletons(FriendlyByteBuf buf, int[] remaining) {
+    private static Map<ResourceLocation, HumanoidJointPositions> readSkeletons(
+            FriendlyByteBuf buf, int[] remaining, int[] outFormatVersion) {
         int skelVersion = buf.readVarInt();
-        if (skelVersion != HumanoidJointPositions.FORMAT_VERSION) {
+        boolean includeScale;
+        if (skelVersion == HumanoidJointPositions.FORMAT_VERSION) {
+            includeScale = false;
+            outFormatVersion[0] = RendererDiscoveryUpload.REPORT_FORMAT_V2;
+        } else if (skelVersion == HumanoidJointPositions.FORMAT_VERSION_WITH_SCALE) {
+            includeScale = true;
+            outFormatVersion[0] = RendererDiscoveryUpload.REPORT_FORMAT_V3;
+        } else {
             throw new IllegalArgumentException("Unsupported skeleton format version: " + skelVersion);
         }
+        int payloadBytes = includeScale
+                ? HumanoidJointPositions.ENTRY_WIRE_BYTES_V3
+                : HumanoidJointPositions.COORD_WIRE_BYTES;
         int count = buf.readVarInt();
-        RendererDiscoveryUpload.requireSkeletonBudget(count, buf.readableBytes(), remaining[0]);
+        RendererDiscoveryUpload.requireSkeletonBudget(count, buf.readableBytes(), remaining[0], outFormatVersion[0]);
         Map<ResourceLocation, HumanoidJointPositions> map = new HashMap<>(count * 2 + 1);
         for (int i = 0; i < count; i++) {
             ResourceLocation id = readBoundedId(buf, remaining);
-            if (buf.readableBytes() < HumanoidJointPositions.COORD_WIRE_BYTES
-                    || remaining[0] < HumanoidJointPositions.COORD_WIRE_BYTES) {
+            if (buf.readableBytes() < payloadBytes || remaining[0] < payloadBytes) {
                 throw new IllegalArgumentException("Truncated skeleton coordinates");
             }
-            remaining[0] = RendererDiscoveryUpload.consumeIdBudget(
-                    remaining[0], HumanoidJointPositions.COORD_WIRE_BYTES);
+            remaining[0] = RendererDiscoveryUpload.consumeIdBudget(remaining[0], payloadBytes);
             float[] coords = new float[HumanoidJointPositions.FLOAT_COUNT];
             for (int j = 0; j < coords.length; j++) {
                 coords[j] = buf.readFloat();
             }
-            HumanoidJointPositions positions = new HumanoidJointPositions(coords);
+            HumanoidJointPositions positions = includeScale
+                    ? new HumanoidJointPositions(coords, buf.readFloat(), buf.readFloat(), buf.readFloat())
+                    : new HumanoidJointPositions(coords);
             if (map.putIfAbsent(id, positions) != null) {
                 throw new IllegalArgumentException("Duplicate skeleton entity ID: " + id);
             }

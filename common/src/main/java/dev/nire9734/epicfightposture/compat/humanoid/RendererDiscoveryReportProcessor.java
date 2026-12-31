@@ -43,7 +43,22 @@ public final class RendererDiscoveryReportProcessor {
             RendererDiscoveryStore.UpdateResult report,
             RendererDiscoveryRuntime.ActivationUpdate activation,
             RendererDiscoveryRuntime.LiveRefresh refresh,
-            RendererDiscoveryShared.OperatorNotice operatorNotice) {
+            RendererDiscoveryShared.OperatorNotice operatorNotice,
+            Map<ResourceLocation, String> rejectedSkeletons) {
+        public Outcome(
+                RendererDiscoveryShared.ValidationError validationError,
+                RendererDiscoveryStore.UpdateResult report,
+                RendererDiscoveryRuntime.ActivationUpdate activation,
+                RendererDiscoveryRuntime.LiveRefresh refresh,
+                RendererDiscoveryShared.OperatorNotice operatorNotice) {
+            this(validationError, report, activation, refresh, operatorNotice, Map.of());
+        }
+
+        public Outcome {
+            rejectedSkeletons = rejectedSkeletons == null || rejectedSkeletons.isEmpty()
+                    ? Map.of() : Map.copyOf(rejectedSkeletons);
+        }
+
         public boolean accepted() {
             return report != null && report.accepted();
         }
@@ -51,7 +66,7 @@ public final class RendererDiscoveryReportProcessor {
         /** Identical server-log summary on both loaders. */
         public String acceptanceSummary(String operatorName) {
             if (!accepted()) throw new IllegalStateException("Renderer report was not accepted");
-            return "EFPI accepted renderer discovery from " + operatorName + ": "
+            String summary = "EFPI accepted renderer discovery from " + operatorName + ": "
                     + report.pendingVanillaCount() + " vanilla, "
                     + report.pendingExtendedCount() + " extended, "
                     + report.pendingSpiderCount() + " spiders, "
@@ -60,6 +75,10 @@ public final class RendererDiscoveryReportProcessor {
                     + activation.skipped() + " skipped; "
                     + refresh.updated() + " existing mobs updated, "
                     + refresh.failed() + " failed";
+            if (!rejectedSkeletons.isEmpty()) {
+                summary += "; rejectedSkeletons=" + rejectedSkeletons.size() + " " + rejectedSkeletons.keySet();
+            }
+            return summary;
         }
     }
 
@@ -143,6 +162,7 @@ public final class RendererDiscoveryReportProcessor {
         Set<ResourceLocation> validSpider = validSubset(spider, validInspected);
 
         Map<ResourceLocation, HumanoidJointPositions> validSkeletons = new java.util.HashMap<>();
+        Map<ResourceLocation, String> rejectedSkeletons = new TreeMap<>();
         if (skeletons != null && !skeletons.isEmpty()) {
             if (skeletons.size() > RendererDiscoveryUpload.MAX_SKELETONS_PER_REPORT) {
                 LOGGER.warn("EFPI rejected renderer discovery report: too many skeleton entries ({})",
@@ -163,19 +183,30 @@ public final class RendererDiscoveryReportProcessor {
                 if (!validExtended.contains(id)) {
                     continue;
                 }
+                // FIX.1: Per-EntityType validation failures exclude ONLY this EntityType
+                // (removed from validExtended, retained in validInspected so conflicts
+                // and rescans fail closed and drop any old approved skeleton).
                 float[] dims = entityDimensions == null ? null : entityDimensions.apply(id);
                 if (dims == null || dims.length != 2) {
-                    LOGGER.warn("EFPI rejected renderer discovery skeleton for {}: missing server dimensions", id);
-                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                    String reason = "missing server dimensions";
+                    LOGGER.warn("EFPI withheld {} from renderer discovery: {}", id, reason);
+                    rejectedSkeletons.put(id, reason);
+                    validExtended.remove(id);
+                    continue;
                 }
                 String dimError = pos.validateForEntity(dims[0], dims[1]);
                 if (dimError != null) {
-                    LOGGER.warn("EFPI rejected renderer discovery skeleton for {}: {}", id, dimError);
-                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                    LOGGER.warn("EFPI withheld {} from renderer discovery: {}", id, dimError);
+                    rejectedSkeletons.put(id, dimError);
+                    validExtended.remove(id);
+                    continue;
                 }
                 if (validateArmature == null || !validateArmature.test(id, pos)) {
-                    LOGGER.warn("EFPI rejected renderer discovery skeleton for {}: server armature validation failed", id);
-                    return new Outcome(RendererDiscoveryShared.ValidationError.INVALID_SKELETON, null, null, null, null);
+                    String reason = "server armature validation failed";
+                    LOGGER.warn("EFPI withheld {} from renderer discovery: {}", id, reason);
+                    rejectedSkeletons.put(id, reason);
+                    validExtended.remove(id);
+                    continue;
                 }
                 validSkeletons.put(id, pos);
             }
@@ -209,7 +240,8 @@ public final class RendererDiscoveryReportProcessor {
             return new Outcome(RendererDiscoveryShared.ValidationError.NONE, report,
                     new RendererDiscoveryRuntime.ActivationUpdate(lastReady, 0, 0, 0),
                     new RendererDiscoveryRuntime.LiveRefresh(0, 0),
-                    RendererDiscoveryShared.changeNotice(0, 0, 0, newConflicts.size(), 0, 0));
+                    RendererDiscoveryShared.changeNotice(0, 0, 0, newConflicts.size(), 0, 0),
+                    rejectedSkeletons);
         }
 
         boolean canReuse = lastVerified != null && !retryRequired;
@@ -258,7 +290,8 @@ public final class RendererDiscoveryReportProcessor {
         RendererDiscoveryShared.OperatorNotice notice = RendererDiscoveryShared.changeNotice(
                 activation.newlyReady(), RendererDiscoveryRuntime.withdrawnTargets(previous, current),
                 refresh.updated(), newConflicts.size(), activation.newlySkipped(), refresh.failed());
-        return new Outcome(RendererDiscoveryShared.ValidationError.NONE, report, activation, refresh, notice);
+        return new Outcome(RendererDiscoveryShared.ValidationError.NONE, report, activation, refresh, notice,
+                rejectedSkeletons);
     }
 
     public record Revoked(RendererDiscoveryStore.Revocation status,

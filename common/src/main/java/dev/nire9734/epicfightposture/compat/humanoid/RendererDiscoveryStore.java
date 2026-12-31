@@ -28,7 +28,7 @@ import java.util.UUID;
 public final class RendererDiscoveryStore {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final int SCHEMA_VERSION = 3;
+    private static final int SCHEMA_VERSION = 4;
     private static final String CACHE_DIRECTORY = "cache";
     private static final String FILE_NAME = RendererDiscoveryShared.CACHE_FILE_NAME;
     private static final int MAX_REPORT_ENVIRONMENTS = 64;
@@ -645,11 +645,18 @@ public final class RendererDiscoveryStore {
         skeletons.entrySet().stream()
                 .sorted(Comparator.comparing(e -> e.getKey().toString()))
                 .forEach(entry -> {
-                    JsonArray arr = new JsonArray(HumanoidJointPositions.FLOAT_COUNT);
+                    JsonObject skel = new JsonObject();
+                    JsonArray coords = new JsonArray(HumanoidJointPositions.FLOAT_COUNT);
                     for (float v : entry.getValue().toFloatArray()) {
-                        arr.add(v);
+                        coords.add(v);
                     }
-                    obj.add(entry.getKey().toString(), arr);
+                    JsonArray scale = new JsonArray(3);
+                    scale.add(entry.getValue().renderScaleX());
+                    scale.add(entry.getValue().renderScaleY());
+                    scale.add(entry.getValue().renderScaleZ());
+                    skel.add("coords", coords);
+                    skel.add("scale", scale);
+                    obj.add(entry.getKey().toString(), skel);
                 });
         return obj;
     }
@@ -665,11 +672,18 @@ public final class RendererDiscoveryStore {
                 break;
             }
             ResourceLocation id = ResourceLocation.tryParse(entry.getKey());
-            if (id == null || !allowedExtended.contains(id) || !entry.getValue().isJsonArray()) {
+            if (id == null || !allowedExtended.contains(id) || !entry.getValue().isJsonObject()) {
                 continue;
             }
-            JsonArray arr = entry.getValue().getAsJsonArray();
-            if (arr.size() != HumanoidJointPositions.FLOAT_COUNT) {
+            JsonObject skelObj = entry.getValue().getAsJsonObject();
+            JsonElement coordsEl = skelObj.get("coords");
+            JsonElement scaleEl = skelObj.get("scale");
+            if (coordsEl == null || !coordsEl.isJsonArray() || scaleEl == null || !scaleEl.isJsonArray()) {
+                continue;
+            }
+            JsonArray arr = coordsEl.getAsJsonArray();
+            JsonArray scaleArr = scaleEl.getAsJsonArray();
+            if (arr.size() != HumanoidJointPositions.FLOAT_COUNT || scaleArr.size() != 3) {
                 continue;
             }
             try {
@@ -677,7 +691,10 @@ public final class RendererDiscoveryStore {
                 for (int i = 0; i < coords.length; i++) {
                     coords[i] = arr.get(i).getAsFloat();
                 }
-                HumanoidJointPositions positions = new HumanoidJointPositions(coords);
+                float sx = scaleArr.get(0).getAsFloat();
+                float sy = scaleArr.get(1).getAsFloat();
+                float sz = scaleArr.get(2).getAsFloat();
+                HumanoidJointPositions positions = new HumanoidJointPositions(coords, sx, sy, sz);
                 if (positions.validateStructure() == null) {
                     result.put(id, positions);
                 }

@@ -314,6 +314,27 @@ public final class NeoForgeMultipartParentBridge {
         boolean foreignOwner = NeoForgeAutoCompatibility.isExternallyPatched(entity.getType());
         long nowTick = entity.level().getGameTime();
         if (!ownedByEfpi && !foreignOwner) {
+            EntityPatch<?> current = EpicFightCapabilities.getEntityPatch(entity, EntityPatch.class);
+            boolean isOurPatch = current instanceof NeoForgeLightweightHumanoidPatch<?>;
+            // FIX.3: On Dedicated Server before initial OP discovery registers this EntityType,
+            // keep Posture/follow/overrides disabled WITHOUT escalating to terminal quarantine.
+            boolean dedicatedServer = !key.clientSide()
+                    && net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.DEDICATED_SERVER;
+            var typeId = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+            boolean alreadyApproved = !dedicatedServer
+                    || dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryStore.isRuntimeApproved(typeId);
+            if (dedicatedServer && CONTROLLER.isAwaitingInitialRegistration(
+                    key, true, isOurPatch, alreadyApproved)) {
+                CONTROLLER.pauseFollowForHold(key);
+                if (entity instanceof Mob heldMob) {
+                    revokeFollowGate(heldMob);
+                }
+                if (PatchAdmissionDiagnostics.first("neo-multipart-await-init " + key.parentUuid())) {
+                    LOGGER.info("EFPI NEOFORGE MULTIPART HOLD_AWAITING_INITIAL_REGISTRATION side=SERVER type={} uuid={} owner=MISSING; waiting for discovery approval",
+                            entity.getType(), key.parentUuid());
+                }
+                return;
+            }
             boolean escalate = CONTROLLER.recordOwnerUnavailable(key, nowTick);
             if (!key.clientSide() && entity instanceof Mob heldMob) {
                 revokeFollowGate(heldMob);
@@ -321,8 +342,6 @@ public final class NeoForgeMultipartParentBridge {
             if (escalate && entity instanceof Mob mob) {
                 // M-20: release EFPI-owned state even when the patch itself disappeared or reverted
                 // to GlobalMobPatch; never stop animations on a foreign mod's patch.
-                EntityPatch<?> current = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
-                boolean isOurPatch = current instanceof NeoForgeLightweightHumanoidPatch<?>;
                 boolean isForeignPatch = current != null && !isOurPatch && current.getClass() != GlobalMobPatch.class;
                 if (CONTROLLER.markQuarantined(key)) {
                     quarantineCleanup(mob, isOurPatch ? current : null, key.clientSide());

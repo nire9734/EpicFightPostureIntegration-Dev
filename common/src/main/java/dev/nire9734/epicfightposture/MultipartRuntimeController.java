@@ -79,6 +79,7 @@ public final class MultipartRuntimeController {
     private final MultipartParentObserver observer = new MultipartParentObserver();
     private final Set<TrackKey> failedAttach = ConcurrentHashMap.newKeySet();
     private final Set<TrackKey> quarantined = ConcurrentHashMap.newKeySet();
+    private final Set<TrackKey> everAdmitted = ConcurrentHashMap.newKeySet();
     private final Map<TrackKey, WeakReference<Object>> admittedEntities = new ConcurrentHashMap<>();
     private final Map<TrackKey, FollowState> followStates = new ConcurrentHashMap<>();
     private final Map<TrackKey, WeakReference<Object>> followEntities = new ConcurrentHashMap<>();
@@ -122,6 +123,7 @@ public final class MultipartRuntimeController {
     public boolean markQuarantined(TrackKey key) {
         if (key == null) return false;
         admittedEntities.remove(key);
+        everAdmitted.remove(key);
         ownerUnavailableSinceTick.remove(key);
         clearFollow(key);
         return quarantined.add(key);
@@ -158,8 +160,34 @@ public final class MultipartRuntimeController {
         }
     }
 
+    /**
+     * Distinguishes a fresh entity waiting for initial server discovery/registration
+     * from a previously admitted or currently patched entity that lost ownership (FIX.3).
+     *
+     * <p>Returns {@code true} ONLY when ownership is {@code MISSING} (never
+     * {@code FOREIGN} or {@code UNKNOWN}), the entity has no live EFPI patch,
+     * has not been approved by discovery yet, is not quarantined, and has never
+     * been admitted before. Callers keep Posture, follow, and overrides disabled
+     * without escalating to terminal quarantine.</p>
+     */
+    public boolean isAwaitingInitialRegistration(
+            TrackKey key,
+            boolean ownerMissing,
+            boolean hasLiveEfpiPatch,
+            boolean alreadyApprovedByDiscovery
+    ) {
+        if (key == null || !ownerMissing || hasLiveEfpiPatch || alreadyApprovedByDiscovery) {
+            return false;
+        }
+        return !quarantined.contains(key)
+                && !admittedEntities.containsKey(key)
+                && !everAdmitted.contains(key)
+                && !ownerUnavailableSinceTick.containsKey(key);
+    }
+
     public void markAdmitted(TrackKey key, Object entityInstance, boolean trackFollow) {
         if (key == null || entityInstance == null) return;
+        everAdmitted.add(key);
         admittedEntities.put(key, new WeakReference<>(entityInstance));
         FollowState fs = followStates.get(key);
         if (fs != null) fs.pausedByHold = false;
@@ -408,6 +436,7 @@ public final class MultipartRuntimeController {
         failedAttach.remove(key);
         quarantined.remove(key);
         admittedEntities.remove(key);
+        everAdmitted.remove(key);
         ownerUnavailableSinceTick.remove(key);
         observer.invalidate(key.clientSide(), observerGen(key), key.levelKey(), key.parentUuid());
     }
@@ -419,6 +448,7 @@ public final class MultipartRuntimeController {
         failedAttach.removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         quarantined.removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         admittedEntities.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
+        everAdmitted.removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         ownerUnavailableSinceTick.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         followStates.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
         followEntities.keySet().removeIf(k -> k.clientSide() == clientSide && k.levelToken() == levelToken);
@@ -431,6 +461,7 @@ public final class MultipartRuntimeController {
         failedAttach.clear();
         quarantined.clear();
         admittedEntities.clear();
+        everAdmitted.clear();
         ownerUnavailableSinceTick.clear();
         followStates.clear();
         followEntities.clear();

@@ -343,4 +343,38 @@ class MultipartRuntimeControllerTest {
         assertFalse(ctrl.isFollowEstablished(key2, mob2, MultipartParentPolicy.AdmissionMode.PRODUCTION, 5L));
         assertTrue(ctrl.isFollowEstablished(key2, mob2, MultipartParentPolicy.AdmissionMode.DIAGNOSTIC, 5L));
     }
+
+    @Test
+    void separatesAwaitingInitialRegistrationFromOwnershipLoss() {
+        var ctrl = new MultipartRuntimeController();
+        Object level = new Object();
+        Object mob = new Object();
+        var key = ctrl.keyOf(false, level, "minecraft:overworld", UUID.randomUUID());
+
+        // Fresh unapproved entity with MISSING ownership -> awaiting initial registration (no quarantine).
+        assertTrue(ctrl.isAwaitingInitialRegistration(key, true, false, false));
+        assertFalse(ctrl.isQuarantined(key));
+
+        // FOREIGN/UNKNOWN ownership (ownerMissing=false) MUST NOT be treated as awaiting.
+        assertFalse(ctrl.isAwaitingInitialRegistration(key, false, false, false));
+        // Already approved by discovery -> missing ownership IS real loss.
+        assertFalse(ctrl.isAwaitingInitialRegistration(key, true, false, true));
+        // Live EFPI patch present -> missing ownership IS real loss.
+        assertFalse(ctrl.isAwaitingInitialRegistration(key, true, true, false));
+
+        // Once admitted, subsequent ownership loss is NEVER treated as awaiting initial registration.
+        ctrl.markAdmitted(key, mob, true);
+        assertFalse(ctrl.isAwaitingInitialRegistration(key, true, false, false));
+        assertFalse(ctrl.recordOwnerUnavailable(key, 100L));
+        assertFalse(ctrl.isAwaitingInitialRegistration(key, true, false, false));
+        assertTrue(ctrl.recordOwnerUnavailable(key, 140L));
+        assertTrue(ctrl.markQuarantined(key));
+        assertTrue(ctrl.isQuarantined(key));
+        assertFalse(ctrl.isAwaitingInitialRegistration(key, true, false, false));
+
+        // After leave, state is completely released for future chunk reload / respawn.
+        ctrl.onEntityLeave(false, level, "minecraft:overworld", key.parentUuid());
+        assertFalse(ctrl.isQuarantined(key));
+        assertTrue(ctrl.isAwaitingInitialRegistration(key, true, false, false));
+    }
 }
