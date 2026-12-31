@@ -13,7 +13,7 @@
 | BASE | 3.4.1の実装・試験・Capture/Replay・プレビューの基準化 | 実Clip/Mesh/CPU出力の照合、観測範囲の明記 | BASE.1–7調査済み、実戦/NeoForge等は未検証 |
 | ARCH | モデル実装と身体型を分離し、共通取得・型ごとの認識/変換・既存実行基盤を接続 | 3モデル実装の共通取得、独立した人型/蜘蛛型契約、既存機能回帰 | **正式完了**（CI Run `52773480054`・`f29a6b1` / code `0022078`） |
 | DETECT | ModelPart等の取得範囲・人型認識を必要な範囲で改善 | 既存陽性・負例維持、新対象の対応根拠と実Patch/Renderer | **正式完了**（CI Run `52773480054`・`f29a6b1` / code `0022078`・M-21〜M-23 修正済み） |
-| MULTIPART | 独立Partを持つ親の安全互換。Netherite Monstrosityを初期例 | 子Patch拒否、親の所有権/初期化、動作別のPart同期・ダメージ・復帰 | **進行中**（Forge 単体有限実機合格・Forge Dedicated Server 実マルチ検証実施中、NeoForge 実機・一般有効化判断待ち） |
+| MULTIPART | 独立Partを持つ親の安全互換。Netherite Monstrosityを初期例 | 子Patch拒否、親の所有権/初期化、動作別のPart同期・ダメージ・復帰 | **検証完了・統括承認待ち**（コード `b214da2`・Forge/NeoForge Dedicated Server 実機監査完了・FULL CI Run `52876084558` 確認・一般既定有効化未承認） |
 | BIND | 身体領域・所属関節・Skin Weightを適正化し、各部位の自然な変形基盤を構築 | 身体領域誤認改善、主要/付属部位の所属判定、翼/尾/角/装飾の階層・Weight適正化、本体と追加描画レイヤー整合、実アニメーション動的検証 | 後続（**実装未承認**・初期課題: Maledictus・Ignis） |
 | RETARGET | 現行人型の動きの自然さを改善 | Coral Golem等で対応・Pivot/軸/Weightを分離し、正常対照の品質を維持。視覚/数値・実機の証拠 | 後続、正式実装は別判断 |
 | VERIFY | 各工程の回帰と正式統合確認 | 両loader、実機、専用server、固定SHA、発動/終了/異常時 | 横断工程 |
