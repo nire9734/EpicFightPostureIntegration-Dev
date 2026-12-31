@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)]
     [string] $Mods,
     [string] $Gradle,
-    [switch] $Online
+    [switch] $Online,
+    [switch] $ProductionCandidate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +29,9 @@ $dirty = git -C $repo status --porcelain
 Write-Host "Local observation: $run"
 
 $gradleArgs = @('--daemon', '--max-workers=2', '--project-cache-dir', (Join-Path $run 'gradle'),
-    '-I', (Join-Path $PSScriptRoot 'forge.init.gradle'), "-PefpiBaseRun=$run", "-PefpiBaseMods=$modsPath", 'runClient')
+    '-I', (Join-Path $PSScriptRoot 'forge.init.gradle'), "-PefpiBaseRun=$run", "-PefpiBaseMods=$modsPath")
+if ($ProductionCandidate) { $gradleArgs += '-PefpiProductionCandidate=true' }
+$gradleArgs += 'runClient'
 if (!$Online) { $gradleArgs = @('--offline') + $gradleArgs }
 Push-Location $project
 try {

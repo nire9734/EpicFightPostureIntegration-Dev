@@ -1,8 +1,10 @@
 package dev.nire9734.epicfightposture.compat.humanoid.retarget;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Shared framework-neutral I/O contract separating BIND (rig layout, joint
@@ -16,9 +18,15 @@ public final class RigQualityContracts {
     private RigQualityContracts() {}
 
     public enum RootTransferMode {
-        /** Keeps target root translation fixed at bind (safe default: zero entity drift). */
+        /** Keeps target root translation fixed at bind (zero entity drift). */
         ROTATION_ONLY,
-        /** Transfers unscaled visual root delta (srcCur - srcBind) without ratio amplification. */
+        /**
+         * Matches Epic Fight's runtime Root contract: locks horizontal X/Z to
+         * bind (entity velocity drives locomotion) while transferring the
+         * unscaled vertical Y visual delta (knockdown/crouch/bounce).
+         */
+        ROTATION_AND_VERTICAL_OFFSET,
+        /** Transfers full unscaled visual root delta (srcCur - srcBind) without ratio amplification. */
         ROTATION_AND_VISUAL_OFFSET
     }
 
@@ -53,6 +61,8 @@ public final class RigQualityContracts {
             List<AffineMat3x4> inverseBindModel,
             int motionRootIndex
     ) {
+        private static final double BIND_CONSISTENCY_EPS = 1.0E-4;
+
         public BindRig {
             Objects.requireNonNull(id, "id");
             jointNames = List.copyOf(jointNames);
@@ -68,6 +78,88 @@ public final class RigQualityContracts {
             if (n == 0 || motionRootIndex < 0 || motionRootIndex >= n) {
                 throw new IllegalArgumentException("Invalid motionRootIndex: " + motionRootIndex);
             }
+            validateHierarchyAndBinds(jointNames, parentIndices, bindLocal, bindModel, inverseBindModel);
+        }
+
+        @Override
+        public int[] parentIndices() {
+            return parentIndices.clone();
+        }
+
+        public int parentOf(int index) {
+            return parentIndices[index];
+        }
+
+        private static void validateHierarchyAndBinds(
+                List<String> names,
+                int[] parents,
+                List<AffineMat3x4> locals,
+                List<AffineMat3x4> models,
+                List<AffineMat3x4> invModels) {
+            int n = names.size();
+            Set<String> seen = new HashSet<>(n);
+            int rootCount = 0;
+            for (int i = 0; i < n; i++) {
+                String name = names.get(i);
+                if (name == null || name.isBlank()) {
+                    throw new IllegalArgumentException("Blank joint name at index " + i);
+                }
+                if (!seen.add(name)) {
+                    throw new IllegalArgumentException("Duplicate joint name: " + name);
+                }
+                int p = parents[i];
+                if (p < -1 || p >= n || p == i) {
+                    throw new IllegalArgumentException("Invalid parent index " + p + " for joint " + name);
+                }
+                if (p == -1) {
+                    rootCount++;
+                }
+            }
+            if (rootCount != 1) {
+                throw new IllegalArgumentException("Expected exactly 1 root joint, found " + rootCount);
+            }
+            // Cycle check via topological walk
+            int[] state = new int[n];
+            for (int i = 0; i < n; i++) {
+                checkAcyclic(i, parents, state);
+            }
+            // Bind Local / Model / Inverse consistency check
+            for (int i = 0; i < n; i++) {
+                AffineMat3x4 local = Objects.requireNonNull(locals.get(i), "bindLocal[" + i + "]");
+                AffineMat3x4 model = Objects.requireNonNull(models.get(i), "bindModel[" + i + "]");
+                AffineMat3x4 inv = Objects.requireNonNull(invModels.get(i), "inverseBindModel[" + i + "]");
+                int p = parents[i];
+                AffineMat3x4 expectedModel = p < 0 ? local : models.get(p).multiply(local);
+                if (!approxEqual(expectedModel, model, BIND_CONSISTENCY_EPS)) {
+                    throw new IllegalArgumentException(
+                            "Inconsistent bindLocal/bindModel at joint " + names.get(i));
+                }
+                if (!approxEqual(model.multiply(inv), AffineMat3x4.IDENTITY, BIND_CONSISTENCY_EPS)) {
+                    throw new IllegalArgumentException(
+                            "Inconsistent bindModel/inverseBindModel at joint " + names.get(i));
+                }
+            }
+        }
+
+        private static void checkAcyclic(int i, int[] parents, int[] state) {
+            if (state[i] == 2) return;
+            if (state[i] == 1) {
+                throw new IllegalArgumentException("Cycle detected in BindRig hierarchy at index " + i);
+            }
+            state[i] = 1;
+            int p = parents[i];
+            if (p >= 0) {
+                checkAcyclic(p, parents, state);
+            }
+            state[i] = 2;
+        }
+
+        private static boolean approxEqual(AffineMat3x4 a, AffineMat3x4 b, double eps) {
+            double lin = a.linearFrobeniusDistance(b);
+            double tx = Math.abs(a.tx() - b.tx());
+            double ty = Math.abs(a.ty() - b.ty());
+            double tz = Math.abs(a.tz() - b.tz());
+            return lin <= eps && tx <= eps && ty <= eps && tz <= eps;
         }
 
         public int jointCount() {
@@ -103,8 +195,11 @@ public final class RigQualityContracts {
             if (visiting[i]) {
                 throw new IllegalArgumentException("Cycle detected in BindRig hierarchy at index " + i);
             }
-            visiting[i] = true;
             int p = parents[i];
+            if (p < -1 || p >= parents.length || p == i) {
+                throw new IllegalArgumentException("Invalid parent index " + p + " at index " + i);
+            }
+            visiting[i] = true;
             AffineMat3x4 m = p < 0
                     ? locals.get(i)
                     : computeModel(p, parents, locals, model, done, visiting).multiply(locals.get(i));

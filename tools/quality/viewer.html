@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EFPI 4-Way Quality Viewer (A / B / C / D)</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0d1117;color:#e6edf3;font:12.5px system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+header,#status,#diag{padding:6px 10px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+header{background:#161b22;border-bottom:1px solid #30363d}
+header strong{color:#79b8ff;margin-right:4px}
+.controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+select,button{font:inherit;background:#21262d;color:inherit;padding:2px 6px;border:1px solid #30363d;border-radius:4px}
+button:not(:disabled):hover{background:#30363d;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+#seek{width:140px}
+#clock{min-width:6.8em;font-variant-numeric:tabular-nums;color:#c9d1d9}
+#status{margin:0;background:#0b0f14;border-bottom:1px solid #21262d;color:#b4bfcd;font:11.5px ui-monospace,monospace}
+#status b{color:#79b8ff}
+#diag{margin:0;background:#10151c;border-bottom:1px solid #21262d;color:#9eb0c4;font:11px ui-monospace,monospace;gap:12px}
+#diag .ok{color:#56d364}
+#diag .warn{color:#e3b341}
+main{flex:1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);min-height:0}
+.panel{display:flex;flex-direction:column;min-width:0;border-right:1px solid #30363d;position:relative}
+.panel:last-child{border-right:0}
+.panel[hidden]{display:none}
+.panel h2{margin:0;padding:5px 8px;font-size:11.5px;background:#161b22;border-bottom:1px solid #21262d;display:flex;justify-content:space-between;align-items:center;gap:4px}
+.panel[data-view="A"] h2{color:#8b949e}
+.panel[data-view="B"] h2{color:#79c0ff}
+.panel[data-view="C"] h2{color:#7ee787}
+.panel[data-view="D"] h2{color:#d2a8ff}
+.panel[data-view="source"] h2{color:#f0883e}
+.panel[data-view="original"] h2{color:#c9d1d9}
+.badge{font-size:10px;padding:1px 5px;border-radius:3px;background:#21262d;color:#b4bfcd;font-weight:400}
+.badge.unavail{background:#4d2d18;color:#f0b880}
+.panel canvas,.notice{flex:1;min-height:0}
+.panel canvas{flex:1 1 0;height:0;width:100%;display:block;touch-action:none;cursor:grab}
+.panel canvas:active{cursor:grabbing}
+.panel canvas[hidden],.notice[hidden]{display:none}
+.notice{margin:0;display:grid;place-content:center;text-align:center;padding:12px;color:#d2a875;font-size:12px}
+footer{padding:4px 10px;font-size:11px;color:#8b949e;background:#0b0f14;border-top:1px solid #21262d;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+@media(max-width:960px){
+  body{overflow:auto;height:auto;min-height:100dvh}
+  main{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(260px,1fr)}
+}
+</style>
+</head>
+<body>
+<header>
+<strong>EFPI 4-Way</strong>
+<label>Mob <select id="mob"></select></label>
+<label>Clip <select id="clip"></select></label>
+<div class="controls">
+<button id="prev" type="button" title="←">◀</button>
+<button id="play" type="button" title="Space">再生</button>
+<button id="next" type="button" title="→">▶</button>
+<input id="seek" type="range" min="0" value="0" aria-label="シーク"><output id="clock">—</output>
+<select id="fps" aria-label="FPS"><option value="60">60 fps</option><option value="30">30 fps</option></select>
+<select id="speed" aria-label="再生速度"><option value=".1">0.1×</option><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+</div>
+<div class="controls">
+<select id="shade" aria-label="表示モード">
+<option value="texture">Texture</option>
+<option value="solid">Solid</option>
+<option value="weight">Weight</option>
+</select>
+<label><input type="checkbox" id="bind">Bind Pose</label>
+<label><input type="checkbox" id="floor" checked>地面</label>
+<label><input type="checkbox" id="wire">Wire</label>
+<label><input type="checkbox" id="bones">骨格</label>
+</div>
+<div class="controls">
+<label><input type="checkbox" id="show-source">EF</label>
+<label><input type="checkbox" id="show-A" checked>A</label>
+<label><input type="checkbox" id="show-B" checked>B</label>
+<label><input type="checkbox" id="show-C" checked>C</label>
+<label><input type="checkbox" id="show-D" checked>D</label>
+<label><input type="checkbox" id="show-original">元</label>
+<button id="front" type="button">正面</button><button id="side" type="button">側面</button><button id="top" type="button">上面</button><button id="reset" type="button">リセット</button>
+</div>
+</header>
+<p id="status" aria-live="polite"></p>
+<p id="diag"></p>
+<main>
+<section class="panel" data-view="source" hidden><h2><span>EF Source</span><span class="badge">基準</span></h2><canvas></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="A"><h2><span>A：現行 / 現行</span><span class="badge" id="badge-A"></span></h2><canvas></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="B"><h2><span>B：現行 / 新RETARGET</span><span class="badge" id="badge-B"></span></h2><canvas></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="C"><h2><span>C：新BIND / 現行</span><span class="badge" id="badge-C"></span></h2><canvas></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="D"><h2><span>D：新BIND / 新RETARGET</span><span class="badge" id="badge-D"></span></h2><canvas></canvas><p class="notice" hidden></p></section>
+<section class="panel" data-view="original" hidden><h2><span>元Renderer（静止）</span><span class="badge">参考</span></h2><canvas></canvas><p class="notice" hidden></p></section>
+</main>
+<footer>
+<span>全パネル同期カメラ・倍率・地面。左ドラッグ: 回転 / Shift+ドラッグ・右ドラッグ: 平行移動 / ホイール: 拡大縮小 / Space: 再生 / ←→: コマ送り</span>
+<span id="meta"></span>
+</footer>
+<script id="inline-manifest" type="application/json">__QUALITY_MANIFEST__</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const mobSel = el("mob"), clipSel = el("clip"), seek = el("seek"), play = el("play");
+const panels = [...document.querySelectorAll(".panel")].map(section => {
+  const canvas = section.querySelector("canvas");
+  return {section, canvas, ctx: canvas.getContext("2d"), notice: section.querySelector(".notice"), view: section.dataset.view};
+});
+const vis = {
+  source: el("show-source"), A: el("show-A"), B: el("show-B"),
+  C: el("show-C"), D: el("show-D"), original: el("show-original")
+};
+const JOINT_COLORS = [
+  "#8b949e","#f85149","#ff7b72","#ffa657","#58a6ff","#79c0ff","#a5d6ff",
+  "#d29922","#e3b341","#3fb950","#56d364","#bc8cff","#d2a8ff","#f778ba",
+  "#ff9bce","#39c5cf","#56d4dd","#76e3ea","#b4f2f7","#e6edf3"
+];
+const defaultCam = {yaw: 0.35, pitch: 0.16, zoom: 1, panX: 0, panY: 0};
+const cam = {...defaultCam};
+const textures = new Map();
+const mobCache = new Map();
+let manifest = null, currentMob = null, selection = null, reference = null;
+let frame = 0, playing = false, time = 0, extent = 3.5, prevNow = performance.now(), dirty = true, frameDirty = true;
+const invalidate = () => { dirty = true; };
+
+function pause(){ playing = false; play.textContent = "再生"; }
+
+function textureFor(uri){
+  if(!uri) return null;
+  if(!textures.has(uri)){
+    const img = new Image();
+    img.onload = invalidate;
+    img.src = uri;
+    textures.set(uri, img);
+  }
+  return textures.get(uri);
+}
+
+function includeExtent(x, y, z){
+  extent = Math.max(extent, 2.35 * Math.hypot(x, z), 1.45 * Math.abs(y));
+}
+
+async function init(){
+  const raw = el("inline-manifest").textContent.trim();
+  if(raw && !raw.startsWith("__QUALITY_")){
+    manifest = JSON.parse(raw);
+    el("meta").textContent = "mode: inline";
+  }else{
+    const res = await fetch("./manifest.json", {cache: "no-store"});
+    if(!res.ok) throw new Error(`manifest.json fetch failed: HTTP ${res.status}`);
+    manifest = await res.json();
+    el("meta").textContent = `mode: external (${manifest.scaleMode || "root"})`;
+  }
+  mobSel.replaceChildren();
+  for(const id of Object.keys(manifest.targets || {})){
+    mobSel.add(new Option(id, id));
+  }
+  if(mobSel.options.length) await chooseMob();
+  requestAnimationFrame(draw);
+}
+
+async function loadMobData(id){
+  if(manifest.models && manifest.models[id]) return manifest.models[id];
+  if(mobCache.has(id)) return mobCache.get(id);
+  const row = manifest.targets[id];
+  if(!row?.fourWayFile) return null;
+  const res = await fetch(`./${row.fourWayFile}`, {cache: "no-store"});
+  if(!res.ok) throw new Error(`${row.fourWayFile}: HTTP ${res.status}`);
+  const payload = await res.json();
+  mobCache.set(id, payload);
+  return payload;
+}
+
+async function chooseMob(){
+  pause();
+  const id = mobSel.value;
+  currentMob = await loadMobData(id);
+  clipSel.replaceChildren();
+  for(const [cid, c] of Object.entries(currentMob?.clips || {})){
+    const label = `${cid}${c.selectionEligible ? "" : " (診断)"} · ${(c.duration || 0).toFixed(2)}s`;
+    clipSel.add(new Option(label, cid));
+  }
+  chooseClip();
+}
+
+function chooseClip(){
+  pause();
+  selection = currentMob?.clips?.[clipSel.value] || null;
+  reference = (selection?.source && selection?.sourceFrames?.length)
+    ? currentMob?.references?.[selection.source] : null;
+  textureFor(currentMob?.texture);
+  textureFor(reference?.texture);
+  extent = 3.5;
+  for(const v of Object.values(currentMob?.variants || {})){
+    const p = v?.mesh?.positions;
+    if(!p) continue;
+    for(let i = 0; i < p.length; i += 3) includeExtent(p[i], p[i+1], p[i+2]);
+  }
+  for(const d of currentMob?.sourceDraw || []){
+    for(const p of d.vertices) includeExtent(p[0], p[1], p[2]);
+  }
+  frame = 0;
+  time = 0;
+  const maxFrames = selection?.frameCount || 1;
+  seek.max = Math.max(0, maxFrames - 1);
+  for(const c of [clipSel, seek, play, el("prev"), el("next")]) c.disabled = !selection;
+
+  const row = manifest.targets[mobSel.value] || {};
+  const s = el("status");
+  const title = document.createElement("b");
+  title.textContent = mobSel.value;
+  s.replaceChildren(title);
+  const parts = [];
+  if(selection) parts.push(selection.animation);
+  if(currentMob?.captureMode === "detached_multipart") parts.push("隔離プレビュー");
+  if(selection && !selection.selectionEligible) parts.push("診断用クリップ");
+  if(currentMob?.summary?.bindCNotes?.length) parts.push("BIND C: " + currentMob.summary.bindCNotes.join(", "));
+  else parts.push("BIND C: 変更なし");
+  s.append(" ｜ " + parts.join(" · "));
+
+  const cs = currentMob?.summary?.clips?.[clipSel.value];
+  const diag = el("diag");
+  diag.replaceChildren();
+  if(cs){
+    const addSpan = (txt, cls) => { const sp = document.createElement("span"); sp.textContent = txt; if(cls) sp.className = cls; diag.append(sp); };
+    addSpan(`parity(A vs Java CURRENT): model=${cs.parityCurrentVsEfModel} skin=${cs.parityCurrentVsEfSkin}`,
+      cs.parityCurrentVsEfModel < 1e-4 ? "ok" : "warn");
+    addSpan(`scale(${currentMob.scaleMode}): root=${cs.rootHeightRatio} torso=${cs.torsoHeightRatio} shoulder=${cs.shoulderSpanRatio}`);
+    addSpan(`polarDist(B/D): ${cs.maxPolarDistortionB}/${cs.maxPolarDistortionD}`);
+    addSpan(`max|A-B|joint: ${cs.maxAvsBJointDelta}m`);
+    if(cs.upperTorsoVsChestA > 0 || cs.upperTorsoVsChestC > 0){
+      addSpan(`upperTorsoErr: A=${cs.upperTorsoVsChestA}m → C=${cs.upperTorsoVsChestC}m`, "ok");
+    }
+    addSpan(`maxEdgeStretch: A=${cs.maxEdgeStretchRatioA}× C=${cs.maxEdgeStretchRatioC}×`);
+  }
+  for(const k of ["A","B","C","D"]){
+    const badge = el("badge-" + k);
+    const v = currentMob?.variants?.[k];
+    const frames = selection?.variants?.[k];
+    const ok = Boolean(v?.available && frames?.length);
+    badge.textContent = ok ? "OK" : "未生成";
+    badge.className = ok ? "badge" : "badge unavail";
+  }
+  invalidate();
+}
+
+function move(m, x, y, z){
+  return [m[0]*x+m[1]*y+m[2]*z+m[3], m[4]*x+m[5]*y+m[6]*z+m[7], m[8]*x+m[9]*y+m[10]*z+m[11]];
+}
+function hexToRgb(hex){
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function weightColor(mesh, vi){
+  let r = 0, g = 0, b = 0;
+  for(let k = 0; k < mesh.counts[vi]; k++){
+    const j = mesh.joints[vi][k];
+    const w = mesh.weights[mesh.weightIndices[vi][k]];
+    const [cr, cg, cb] = hexToRgb(JOINT_COLORS[j % JOINT_COLORS.length]);
+    r += cr * w; g += cg * w; b += cb * w;
+  }
+  return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+}
+function drawTexture(ctx, tex, xy, uv){
+  const [[x0,y0],[x1,y1],[x2,y2]] = xy;
+  const [[u0,v0],[u1,v1],[u2,v2]] = uv;
+  const A = u1-u0, B = v1-v0, C = u2-u0, D = v2-v0;
+  const det = A*D - B*C;
+  if(Math.abs(det) < 1e-6) return false;
+  const a = ((x1-x0)*D - (x2-x0)*B)/det, b = ((y1-y0)*D - (y2-y0)*B)/det;
+  const c = ((x2-x0)*A - (x1-x0)*C)/det, d = ((y2-y0)*A - (y1-y0)*C)/det;
+  ctx.save(); ctx.clip(); ctx.transform(a, b, c, d, x0 - a*u0 - c*v0, y0 - b*u0 - d*v0);
+  ctx.drawImage(tex, 0, 0); ctx.restore();
+  return true;
+}
+function trace(ctx, pts){
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for(let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+
+function renderPanel(panel, sharedScale){
+  const {section, canvas, ctx, notice, view} = panel;
+  if(section.hidden) return;
+  const isOrig = view === "original", isSrc = view === "source";
+  const vMeta = isSrc ? reference : (!isOrig ? currentMob?.variants?.[view] : null);
+  const vFrames = isSrc ? selection?.sourceFrames : (!isOrig ? selection?.variants?.[view] : null);
+  const avail = isOrig ? Boolean(currentMob?.sourceDraw?.length) : Boolean(vMeta?.mesh && (el("bind").checked ? vMeta.bind : vFrames?.length));
+  canvas.hidden = !avail;
+  notice.hidden = avail;
+  if(!avail){
+    notice.textContent = isOrig ? "元Renderer記録なし"
+      : isSrc ? "EF Source 記録なし"
+      : (selection?.unavailableReason || `方式 ${view} データ未生成（他方式での代用なし）`);
+    return;
+  }
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if(!w || !h) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if(canvas.width !== Math.round(w*dpr) || canvas.height !== Math.round(h*dpr)){
+    canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = false;
+
+  const cos = Math.cos(cam.yaw), sin = Math.sin(cam.yaw);
+  const lift = Math.cos(cam.pitch), tilt = Math.sin(cam.pitch);
+  const project = ([x, y, z]) => {
+    const depth = z*cos - x*sin;
+    return [w/2 + cam.panX + sharedScale*(x*cos + z*sin), h*0.76 + cam.panY - sharedScale*(y*lift + depth*tilt), depth*lift - y*tilt];
+  };
+  if(el("floor").checked){
+    ctx.strokeStyle = "#26303d"; ctx.lineWidth = 1;
+    for(let i = -5; i <= 5; i++){
+      for(const line of [[[i,0,-5],[i,0,5]], [[-5,0,i],[5,0,i]]]){
+        const [a, b] = line.map(project);
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+    }
+  }
+  const shadeMode = el("shade").value;
+  const tris = [];
+  const add = (xy, uv, color) => tris.push({xy, uv, color, depth: xy[0][2] + xy[1][2] + xy[2][2]});
+
+  if(isOrig){
+    for(const d of currentMob.sourceDraw){
+      for(let i = 0; i + d.arity <= d.vertices.length; i += d.arity){
+        const poly = d.vertices.slice(i, i + d.arity);
+        for(let k = 1; k + 1 < poly.length; k++){
+          const tri = [poly[0], poly[k], poly[k+1]];
+          add(tri.map(([x,y,z]) => project([-x, y, -z])), tri.map(p => p.slice(3,5)), "#9bb3be");
+        }
+      }
+    }
+  }else{
+    const f = el("bind").checked ? vMeta.bind : vFrames[Math.min(frame, vFrames.length - 1)];
+    const mesh = vMeta.mesh;
+    const skinned = (i, pt) => {
+      const p = [0,0,0];
+      const raw = mesh.positions.slice(i*3, i*3+3);
+      const st = pt ? move(pt, raw[0], raw[1], raw[2]) : raw;
+      for(let k = 0; k < mesh.counts[i]; k++){
+        const v = move(f.skin[mesh.joints[i][k]], st[0], st[1], st[2]);
+        const wt = mesh.weights[mesh.weightIndices[i][k]];
+        p[0] += v[0]*wt; p[1] += v[1]*wt; p[2] += v[2]*wt;
+      }
+      return project(p);
+    };
+    const pts = mesh.counts.map((_, i) => skinned(i, null));
+    for(const part of Object.values(mesh.parts)){
+      if(part.hidden) continue;
+      for(let i = 0; i < part.corners.length; i += 3){
+        const cs = part.corners.slice(i, i+3);
+        const xy = cs.map(([j]) => part.partTransform ? skinned(j, part.partTransform) : pts[j]);
+        const uv = cs.map(([, , ui]) => mesh.uv.slice(ui*2, ui*2+2));
+        const col = shadeMode === "weight" ? weightColor(mesh, cs[0][0]) : "#9bb3be";
+        add(xy, uv, col);
+      }
+    }
+  }
+  tris.sort((a, b) => a.depth - b.depth);
+  const texUri = isSrc ? reference?.texture : currentMob?.texture;
+  const tex = (shadeMode === "texture" && texUri) ? textureFor(texUri) : null;
+  const wire = el("wire").checked;
+  for(const {xy, uv, color} of tris){
+    trace(ctx, xy);
+    const drawn = tex?.complete && tex.naturalWidth && drawTexture(ctx, tex, xy, uv.map(([u,v]) => [u*tex.naturalWidth, v*tex.naturalHeight]));
+    if(!drawn){ ctx.fillStyle = color; ctx.fill(); }
+    if(wire){ ctx.strokeStyle = "#172025"; ctx.stroke(); }
+  }
+  if(!isOrig && el("bones").checked && vMeta.joints){
+    const f = el("bind").checked ? vMeta.bind : vFrames[Math.min(frame, vFrames.length - 1)];
+    ctx.strokeStyle = "#ffd76f"; ctx.fillStyle = "#fff1b7"; ctx.lineWidth = 2;
+    for(const j of vMeta.joints){
+      const a = project(move(f.model[j.id], 0, 0, 0));
+      if(j.parent >= 0){
+        const b = project(move(f.model[j.parent], 0, 0, 0));
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+      ctx.fillRect(a[0]-2, a[1]-2, 4, 4);
+    }
+    ctx.lineWidth = 1;
+  }
+}
+
+function draw(now){
+  requestAnimationFrame(draw);
+  const dt = Math.min(0.1, Math.max(0, (now - prevNow) / 1000));
+  prevNow = now;
+  if(playing && selection && !el("bind").checked){
+    const dur = selection.duration || 1;
+    time = (time + dt * Number(el("speed").value)) % dur;
+    const step = el("fps").value === "30" ? 2 : 1;
+    const next = Math.min(selection.frameCount - 1, Math.floor(time * 60 / step) * step);
+    if(next !== frame){ frame = next; frameDirty = true; }
+  }
+  if(!dirty && !frameDirty) return;
+  seek.value = frame;
+  el("clock").value = el("bind").checked ? "BIND"
+    : selection ? `${(selection.variants?.A?.[frame]?.time ?? 0).toFixed(3)} s` : "—";
+  for(const p of panels) p.section.hidden = !vis[p.view].checked;
+  const shown = panels.filter(p => !p.section.hidden);
+  const sizes = shown.map(p => Math.min(p.canvas.clientWidth || p.section.clientWidth, p.canvas.clientHeight || p.section.clientHeight)).filter(s => s > 0);
+  if(sizes.length){
+    const scale = Math.min(...sizes) / extent * cam.zoom;
+    for(const p of shown){
+      if(dirty || p.view !== "original") renderPanel(p, scale);
+    }
+  }
+  dirty = false; frameDirty = false;
+}
+
+function seekTo(v){
+  if(!selection) return;
+  pause(); frame = v; time = selection.variants?.A?.[frame]?.time ?? 0; invalidate();
+}
+function stepBy(dir){
+  if(!selection) return;
+  const n = selection.frameCount;
+  seekTo((frame + dir * (el("fps").value === "30" ? 2 : 1) + n) % n);
+}
+mobSel.onchange = chooseMob;
+clipSel.onchange = chooseClip;
+seek.oninput = () => seekTo(Number(seek.value));
+play.onclick = () => {
+  if(!selection) return;
+  if(el("bind").checked) el("bind").checked = false;
+  playing = !playing; play.textContent = playing ? "停止" : "再生"; invalidate();
+};
+el("prev").onclick = () => stepBy(-1);
+el("next").onclick = () => stepBy(1);
+for(const id of ["bind","floor","wire","bones","shade","show-source","show-A","show-B","show-C","show-D","show-original"]) el(id).onchange = invalidate;
+el("front").onclick = () => { cam.yaw = 0; cam.pitch = 0.08; invalidate(); };
+el("side").onclick = () => { cam.yaw = Math.PI/2; cam.pitch = 0.08; invalidate(); };
+el("top").onclick = () => { cam.yaw = 0; cam.pitch = 1.45; invalidate(); };
+el("reset").onclick = () => { Object.assign(cam, defaultCam); invalidate(); };
+
+for(const {canvas} of panels){
+  let drag = null;
+  canvas.oncontextmenu = e => e.preventDefault();
+  canvas.onpointerdown = e => {
+    if(drag) return;
+    drag = {id: e.pointerId, x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 2};
+    canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onlostpointercapture = e => { if(drag?.id === e.pointerId) drag = null; };
+  canvas.onpointermove = e => {
+    if(drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if(drag.pan){ cam.panX += dx; cam.panY += dy; }
+    else{ cam.yaw += dx * 0.008; cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + dy * 0.008)); }
+    invalidate();
+  };
+  canvas.onwheel = e => {
+    e.preventDefault();
+    cam.zoom = Math.max(0.25, Math.min(5, cam.zoom * Math.exp(-e.deltaY * 0.001)));
+    invalidate();
+  };
+}
+window.addEventListener("keydown", e => {
+  if(e.target.matches("input,select,button") || !selection) return;
+  if(e.code === "Space"){ e.preventDefault(); play.click(); }
+  if(e.code === "ArrowLeft" || e.code === "ArrowRight"){ e.preventDefault(); stepBy(e.code === "ArrowLeft" ? -1 : 1); }
+});
+window.addEventListener("resize", invalidate);
+init().catch(err => { el("status").textContent = "読込エラー: " + err.message; console.error(err); });
+</script>
+</body>
+</html>

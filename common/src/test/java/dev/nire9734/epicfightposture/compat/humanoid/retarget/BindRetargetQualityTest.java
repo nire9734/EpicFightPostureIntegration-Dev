@@ -260,4 +260,121 @@ class BindRetargetQualityTest {
         assertTrue(matrix.get(ComparisonVariant.D_NEW_NEW).modelTransforms().get(2).ty()
                 > matrix.get(ComparisonVariant.B_CURRENT_NEW).modelTransforms().get(2).ty());
     }
+
+    @Test
+    void nonIdentityBindAlignPreservesBindPoseExactly_Q03() {
+        BindRig src = simpleRig("biped", 0.76, 0.35, 0.38, false);
+        BindRig tgt = simpleRig("target", 1.50, 0.70, 0.90, false);
+        RetargetOptions opts = new RetargetOptions(
+                RootTransferMode.ROTATION_ONLY, 1.0, 1.0, 1.0,
+                Map.of("Arm_R", rotY(Math.PI / 3.0, 0, 0, 0), "Chest", rotX(-0.4))
+        );
+        RetargetPose out = PoseRetargeting.REFERENCE_FIT.retarget(src, src.bindModel(), tgt, opts);
+        for (int i = 0; i < tgt.jointCount(); i++) {
+            assertEquals(0.0, out.modelTransforms().get(i).linearFrobeniusDistance(tgt.bindModel().get(i)), EPS);
+            assertEquals(tgt.bindModel().get(i).tx(), out.modelTransforms().get(i).tx(), EPS);
+            assertEquals(tgt.bindModel().get(i).ty(), out.modelTransforms().get(i).ty(), EPS);
+            assertEquals(tgt.bindModel().get(i).tz(), out.modelTransforms().get(i).tz(), EPS);
+        }
+    }
+
+    @Test
+    void bindRigEnforcesImmutabilityHierarchyAndBindConsistency_Q04() {
+        BindRig rig = simpleRig("valid", 0.76, 0.35, 0.38, false);
+        int[] copy = rig.parentIndices();
+        copy[1] = 3;
+        assertEquals(0, rig.parentOf(1));
+        assertEquals(0, rig.parentIndices()[1]);
+
+        List<AffineMat3x4> ids = List.of(AffineMat3x4.IDENTITY, AffineMat3x4.IDENTITY);
+        assertThrows(IllegalArgumentException.class, () -> BindRig.fromLocal(
+                "dup", List.of("Root", "Root"), new int[]{-1, 0}, ids, 0));
+        assertThrows(IllegalArgumentException.class, () -> BindRig.fromLocal(
+                "twoRoots", List.of("A", "B"), new int[]{-1, -1}, ids, 0));
+        assertThrows(IllegalArgumentException.class, () -> BindRig.fromLocal(
+                "badParent", List.of("Root", "Child"), new int[]{-1, 5}, ids, 0));
+        assertThrows(IllegalArgumentException.class, () -> BindRig.fromLocal(
+                "selfParent", List.of("Root", "Child"), new int[]{-1, 1}, ids, 0));
+        assertThrows(IllegalArgumentException.class, () -> BindRig.fromLocal(
+                "cycle", List.of("Root", "A", "B"), new int[]{-1, 2, 1},
+                List.of(AffineMat3x4.IDENTITY, AffineMat3x4.IDENTITY, AffineMat3x4.IDENTITY), 0));
+        // Inconsistent bindLocal vs bindModel rejected.
+        assertThrows(IllegalArgumentException.class, () -> new BindRig(
+                "inconsistent", List.of("Root", "Child"), new int[]{-1, 0},
+                List.of(AffineMat3x4.IDENTITY, AffineMat3x4.translation(0, 1, 0)),
+                List.of(AffineMat3x4.IDENTITY, AffineMat3x4.translation(0, 99, 0)),
+                List.of(AffineMat3x4.IDENTITY, AffineMat3x4.translation(0, -99, 0)),
+                0));
+        // Inconsistent inverseBindModel rejected.
+        assertThrows(IllegalArgumentException.class, () -> new BindRig(
+                "badInv", List.of("Root"), new int[]{-1},
+                List.of(AffineMat3x4.translation(0, 1, 0)),
+                List.of(AffineMat3x4.translation(0, 1, 0)),
+                List.of(AffineMat3x4.IDENTITY),
+                0));
+    }
+
+    @Test
+    void bindRefinerNegativeCasesAndScaleRatios_Q02_Q05() {
+        // Wide splayed leg still drops meaningfully below hip -> retained as LEG (false).
+        assertFalse(HumanoidBindRefiner.isHorizontalNonLegBranch(
+                new SkeletonVec3(0.3F, 1.0F, 0.0F),
+                new SkeletonVec3(1.2F, 0.75F, 0.0F),
+                0.6F));
+        // Floating humanoid with real vertical legs -> retained as LEG (false).
+        assertFalse(HumanoidBindRefiner.isHorizontalNonLegBranch(
+                new SkeletonVec3(0.3F, 1.5F, 0.0F),
+                new SkeletonVec3(0.3F, 0.6F, 0.0F),
+                0.6F));
+        // Ignis horizontal thighplate even with torsoSpan=0.49 -> rerouted (true).
+        assertTrue(HumanoidBindRefiner.isHorizontalNonLegBranch(
+                new SkeletonVec3(0.356F, 1.356F, 0.0F),
+                new SkeletonVec3(0.386F, 1.366F, 0.438F),
+                0.49F));
+        // Degenerate zero-length branch -> safely true (no NaN).
+        assertTrue(HumanoidBindRefiner.isHorizontalNonLegBranch(
+                new SkeletonVec3(0.3F, 1.0F, 0.0F),
+                new SkeletonVec3(0.3F, 1.0F, 0.0F),
+                0.6F));
+        // Tilted/forward-leaning torso still upright -> untouched (false).
+        EnumMap<HumanoidJoint, SkeletonVec3> tilted = new EnumMap<>(HumanoidJoint.class);
+        tilted.put(HumanoidJoint.ROOT, new SkeletonVec3(0, 1.0F, 0));
+        tilted.put(HumanoidJoint.SPINE, new SkeletonVec3(0, 1.15F, 0.1F));
+        tilted.put(HumanoidJoint.CHEST, new SkeletonVec3(0, 1.3F, 0.25F));
+        tilted.put(HumanoidJoint.HEAD, new SkeletonVec3(0, 1.8F, 0.35F));
+        tilted.put(HumanoidJoint.SHOULDER_LEFT, new SkeletonVec3(-0.3F, 1.4F, 0.25F));
+        tilted.put(HumanoidJoint.SHOULDER_RIGHT, new SkeletonVec3(0.3F, 1.4F, 0.25F));
+        assertFalse(HumanoidBindRefiner.correctInvertedTorsoAxis(tilted).corrected());
+
+        // Q-05 proportion ratios: floating rig with large Root.y but same torsoHeight stays 1.0 on torsoHeightRatio.
+        BindRig src = BindRig.fromLocal(
+                "biped",
+                List.of("Root", "Torso", "Chest", "Arm_R", "Arm_L"),
+                new int[]{-1, 0, 1, 2, 2},
+                List.of(
+                        AffineMat3x4.translation(0, 0.76, 0),
+                        AffineMat3x4.translation(0, 0.20, 0),
+                        AffineMat3x4.translation(0, 0.20, 0),
+                        AffineMat3x4.translation(0.40, 0.10, 0),
+                        AffineMat3x4.translation(-0.40, 0.10, 0)
+                ),
+                0
+        );
+        BindRig floating = BindRig.fromLocal(
+                "floating",
+                List.of("Root", "Torso", "Chest", "Arm_R", "Arm_L"),
+                new int[]{-1, 0, 1, 2, 2},
+                List.of(
+                        AffineMat3x4.translation(0, 1.52, 0),
+                        AffineMat3x4.translation(0, 0.20, 0),
+                        AffineMat3x4.translation(0, 0.20, 0),
+                        AffineMat3x4.translation(0.80, 0.10, 0),
+                        AffineMat3x4.translation(-0.80, 0.10, 0)
+                ),
+                0
+        );
+        assertEquals(2.0, PoseRetargeting.rootHeightRatio(src, floating), EPS);
+        assertEquals(1.0, PoseRetargeting.torsoHeightRatio(src, floating), EPS);
+        assertEquals(2.0, PoseRetargeting.shoulderSpanRatio(src, floating), EPS);
+    }
 }

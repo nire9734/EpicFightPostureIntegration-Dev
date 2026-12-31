@@ -62,10 +62,16 @@ public final class PoseRetargeting {
 
             // Baseline: apply raw local delta directly (no polar strip, no scale ratio).
             AffineMat3x4 tLocal;
-            if (ti == targetBind.motionRootIndex()
-                    && options.rootMode() == RootTransferMode.ROTATION_ONLY) {
-                tLocal = tLocalBind.multiply(sLocalDelta)
-                        .withTranslation(tLocalBind.tx(), tLocalBind.ty(), tLocalBind.tz());
+            if (ti == targetBind.motionRootIndex()) {
+                AffineMat3x4 composed = tLocalBind.multiply(sLocalDelta);
+                tLocal = switch (options.rootMode()) {
+                    case ROTATION_ONLY -> composed.withTranslation(tLocalBind.tx(), tLocalBind.ty(), tLocalBind.tz());
+                    case ROTATION_AND_VERTICAL_OFFSET -> composed.withTranslation(
+                            tLocalBind.tx(),
+                            tLocalBind.ty() + (sourceModelPose.get(si).ty() - sourceBind.bindModel().get(si).ty()),
+                            tLocalBind.tz());
+                    case ROTATION_AND_VISUAL_OFFSET -> composed;
+                };
             } else {
                 tLocal = tLocalBind.multiply(sLocalDelta);
             }
@@ -125,17 +131,25 @@ public final class PoseRetargeting {
             maxDistortion = Math.max(maxDistortion, factor.distortion());
             maxScaleDev = Math.max(maxScaleDev, Math.abs(factor.meanScale() - 1.0));
 
+            // Q-03: apply bindAlign as a similarity transform on the motion delta
+            // (R_align * R_src * R_align^-1 * bindJ) so Bind Pose (R_src = I) is
+            // preserved exactly even for non-identity bindAlignRotations.
             AffineMat3x4 bindAlign = options.bindAlignRotations().getOrDefault(name, AffineMat3x4.IDENTITY);
-            AffineMat3x4 rot = factor.rotation().multiply(bindAlign).multiply(bindJ);
+            AffineMat3x4 alignRot = bindAlign.linearOnly().factorPolar().rotation();
+            AffineMat3x4 motionRot = alignRot.multiply(factor.rotation()).multiply(alignRot.transposeLinear());
+            AffineMat3x4 rot = motionRot.multiply(bindJ);
 
             double tx, ty, tz;
             if (ti == targetBind.motionRootIndex()) {
                 tx = bindJ.tx();
                 ty = bindJ.ty();
                 tz = bindJ.tz();
-                if (options.rootMode() == RootTransferMode.ROTATION_AND_VISUAL_OFFSET) {
-                    AffineMat3x4 srcBind = sourceBind.bindModel().get(si);
-                    AffineMat3x4 srcCur = sourceModelPose.get(si);
+                AffineMat3x4 srcBind = sourceBind.bindModel().get(si);
+                AffineMat3x4 srcCur = sourceModelPose.get(si);
+                if (options.rootMode() == RootTransferMode.ROTATION_AND_VERTICAL_OFFSET) {
+                    // Epic Fight runtime contract: X/Z driven by entity movement, Y visual delta unscaled.
+                    ty += srcCur.ty() - srcBind.ty();
+                } else if (options.rootMode() == RootTransferMode.ROTATION_AND_VISUAL_OFFSET) {
                     // Unscaled visual delta: never amplified by target/source ratio.
                     tx += srcCur.tx() - srcBind.tx();
                     ty += srcCur.ty() - srcBind.ty();
@@ -187,10 +201,41 @@ public final class PoseRetargeting {
     public static double rootHeightRatio(BindRig sourceBind, BindRig targetBind) {
         double srcY = sourceBind.bindModel().get(sourceBind.motionRootIndex()).ty();
         double tgtY = targetBind.bindModel().get(targetBind.motionRootIndex()).ty();
-        if (!Double.isFinite(srcY) || !Double.isFinite(tgtY) || Math.abs(srcY) < 1.0E-4) {
+        return safeRatio(tgtY, srcY);
+    }
+
+    /**
+     * Q-05 comparison metric: ratio of torso column height ({@code Chest.y - Root.y})
+     * between target and source rigs. Avoids bias when a floating boss sits high
+     * off the ground (large {@code Root.y}) with a normal-sized torso.
+     */
+    public static double torsoHeightRatio(BindRig sourceBind, BindRig targetBind) {
+        int sR = sourceBind.indexOf("Root"), sC = sourceBind.indexOf("Chest");
+        int tR = targetBind.indexOf("Root"), tC = targetBind.indexOf("Chest");
+        if (sR < 0 || sC < 0 || tR < 0 || tC < 0) return 1.0;
+        double srcSpan = Math.abs(sourceBind.bindModel().get(sC).ty() - sourceBind.bindModel().get(sR).ty());
+        double tgtSpan = Math.abs(targetBind.bindModel().get(tC).ty() - targetBind.bindModel().get(tR).ty());
+        return safeRatio(tgtSpan, srcSpan);
+    }
+
+    /**
+     * Q-05 comparison metric: ratio of shoulder-to-shoulder span between target
+     * and source rigs.
+     */
+    public static double shoulderSpanRatio(BindRig sourceBind, BindRig targetBind) {
+        int sL = sourceBind.indexOf("Arm_L"), sR = sourceBind.indexOf("Arm_R");
+        int tL = targetBind.indexOf("Arm_L"), tR = targetBind.indexOf("Arm_R");
+        if (sL < 0 || sR < 0 || tL < 0 || tR < 0) return 1.0;
+        double srcSpan = distance(sourceBind.bindModel().get(sL), sourceBind.bindModel().get(sR));
+        double tgtSpan = distance(targetBind.bindModel().get(tL), targetBind.bindModel().get(tR));
+        return safeRatio(tgtSpan, srcSpan);
+    }
+
+    private static double safeRatio(double tgt, double src) {
+        if (!Double.isFinite(src) || !Double.isFinite(tgt) || Math.abs(src) < 1.0E-4 || tgt <= 1.0E-4) {
             return 1.0;
         }
-        return Math.max(0.1, Math.min(10.0, Math.abs(tgtY / srcY)));
+        return Math.max(0.1, Math.min(10.0, Math.abs(tgt / src)));
     }
 
     private static void validateInputs(

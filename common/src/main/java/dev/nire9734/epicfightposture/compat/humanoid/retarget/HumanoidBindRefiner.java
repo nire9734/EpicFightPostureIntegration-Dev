@@ -93,8 +93,13 @@ public final class HumanoidBindRefiner {
      * Returns {@code true} if the {@code hip -> ankle} branch is predominantly
      * horizontal or upward-pointing (e.g., waist/hip armor plates on a floating
      * humanoid) rather than a downward load-bearing leg.
+     *
+     * <p>Q-02 multi-factor overload: when {@code torsoSpan > 0}, a branch that
+     * still drops meaningfully below the hip ({@code hip.y - ankle.y >= 0.25 * torsoSpan})
+     * is retained as a splayed leg even if its horizontal reach is wide.</p>
      */
-    public static boolean isHorizontalNonLegBranch(SkeletonVec3 hip, SkeletonVec3 ankle) {
+    public static boolean isHorizontalNonLegBranch(
+            SkeletonVec3 hip, SkeletonVec3 ankle, float torsoSpan) {
         Objects.requireNonNull(hip, "hip");
         Objects.requireNonNull(ankle, "ankle");
         float dx = ankle.x() - hip.x();
@@ -104,8 +109,15 @@ public final class HumanoidBindRefiner {
         if (!Float.isFinite(len) || len <= EPSILON) {
             return true;
         }
-        // A downward leg must have negative dy with magnitude >= MIN_LEG_DOWNWARD_RATIO * len.
-        return (-dy) / len < MIN_LEG_DOWNWARD_RATIO;
+        float drop = -dy;
+        if (torsoSpan > EPSILON && drop >= 0.25F * torsoSpan) {
+            return false;
+        }
+        return drop / len < MIN_LEG_DOWNWARD_RATIO;
+    }
+
+    public static boolean isHorizontalNonLegBranch(SkeletonVec3 hip, SkeletonVec3 ankle) {
+        return isHorizontalNonLegBranch(hip, ankle, 0.0F);
     }
 
     /**
