@@ -60,6 +60,33 @@ flowchart LR
 - **BIND**: `HumanoidSkeletonResolver.resolve()` が `HumanoidBindRefiner.correctInvertedTorsoAxis()` を適用して補正後 `HumanoidSkeletonDescriptor` を生成（既存 `rig-sync v4` 17 関節形式のまま Server へ同期）。`HumanoidSkinWeightResolver` が `safeTorsoWeights()` と `isHorizontalNonLegBranch()` / `rerouteHorizontalNonLeg()` を適用。`ModelPartHumanoidMeshAdapter`・`GeckoHumanoidMeshAdapter`・`LionfishHumanoidMeshAdapter` の全 3 経路が適応的 Quad `SkinningSubdivision` を適用。
 - **RETARGET**: `RetargetingHumanoidArmature`（`HumanoidArmature` 継承）が `setPose()` / `getPoseAsTransformMatrix()` / `getBoundTransformByJointIndex()` / `deepCopy()` すべてで不変 canonical BIPED から `PoseRetargeting.REFERENCE_FIT`（`ROTATION_AND_VERTICAL_OFFSET` ＋ `rootHeightRatio` 比例局所並進、正のローカルスケール上書き保持、特異/反転時は Bind Pose フォールバック）を単一評価。Client 描画・追加レイヤー・Server/Client Multipart Part 追従が同一行列を共有（二重適用・追加パケットなし）。EF/他 Mod 所有 Patch、専用経路、バニラ蜘蛛型、通常 AI・描画は未変更。
 
+## 将来設計 — 既知の身体プロファイル単位での互換拡張
+
+**承認済みの将来方針（未実装・現CONNECT工程の対象外）。** 旧4.0.0のように未知の任意の身体構造を単一の汎用処理で扱うのではなく、EFの既存Armature・モデル構造を基準とした既知の身体プロファイルに類似するMob群へ、自動互換を段階的に広げる。BIPED型、Iron Golem型、Enderman型、Vex型、Spider型などを候補とする（名称・実装順序・対応可否は今後の検証で決定）。個別Mob IDや描画ライブラリによる分類ではない。人型/拡張人型という既存互換区分と基準骨格型は別の情報として扱う。
+
+```mermaid
+flowchart TD
+ S["共通モデル取得・形状/階層解析"] --> P{"身体プロファイル判定"}
+ P -->|BIPED型| B["型固有 BIND・動作割当・RETARGET"]
+ P -->|Golem型| G["型固有 BIND・動作割当・RETARGET"]
+ P -->|他の既知型| O["型固有 BIND・動作割当・RETARGET"]
+ P -->|未知・曖昧| X["保留・元の処理を維持"]
+ B --> R["共通ランタイム / 同期 / 描画 / 戦闘安全"]
+ G --> R
+ O --> R
+```
+
+| 責務 | 共通基盤 | プロファイル固有 |
+| --- | --- | --- |
+| モデル取得・認識 | SourceRigSnapshot等の共通取得、幾何・階層解析、候補評価・競合解決 | 適合条件、身体領域の識別 |
+| BIND | Armature/Mesh構築、行列演算、Weight・細分化の共通部品 | 基準Armature、関節配置、領域割当、必要な補正 |
+| 動作割当・RETARGET | 資産管理、適格性検証、姿勢変換・補間の基礎処理 | 対応する動作群、関節対応、体格・姿勢補正 |
+| ランタイム | Patch所有/管理、骨格同期、描画・レイヤー・Multipart、戦闘・診断・復帰 | 骨格契約、必要な固有の安全・適格性条件 |
+
+**基盤は汎用化するが、アルゴリズムは無理に完全汎用化しない。** 型ごとの固有処理を共通契約に接続し、実際に共有可能な処理のみ共通化する。自動互換Mobの基準骨格はプロファイル判定により決まり、その型のBINDと動作割当・RETARGETを使用する。例としてGolem型に認定された未対応MobはGolem互換骨格を生成し、その型の適格なアニメーションを利用する。単なる外見の類似や骨格名だけで採用しない。既存EF/他Mod所有のPatch・Armature・Mesh・専用経路は原則維持し、未知・競合・安全性未確認の構造は無理に対応させない。
+
+現行のBIPED前提（17関節同期、BIPED由来の骨格構築・ID・Weight等）は残っているため、非BIPED型への拡張時には必要な契約を見直す。現CONNECTのBIPED完成を優先し、後続の順序・完了条件は[ROADMAP](ROADMAP.md)、旧研究との関係は[RESEARCH](RESEARCH.md)を参照する。
+
 ## 仕様書の分担
 
 | 文書 | 現在の責務 |

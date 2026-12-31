@@ -42,3 +42,5 @@
 - **独立監査待ち・`BIND`/`RETARGET` 正式完了保留**（手動実機検証は独立監査後）。
 - **未確認**: 新 JAR での Dedicated Server 実クライアント接続による骨格再同期・Part 追従・戦闘・承認取消/復帰、NeoForge 1.21.1 実クライアント/Dedicated Server 実機、実機 GeckoLib モデル（ローカル未導入のため単体検証まで）、`tools/base/replay.py` の `region_crossings`（`--no-crossings`）、旧キャッシュ上の `cataclysm:maledictus` との初回再探索時の `hash` 更新挙動（新補正 `CHEST.y=1.856` により旧キャッシュ値から変わる可能性あり）。
 - **未承認**: 一般 Multipart 既定有効化、`main` 統合、旧ブランチ削除、公開、`SPIDER`/`SELECT`/`QUALITY` 拡張。
+- **将来設計（方針承認・実装未承認）**: [ARCHITECTURE](docs/ARCHITECTURE.md#将来設計--既知の身体プロファイル単位での互換拡張) に既知の基準骨格型ごとの互換拡張を記録。現CONNECTのBIPED完成・独立監査を優先し、後続プロファイル追加・共通基盤一般化には着手しない。
+- **今回の文書更新**: コード変更なし（実装基準 `78e7874` のまま）。既存検証状態・承認境界を維持。

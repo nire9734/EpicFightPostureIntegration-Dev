@@ -31,6 +31,17 @@
 
 [旧設計索引](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/DESIGN.md) ／ [旧ソース索引](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/SOURCE_MAP.md) ／ [旧工程](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/ROADMAP.md) ／ [旧検証](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/VERIFICATION.md) ／ [旧本番接続案（未承認）](https://github.com/nire9734/EpicFightPostureIntegration-Dev/blob/e7623ddbcfbac1648a4543bc3d6455b6a43fa358/docs/ai/INTEGRATION.1_CONNECTION_DESIGN.md)
 
+## 旧4.0.0からの開発方針の転換
+
+| 観点 | 旧4.0.0研究 | 今後の方針 |
+| --- | --- | --- |
+| 対象 | 未知の任意の身体構造まで含む完全自動対応 | 既知の身体プロファイルに類似するMob群 |
+| 骨格生成・変換 | 異種骨格間の汎用認識・対応・変換 | 基準骨格型ごとのBIND・RETARGET、共有可能な基礎処理の共通化 |
+| 拡張単位 | 汎用アルゴリズム全体の高度化 | 既知型を追加し、型単位で独立検証 |
+| 未対応・曖昧 | 自動解析の研究対象 | 安全に保留し、既存処理を維持 |
+
+旧研究を否定するものではない。構造解析、Reference Rig Fitting、メッシュ細分化・数値診断等の成果は、既知型に限定した問題に必要な部分だけ再利用する。詳細な将来設計は[ARCHITECTURE](ARCHITECTURE.md#将来設計--既知の身体プロファイル単位での互換拡張)を正とする。
+
 ## 現行での使い方
 
 - [現行アーキテクチャ](ARCHITECTURE.md)・[現行工程](ROADMAP.md)を優先。認識・リターゲティング・実行安全を分離する。
