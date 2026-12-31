@@ -129,6 +129,11 @@ public final class NeoForgePostureServerEvents {
         }
         if (ENGINE.tick(mob)) {
             NeoForgePostureSync.syncPeriodic(mob, stateForSync(mob));
+        } else {
+            // C-11: ensure tracked pristine / regenerated mobs still clear HUD if
+            // eligibility is lost via config blacklist, patch loss, or quarantine.
+            // Untracked mobs return immediately on a single map lookup.
+            NeoForgePostureSync.checkTrackedEligibility(mob);
         }
     }
 
@@ -186,11 +191,22 @@ public final class NeoForgePostureServerEvents {
         return mob instanceof Player player ? PVP.snapshot(player) : ENGINE.snapshot(mob, true);
     }
 
-    /** Fast, observation-free eligibility check for preserving undamaged pristine HUDs (C-09). */
+    /**
+     * Read-only, observation-free eligibility check aligned with
+     * {@code ENGINE.snapshot(mob, true)} (C-09 / C-11). Never invokes coverage
+     * reporting, neutralize installation, or attribute calculation.
+     */
     public static boolean canKeepPristineHud(LivingEntity mob) {
         if (mob == null || mob.isRemoved()) return false;
         if (mob instanceof Player) return true;
-        return canReceive(mob) && !HOST.isBlacklisted(mob);
+        if (!canReceive(mob) || HOST.isBlacklisted(mob)) return false;
+        LivingEntityPatch<?> patch = getPatch(mob);
+        if (patch instanceof CEHumanoidPatch) return false;
+        boolean spiderCompatible = !(patch instanceof NeoForgeLightweightSpiderPatch<?>)
+                || NeoForgeSpiderExecutionSupport.isCompatible(patch);
+        return PostureExecutionEligibility.evaluate(
+                patch, patch != null && !patch.uninitialized(),
+                patch instanceof CustomExecuteEntity, null, spiderCompatible).supported();
     }
 
     /** Clear per-mob posture state when the entity leaves the server level. */

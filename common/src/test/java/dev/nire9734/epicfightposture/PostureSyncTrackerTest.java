@@ -399,6 +399,52 @@ class PostureSyncTrackerTest {
     }
 
     @Test
+    void checkTrackedEligibilityHandlesTickFalsePristineAndRegeneratedContracts_C11() {
+        PostureSyncTracker<String, String> tracker = new PostureSyncTracker<>();
+        List<Sent> sent = new ArrayList<>();
+        int[] checks = {0};
+
+        // 1. Untracked mob when ENGINE.tick() == false -> zero eligibility checks, zero packets.
+        assertFalse(tracker.checkTrackedEligibility("untracked", () -> { checks[0]++; return false; },
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(0, checks[0]);
+        assertTrue(sent.isEmpty());
+
+        // 2. Pristine tracked mob when ENGINE.tick() == false:
+        //    eligible -> preserved; ineligible (blacklist/patch loss/quarantine) -> cleared.
+        assertTrue(tracker.forceResyncTracking("pristine_mob", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertFalse(tracker.checkTrackedEligibility("pristine_mob", () -> { checks[0]++; return true; },
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(1, checks[0]);
+        assertEquals(1, sent.size());
+        assertTrue(tracker.checkTrackedEligibility("pristine_mob", () -> { checks[0]++; return false; },
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(2, sent.size());
+        assertFalse(sent.get(1).present());
+        assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("pristine_mob"));
+
+        // 3. Fully-regenerated mob (PostureEngine.tick() line 320 contract):
+        //    final full ACTIVE snapshot sent, state disposed -> tick() returns false.
+        //    While still eligible, full bar MUST be preserved (never erased!).
+        assertTrue(tracker.syncIfChanged("regen_mob", PRISTINE,
+                PostureSyncTracker.BroadcastKind.ACTIVE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertFalse(tracker.checkTrackedEligibility("regen_mob", () -> true,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(3, sent.size());
+        assertEquals(PostureSyncTracker.LifecycleState.ACTIVE_SYNCED, tracker.stateOf("regen_mob"));
+
+        //    Once eligibility is lost, full bar is cleared reliably.
+        assertTrue(tracker.checkTrackedEligibility("regen_mob", () -> false,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(4, sent.size());
+        assertFalse(sent.get(3).present());
+        assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("regen_mob"));
+    }
+
+    @Test
     void partialRevokePreservesHudWhileFinalRevokeAndDeferredRecoverySyncAccurately() {
         RendererDiscoveryStore.bootstrap("srv-lifecycle", configDir);
         RendererDiscoveryReportProcessor.invalidateRuntimeValidation();

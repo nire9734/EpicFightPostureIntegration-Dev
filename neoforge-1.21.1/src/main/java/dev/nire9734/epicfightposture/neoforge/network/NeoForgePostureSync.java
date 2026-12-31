@@ -45,6 +45,19 @@ public final class NeoForgePostureSync {
                 NeoForgePostureSync::sendTracking);
     }
 
+    /**
+     * C-11: Periodic eligibility check when {@code ENGINE.tick()} returned {@code false}.
+     * Returns immediately on an O(1) map lookup for untracked mobs and preserves
+     * full bars on eligible pristine / fully-regenerated mobs.
+     */
+    public static void checkTrackedEligibility(LivingEntity mob) {
+        if (mob == null || mob.level().isClientSide()) return;
+        if (Math.floorMod(mob.tickCount + mob.getId(), PostureTuning.SYNC_INTERVAL_TICKS) != 0) return;
+        TRACKER.checkTrackedEligibility(mob,
+                () -> NeoForgePostureServerEvents.canKeepPristineHud(mob),
+                NeoForgePostureSync::sendTracking);
+    }
+
     /** A null state (blacklisted or untracked mob) has nothing to send. */
     public static void syncNow(LivingEntity mob, PostureEngine.SyncState state) {
         if (state == null || mob.level().isClientSide()) return;

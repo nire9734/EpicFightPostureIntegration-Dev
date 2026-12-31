@@ -70,6 +70,11 @@ public final class CommonEvents {
             ExecutionVictimProtection.tick(entity);
             if (PostureManager.tick(entity)) {
                 PostureSyncEvents.syncPeriodic(entity);
+            } else {
+                // C-11: ensure tracked pristine / regenerated mobs still clear HUD if
+                // eligibility is lost via config blacklist, patch loss, or quarantine.
+                // Untracked mobs return immediately on a single map lookup.
+                PostureSyncEvents.checkTrackedEligibility(entity);
             }
         });
     }

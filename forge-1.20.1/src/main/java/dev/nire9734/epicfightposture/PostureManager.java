@@ -202,11 +202,22 @@ public final class PostureManager {
         return entity instanceof Player player ? PVP.snapshot(player) : ENGINE.snapshot(entity, includePristine);
     }
 
-    /** Fast, observation-free eligibility check for preserving undamaged pristine HUDs (C-09). */
+    /**
+     * Read-only, observation-free eligibility check aligned with
+     * {@code ENGINE.snapshot(entity, true)} (C-09 / C-11). Never invokes
+     * coverage reporting, neutralize installation, or attribute calculation.
+     */
     public static boolean canKeepPristineHud(LivingEntity entity) {
         if (entity == null || entity.isRemoved()) return false;
         if (entity instanceof Player) return true;
-        return canReceivePosture(entity) && !HOST.isBlacklisted(entity);
+        if (!canReceivePosture(entity) || HOST.isBlacklisted(entity)) return false;
+        LivingEntityPatch<?> targetPatch = getPatch(entity);
+        if (targetPatch instanceof CEHumanoidPatch) return false;
+        boolean spiderCompatible = !(targetPatch instanceof LightweightSpiderPatch)
+                || SpiderExecutionSupport.isCompatible(targetPatch);
+        return PostureExecutionEligibility.evaluate(
+                targetPatch, targetPatch != null && targetPatch.isInitialized(),
+                targetPatch instanceof CustomExecuteEntity, null, spiderCompatible).supported();
     }
 
     public static void forgetState(LivingEntity entity, boolean notifyClients) {

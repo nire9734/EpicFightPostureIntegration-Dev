@@ -45,6 +45,23 @@ public final class PostureSyncEvents {
                 PostureSyncEvents::sendTracking);
     }
 
+    /**
+     * C-11: Periodic eligibility check when {@code PostureManager.tick()} returned
+     * {@code false}. Returns immediately on an O(1) map lookup for untracked mobs
+     * and preserves full bars on eligible pristine / fully-regenerated mobs.
+     */
+    public static void checkTrackedEligibility(LivingEntity entity) {
+        if (!RuntimeAccess.isServerEntity(entity)) {
+            return;
+        }
+        if (Math.floorMod(entity.tickCount + entity.getId(), SYNC_INTERVAL_TICKS) != 0) {
+            return;
+        }
+        TRACKER.checkTrackedEligibility(entity,
+                () -> PostureManager.canKeepPristineHud(entity),
+                PostureSyncEvents::sendTracking);
+    }
+
     /** Sends an immediate state change caused by damage, parry, break, or execution transitions. */
     public static void syncNow(LivingEntity entity) {
         if (!RuntimeAccess.isServerEntity(entity)) {

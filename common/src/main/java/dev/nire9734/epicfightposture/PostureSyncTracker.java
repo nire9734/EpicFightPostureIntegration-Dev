@@ -194,6 +194,41 @@ public final class PostureSyncTracker<E, P> {
         return syncPeriodic(entity, activeSnapshot, () -> true, sender);
     }
 
+    /**
+     * Periodic eligibility guard for entities where {@code PostureEngine.tick()}
+     * returned {@code false} (no internal active Posture state — either pristine
+     * tracked or fully regenerated and disposable, C-11).
+     *
+     * <ul>
+     *   <li>Untracked entities ({@code entry == null}) return immediately without
+     *       invoking {@code stillEligible} (zero extra load).</li>
+     *   <li>Eligible pristine AND eligible fully-regenerated entities keep their
+     *       client HUD bar intact (preserving {@code PostureEngine.tick()}'s
+     *       full-bar contract after regeneration, zero extra packets).</li>
+     *   <li>Any entity that loses eligibility (config blacklist, patch loss,
+     *       quarantine, revocation, death) clears its client HUD immediately.</li>
+     * </ul>
+     */
+    public synchronized boolean checkTrackedEligibility(
+            E entity,
+            BooleanSupplier stillEligible,
+            BroadcastSender<E> sender) {
+        if (entity == null) {
+            return false;
+        }
+        Entry<P> entry = entries.get(entity);
+        if (entry == null || !entry.hasAnyClientEntry()) {
+            return false;
+        }
+        if (stillEligible == null || stillEligible.getAsBoolean()) {
+            return false;
+        }
+        Snapshot removed = entry.removalPayload();
+        entries.remove(entity);
+        sender.send(entity, removed, false);
+        return true;
+    }
+
     /** Sends an immediate active-state update only when changed from {@code lastActive}. */
     public synchronized boolean syncIfChanged(
             E entity,
