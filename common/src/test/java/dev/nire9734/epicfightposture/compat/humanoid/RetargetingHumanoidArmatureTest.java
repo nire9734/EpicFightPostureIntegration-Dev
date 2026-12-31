@@ -4,6 +4,7 @@ import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.HumanoidA
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.RetargetingHumanoidArmature;
 import dev.nire9734.epicfightposture.compat.humanoid.runtime.epicfight.SyncedArmatureValidator;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import org.joml.Quaternionf;
 import org.junit.jupiter.api.Test;
 import yesman.epicfight.api.animation.Joint;
 import yesman.epicfight.api.animation.JointTransform;
@@ -19,153 +20,246 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies the production D-mode {@link RetargetingHumanoidArmature} created by
- * {@link HumanoidArmatureFactory} across both Forge 1.20.1 and NeoForge 1.21.1.
+ * {@link HumanoidArmatureFactory} on both Forge 1.20.1 and NeoForge 1.21.1 using
+ * a faithful 20-joint BIPED hierarchy matching Epic Fight's {@code Armatures.BIPED}
+ * (including auxiliary Knee/Elbow/Shoulder/Tool joints). Covers C-01, C-02, and C-03.
  */
 class RetargetingHumanoidArmatureTest {
     private static final float EPS = 1.0E-4F;
 
-    private static HumanoidArmature canonicalBiped() {
+    private static final String[] BIPED_NAMES = {
+            "Root", "Thigh_R", "Leg_R", "Knee_R", "Thigh_L", "Leg_L", "Knee_L",
+            "Torso", "Chest", "Head", "Shoulder_R", "Arm_R", "Hand_R", "Tool_R", "Elbow_R",
+            "Shoulder_L", "Arm_L", "Hand_L", "Tool_L", "Elbow_L"
+    };
+    private static final int[] BIPED_PARENTS = {
+            -1, 0, 1, 1, 0, 4, 4,
+            0, 7, 8, 8, 10, 11, 12, 11,
+            8, 15, 16, 17, 16
+    };
+
+    private static HumanoidArmature canonicalBiped20() {
         HumanoidJointPositions player = HumanoidJointPositionsTest.upright(1.0f);
-        Joint root = new Joint("Root", 0, new OpenMatrix4f());
-        Joint thighR = new Joint("Thigh_R", 1, new OpenMatrix4f());
-        Joint legR = new Joint("Leg_R", 2, new OpenMatrix4f());
-        Joint thighL = new Joint("Thigh_L", 3, new OpenMatrix4f());
-        Joint legL = new Joint("Leg_L", 4, new OpenMatrix4f());
-        Joint torso = new Joint("Torso", 5, new OpenMatrix4f());
-        Joint chest = new Joint("Chest", 6, new OpenMatrix4f());
-        Joint head = new Joint("Head", 7, new OpenMatrix4f());
-        Joint shoulderR = new Joint("Shoulder_R", 8, new OpenMatrix4f());
-        Joint armR = new Joint("Arm_R", 9, new OpenMatrix4f());
-        Joint handR = new Joint("Hand_R", 10, new OpenMatrix4f());
-        Joint toolR = new Joint("Tool_R", 11, new OpenMatrix4f());
-        Joint shoulderL = new Joint("Shoulder_L", 12, new OpenMatrix4f());
-        Joint armL = new Joint("Arm_L", 13, new OpenMatrix4f());
-        Joint handL = new Joint("Hand_L", 14, new OpenMatrix4f());
-        Joint toolL = new Joint("Tool_L", 15, new OpenMatrix4f());
-
-        root.addSubJoints(thighR, thighL, torso);
-        thighR.addSubJoints(legR);
-        thighL.addSubJoints(legL);
-        torso.addSubJoints(chest);
-        chest.addSubJoints(head, shoulderR, shoulderL);
-        shoulderR.addSubJoints(armR);
-        armR.addSubJoints(handR);
-        handR.addSubJoints(toolR);
-        shoulderL.addSubJoints(armL);
-        armL.addSubJoints(handL);
-        handL.addSubJoints(toolL);
-
+        Joint[] js = new Joint[20];
         Map<String, Joint> map = new LinkedHashMap<>();
-        for (Joint j : new Joint[]{root, thighR, legR, thighL, legL, torso, chest, head,
-                shoulderR, armR, handR, toolR, shoulderL, armL, handL, toolL}) {
-            map.put(j.getName(), j);
+        for (int i = 0; i < 20; i++) {
+            js[i] = new Joint(BIPED_NAMES[i], i, new OpenMatrix4f());
+            map.put(BIPED_NAMES[i], js[i]);
         }
-        HumanoidArmature raw = new HumanoidArmature("raw_biped", 16, root, map);
+        for (int i = 1; i < 20; i++) {
+            js[BIPED_PARENTS[i]].addSubJoints(js[i]);
+        }
+        HumanoidArmature raw = new HumanoidArmature("raw_biped_20", 20, js[0], map);
         raw.bakeOriginMatrices();
-        // Build a positioned canonical base with exact upright positions.
-        var base = HumanoidArmatureFactory.create(
-                "canon_biped",
-                player.toDescriptor(new SkeletonKey("test:canon", "canon")),
+        return HumanoidArmatureFactory.create(
+                "canon_biped_20",
+                player.toDescriptor(new SkeletonKey("test:canon20", "canon20")),
                 raw
         );
-        return base;
+    }
+
+    private static void assertMatrixEquals(OpenMatrix4f expected, OpenMatrix4f actual, float eps, String label) {
+        assertEquals(expected.m00, actual.m00, eps, label + ".m00");
+        assertEquals(expected.m01, actual.m01, eps, label + ".m01");
+        assertEquals(expected.m02, actual.m02, eps, label + ".m02");
+        assertEquals(expected.m03, actual.m03, eps, label + ".m03");
+        assertEquals(expected.m10, actual.m10, eps, label + ".m10");
+        assertEquals(expected.m11, actual.m11, eps, label + ".m11");
+        assertEquals(expected.m12, actual.m12, eps, label + ".m12");
+        assertEquals(expected.m13, actual.m13, eps, label + ".m13");
+        assertEquals(expected.m20, actual.m20, eps, label + ".m20");
+        assertEquals(expected.m21, actual.m21, eps, label + ".m21");
+        assertEquals(expected.m22, actual.m22, eps, label + ".m22");
+        assertEquals(expected.m23, actual.m23, eps, label + ".m23");
+        assertEquals(expected.m30, actual.m30, eps, label + ".m30");
+        assertEquals(expected.m31, actual.m31, eps, label + ".m31");
+        assertEquals(expected.m32, actual.m32, eps, label + ".m32");
+        assertEquals(expected.m33, actual.m33, eps, label + ".m33");
+    }
+
+    private static void assertAllFinite(OpenMatrix4f[] mats) {
+        for (OpenMatrix4f m : mats) {
+            assertNotNull(m);
+            assertTrue(Float.isFinite(m.m00) && Float.isFinite(m.m01) && Float.isFinite(m.m02) && Float.isFinite(m.m03));
+            assertTrue(Float.isFinite(m.m10) && Float.isFinite(m.m11) && Float.isFinite(m.m12) && Float.isFinite(m.m13));
+            assertTrue(Float.isFinite(m.m20) && Float.isFinite(m.m21) && Float.isFinite(m.m22) && Float.isFinite(m.m23));
+            assertTrue(Float.isFinite(m.m30) && Float.isFinite(m.m31) && Float.isFinite(m.m32) && Float.isFinite(m.m33));
+        }
+    }
+
+    private static float colLen(OpenMatrix4f m, int col) {
+        return switch (col) {
+            case 0 -> (float) Math.sqrt(m.m00 * m.m00 + m.m01 * m.m01 + m.m02 * m.m02);
+            case 1 -> (float) Math.sqrt(m.m10 * m.m10 + m.m11 * m.m11 + m.m12 * m.m12);
+            default -> (float) Math.sqrt(m.m20 * m.m20 + m.m21 * m.m21 + m.m22 * m.m22);
+        };
     }
 
     @Test
-    void factoryReturnsRetargetingArmatureAndDeepCopyPreservesBehavior() {
-        HumanoidArmature canon = canonicalBiped();
-        HumanoidJointPositions giantPos = HumanoidJointPositionsTest.upright(2.0f);
-        HumanoidArmature built = HumanoidArmatureFactory.create(
-                "test_giant",
-                giantPos.toDescriptor(new SkeletonKey("test:giant", "giant")),
-                canon
-        );
-        assertInstanceOf(RetargetingHumanoidArmature.class, built);
-        assertInstanceOf(RetargetingHumanoidArmature.class, built.deepCopy());
-        assertNull(SyncedArmatureValidator.validateArmature(built, canon));
-        assertEquals(0.0f, SyncedArmatureValidator.maxBindJointDelta(built, giantPos), 1.0E-4f);
-    }
-
-    @Test
-    void bindPoseIsExactAndSetPoseMatchesGetPoseAsTransformMatrix() {
-        HumanoidArmature canon = canonicalBiped();
+    void factoryAndDeepCopyMatchFullMatricesAcrossAllEntryPoints_C03() {
+        HumanoidArmature canon = canonicalBiped20();
         HumanoidJointPositions giantPos = HumanoidJointPositionsTest.upright(2.0f);
         HumanoidArmature giant = HumanoidArmatureFactory.create(
-                "test_giant",
-                giantPos.toDescriptor(new SkeletonKey("test:giant", "giant")),
+                "test_giant_20",
+                giantPos.toDescriptor(new SkeletonKey("test:giant20", "giant20")),
                 canon
         );
+        assertInstanceOf(RetargetingHumanoidArmature.class, giant);
+        assertNull(SyncedArmatureValidator.validateArmature(giant, canon));
+        assertEquals(0.0f, SyncedArmatureValidator.maxBindJointDelta(giant, giantPos), 1.0E-4f);
 
-        // Empty (bind) pose produces exact identity skin matrices.
+        HumanoidArmature cloned = (HumanoidArmature) giant.deepCopy();
+        assertInstanceOf(RetargetingHumanoidArmature.class, cloned);
+
+        // Bind pose exact identity skin matrices.
         OpenMatrix4f[] bindSkin = giant.getPoseAsTransformMatrix(new Pose(), true);
-        for (int i = 0; i < bindSkin.length; i++) {
-            assertEquals(1.0F, bindSkin[i].m00, EPS);
-            assertEquals(1.0F, bindSkin[i].m11, EPS);
-            assertEquals(1.0F, bindSkin[i].m22, EPS);
-            assertEquals(0.0F, bindSkin[i].m30, EPS);
-            assertEquals(0.0F, bindSkin[i].m31, EPS);
-            assertEquals(0.0F, bindSkin[i].m32, EPS);
+        OpenMatrix4f identity = new OpenMatrix4f();
+        for (int i = 0; i < 20; i++) {
+            assertMatrixEquals(identity, bindSkin[i], EPS, "bindSkin[" + i + "]");
         }
 
-        // Animated pose: root translates (0.3, 0.15, -0.25), torso shifts +0.05 Y locally.
+        // Animated pose touching Root, Torso, Chest, Head, arms, legs (and implicitly propagating to Knee/Elbow/Shoulder/Tool).
         Pose anim = new Pose();
-        anim.putJointData("Root", JointTransform.translation(new Vec3f(0.3F, 0.15F, -0.25F)));
-        anim.putJointData("Torso", JointTransform.translation(new Vec3f(0.0F, 0.05F, 0.0F)));
+        anim.putJointData("Root", JointTransform.translationRotation(new Vec3f(0.3F, 0.15F, -0.25F), new Quaternionf().rotateY(0.4F)));
+        anim.putJointData("Torso", JointTransform.translationRotation(new Vec3f(0.0F, 0.05F, 0.0F), new Quaternionf().rotateX(0.25F)));
+        anim.putJointData("Chest", JointTransform.rotation(new Quaternionf().rotateX(-0.18F)));
+        anim.putJointData("Arm_R", JointTransform.rotation(new Quaternionf().rotateZ(0.6F)));
+        anim.putJointData("Thigh_L", JointTransform.rotation(new Quaternionf().rotateX(-0.45F)));
 
         OpenMatrix4f[] models = giant.getPoseAsTransformMatrix(anim, false);
+        OpenMatrix4f[] skins = giant.getPoseAsTransformMatrix(anim, true);
         giant.setPose(anim);
-        OpenMatrix4f[] posed = giant.getPoseMatrices();
+        OpenMatrix4f[] clientPosed = giant.getPoseMatrices();
+        cloned.setPose(anim);
+        OpenMatrix4f[] clonedPosed = cloned.getPoseMatrices();
 
-        // Client setPose() and server/multipart getPoseAsTransformMatrix(pose, false) match exactly.
-        for (int i = 0; i < models.length; i++) {
-            assertEquals(models[i].m30, posed[i].m30, EPS);
-            assertEquals(models[i].m31, posed[i].m31, EPS);
-            assertEquals(models[i].m32, posed[i].m32, EPS);
+        for (int i = 0; i < 20; i++) {
+            assertMatrixEquals(models[i], clientPosed[i], EPS, "clientVsServer[" + BIPED_NAMES[i] + "]");
+            assertMatrixEquals(models[i], clonedPosed[i], EPS, "deepCopy[" + BIPED_NAMES[i] + "]");
+            OpenMatrix4f expectedSkin = OpenMatrix4f.mul(models[i], giant.searchJointById(i).getToOrigin(), null);
+            assertMatrixEquals(expectedSkin, skins[i], EPS, "skin[" + BIPED_NAMES[i] + "]");
+            Joint j = giant.searchJointById(i);
+            assertMatrixEquals(models[i], giant.getBoundTransformFor(anim, j), EPS, "bound[" + BIPED_NAMES[i] + "]");
+            assertMatrixEquals(models[i], giant.getBindedTransformFor(anim, j), EPS, "binded[" + BIPED_NAMES[i] + "]");
         }
 
-        // Root X/Z stay locked to bind; vertical Y delta (+0.15) is UNSCALED.
+        // Root X/Z locked; vertical Y delta (+0.15) unscaled.
         OpenMatrix4f[] bindModels = giant.getPoseAsTransformMatrix(new Pose(), false);
         assertEquals(bindModels[0].m30, models[0].m30, EPS);
         assertEquals(bindModels[0].m31 + 0.15F, models[0].m31, EPS);
         assertEquals(bindModels[0].m32, models[0].m32, EPS);
-
-        // Non-root child (Torso id=5) local delta (+0.05) IS proportionally scaled by 2.0 (+0.10).
-        assertEquals(bindModels[5].m31 + 0.15F + 0.10F, models[5].m31, EPS);
-
-        // getBoundTransformFor matches model array.
-        OpenMatrix4f torsoBound = giant.getBoundTransformFor(anim, giant.searchJointByName("Torso"));
-        assertEquals(models[5].m31, torsoBound.m31, EPS);
-
-        // Skin matrices match model * invBind.
-        OpenMatrix4f[] skins = giant.getPoseAsTransformMatrix(anim, true);
-        OpenMatrix4f check = OpenMatrix4f.mul(models[5], giant.searchJointByName("Torso").getToOrigin(), null);
-        assertEquals(check.m31, skins[5].m31, EPS);
     }
 
     @Test
-    void preservesPositiveLocalScaleOverrideAndRejectsReflectedPoseSafely() {
-        HumanoidArmature canon = canonicalBiped();
+    void hierarchicalScalePropagatesUniformNonUniformAndFrontResult_C01() {
+        HumanoidArmature canon = canonicalBiped20();
         HumanoidJointPositions pos = HumanoidJointPositionsTest.upright(1.5f);
         HumanoidArmature arm = HumanoidArmatureFactory.create(
-                "test_scale",
-                pos.toDescriptor(new SkeletonKey("test:scale", "scale")),
+                "test_scale_20",
+                pos.toDescriptor(new SkeletonKey("test:scale20", "scale20")),
                 canon
         );
-
-        // Baby head scale 1.25F survives polar extraction.
-        Pose babyPose = new Pose();
-        babyPose.putJointData("Head", JointTransform.scale(new Vec3f(1.25F, 1.25F, 1.25F)));
-        OpenMatrix4f[] models = arm.getPoseAsTransformMatrix(babyPose, false);
-        assertEquals(1.25F, models[7].m00, EPS);
-        assertEquals(1.25F, models[7].m11, EPS);
-        assertEquals(1.25F, models[7].m22, EPS);
-
-        // Reflected matrix fails closed to Bind Pose without throwing.
-        Pose bad = new Pose();
-        bad.putJointData("Root", JointTransform.scale(new Vec3f(-1.0F, 1.0F, 1.0F)));
-        OpenMatrix4f[] fallback = assertDoesNotThrow(() -> arm.getPoseAsTransformMatrix(bad, false));
         OpenMatrix4f[] bind = arm.getPoseAsTransformMatrix(new Pose(), false);
-        assertEquals(bind[0].m00, fallback[0].m00, EPS);
-        assertEquals(bind[0].m31, fallback[0].m31, EPS);
+
+        // 1. Uniform parent scale on Chest (2.0x) propagates to Head, Shoulder_R, Arm_R, Hand_R, Tool_R, Elbow_R.
+        Pose uniformParent = new Pose();
+        uniformParent.putJointData("Chest", JointTransform.scale(new Vec3f(2.0F, 2.0F, 2.0F)));
+        OpenMatrix4f[] um = arm.getPoseAsTransformMatrix(uniformParent, false);
+        int chest = 8, head = 9, armR = 11, handR = 12, toolR = 13, elbowR = 14;
+        assertEquals(2.0F, colLen(um[chest], 0), EPS);
+        assertEquals(2.0F, colLen(um[head], 1), EPS);
+        assertEquals(2.0F, colLen(um[toolR], 2), EPS);
+        assertEquals(2.0F, colLen(um[elbowR], 0), EPS);
+        // Child offset from Chest doubles cleanly (zero double-application!).
+        float baseHeadDy = bind[head].m31 - bind[chest].m31;
+        assertEquals(bind[chest].m31 + 2.0F * baseHeadDy, um[head].m31, EPS);
+        float baseArmDx = bind[armR].m30 - bind[chest].m30;
+        assertEquals(bind[chest].m30 + 2.0F * baseArmDx, um[armR].m30, EPS);
+        // Unrelated sibling (Leg_R) remains unscaled.
+        assertEquals(1.0F, colLen(um[2], 0), EPS);
+
+        // 2. Non-uniform scale (2.0, 0.5, 1.0) combined with rotation on Chest and Arm_R.
+        Pose nonUniform = new Pose();
+        JointTransform chestJt = JointTransform.rotation(new Quaternionf().rotateY((float) (Math.PI / 2.0)));
+        chestJt.frontResult(JointTransform.scale(new Vec3f(2.0F, 0.5F, 1.0F)), OpenMatrix4f::mul);
+        nonUniform.putJointData("Chest", chestJt);
+        nonUniform.putJointData("Arm_R", JointTransform.rotation(new Quaternionf().rotateX(0.5F)));
+        OpenMatrix4f[] nm = arm.getPoseAsTransformMatrix(nonUniform, false);
+        assertEquals(2.0F, colLen(nm[chest], 0), EPS);
+        assertEquals(0.5F, colLen(nm[chest], 1), EPS);
+        assertEquals(1.0F, colLen(nm[chest], 2), EPS);
+        // Vertical Head offset from Chest halves (0.5x).
+        assertEquals(bind[chest].m31 + 0.5F * baseHeadDy, nm[head].m31, EPS);
+        // Propagates non-uniform scale to handR & toolR (finite & scaled).
+        assertAllFinite(nm);
+        assertTrue(Math.abs(colLen(nm[handR], 0) - 1.0F) > 0.1F);
+
+        // 3. Exact production baby-head pattern: frontResult(JointTransform.scale(1.25F)) on Head.
+        Pose babyPose = new Pose();
+        babyPose.orElseEmpty("Head").frontResult(
+                JointTransform.scale(new Vec3f(1.25F, 1.25F, 1.25F)), OpenMatrix4f::mul);
+        // Put directly because orElseEmpty returns a non-stored empty instance if absent.
+        JointTransform headJt = JointTransform.empty();
+        headJt.frontResult(JointTransform.scale(new Vec3f(1.25F, 1.25F, 1.25F)), OpenMatrix4f::mul);
+        babyPose.putJointData("Head", headJt);
+        OpenMatrix4f[] bm = arm.getPoseAsTransformMatrix(babyPose, false);
+        assertEquals(1.25F, colLen(bm[head], 0), EPS);
+        assertEquals(1.25F, colLen(bm[head], 1), EPS);
+        assertEquals(1.25F, colLen(bm[head], 2), EPS);
+        assertEquals(1.0F, colLen(bm[chest], 0), EPS);
+    }
+
+    @Test
+    void abnormalPosesFailClosedWithoutScaleReapplicationAndRecoverNextPose_C02() {
+        HumanoidArmature canon = canonicalBiped20();
+        HumanoidJointPositions pos = HumanoidJointPositionsTest.upright(1.5f);
+        HumanoidArmature arm = HumanoidArmatureFactory.create(
+                "test_safety_20",
+                pos.toDescriptor(new SkeletonKey("test:safety20", "safety20")),
+                canon
+        );
+        OpenMatrix4f[] bind = arm.getPoseAsTransformMatrix(new Pose(), false);
+
+        // NaN translation + baby head front_result scale -> must NOT re-apply 1.25x on fallback!
+        Pose nanPose = new Pose();
+        nanPose.putJointData("Root", JointTransform.translation(new Vec3f(Float.NaN, 0.0F, 0.0F)));
+        JointTransform scaledHead = JointTransform.empty();
+        scaledHead.frontResult(JointTransform.scale(new Vec3f(1.25F, 1.25F, 1.25F)), OpenMatrix4f::mul);
+        nanPose.putJointData("Head", scaledHead);
+        OpenMatrix4f[] nanOut = assertDoesNotThrow(() -> arm.getPoseAsTransformMatrix(nanPose, false));
+        assertAllFinite(nanOut);
+        assertMatrixEquals(bind[9], nanOut[9], EPS, "nanFallbackHeadMustNotScale");
+
+        // Infinity translation -> Bind Pose.
+        Pose infPose = new Pose();
+        infPose.putJointData("Torso", JointTransform.translation(new Vec3f(0.0F, Float.POSITIVE_INFINITY, 0.0F)));
+        OpenMatrix4f[] infOut = assertDoesNotThrow(() -> arm.getPoseAsTransformMatrix(infPose, false));
+        assertAllFinite(infOut);
+        assertMatrixEquals(bind[7], infOut[7], EPS, "infFallbackTorso");
+
+        // Singular (zero scale) -> Bind Pose.
+        Pose zeroPose = new Pose();
+        zeroPose.putJointData("Chest", JointTransform.scale(new Vec3f(0.0F, 1.0F, 1.0F)));
+        OpenMatrix4f[] zeroOut = assertDoesNotThrow(() -> arm.getPoseAsTransformMatrix(zeroPose, false));
+        assertAllFinite(zeroOut);
+        assertMatrixEquals(bind[8], zeroOut[8], EPS, "singularFallbackChest");
+
+        // Reflected (-1 scale) -> Bind Pose.
+        Pose reflPose = new Pose();
+        reflPose.putJointData("Root", JointTransform.scale(new Vec3f(-1.0F, 1.0F, 1.0F)));
+        OpenMatrix4f[] reflOut = assertDoesNotThrow(() -> arm.getPoseAsTransformMatrix(reflPose, false));
+        assertAllFinite(reflOut);
+        assertMatrixEquals(bind[0], reflOut[0], EPS, "reflectedFallbackRoot");
+
+        // Abnormal pose with bindOrigin=true -> clean finite IDENTITY skin matrices.
+        OpenMatrix4f[] badSkin = assertDoesNotThrow(() -> arm.getPoseAsTransformMatrix(nanPose, true));
+        assertAllFinite(badSkin);
+        assertMatrixEquals(new OpenMatrix4f(), badSkin[0], EPS, "badSkinFallback");
+
+        // Recovery on the very next valid animated pose!
+        Pose valid = new Pose();
+        valid.putJointData("Root", JointTransform.translation(new Vec3f(0.0F, 0.2F, 0.0F)));
+        OpenMatrix4f[] recovered = arm.getPoseAsTransformMatrix(valid, false);
+        assertEquals(bind[0].m31 + 0.2F, recovered[0].m31, EPS);
     }
 }
