@@ -1,35 +1,35 @@
-# HANDOFF — FIX.1〜FIX.3 修正・両 loader 検証完了／独立再監査待ち（コード固定 `a2172f0`）
+# HANDOFF — FIX.4（案B）・FIX.5 実装完了／独立再監査待ち（コード固定 `b214da2`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `a2172f05b154456211213df43f3ea0d0291f3785`**）。
+- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `b214da24d9f45885f5192bc845e74b650ae01954`**）。
 - **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054`・code `0022078`）。
 - **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
-- **保全済み検証 JAR（`.efpi-local/manual-verify-a2172f0/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
-  - Forge 1.20.1: `938CBA4E45502D59064A7DD71CE6A770FAA5F09BA56A78ED24D419E3B134DA6C`
-  - NeoForge 1.21.1: `DC629C931A88AAE443D023F93E76FCD8D5ACBCB7525CDAE50B8980A86B7EBC78`
+- **プロトコル・永続化形式（変更なし）**: `rig-sync v4` / `REPORT_FORMAT_V3` / `schema: 4`。
+- **保全済み検証 JAR（`.efpi-local/manual-verify-b214da2/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
+  - Forge 1.20.1: `466602FF5E2BB95AB7F191034DF3854C8002E8FED5A1A6C447C31B8B92317109`
+  - NeoForge 1.21.1: `33BE0DFBAAF8C849DEF1F574A614EE9BB31EDCA35A8CC858101985C3B63335B7`
   - 配置済み検証環境（SHA-256 一致確認済み）: `.efpi-local/dedserver-multipart/mods/`、`.efpi-local/neoforge-verify-mods/`、`.efpi-local/neoforge-smoke-server/server/mods/`。
-  - 障害証拠保全: `.efpi-local/manual-verify-106dc43/incident-logs/`（`server-latest.log`・`client-latest.log`・`renderer-discovery.json`・`forge-diagnostics.tsv`）。
-  - 旧保全 JAR（`434fb7d`〜`106dc43`）は未変更維持。
-- **今回修正（`a2172f0` — 15ファイル・Forge/NeoForge 対称・`NetworkProtocol`: `"mod 3.4.1 (rig-sync v4)"`）**:
-  - **FIX.1 — EntityType 単位の骨格検証・部分受理**（`RendererDiscoveryReportProcessor`）:
-    - 形式・上限・認証・`null`・`extended` 外（orphan）等のプロトコル不正は従来どおり報告全体拒否。
-    - 個別 EntityType の寸法・構造・Armature 再構築検証失敗は `rejectedSkeletons` に記録し `validExtended` から除外（`validInspected` に残し再探索・複数 OP 競合・旧骨格破棄を fail-closed 化）。他の正常な EntityType の受理・登録・同期を継続。
-  - **FIX.2 — 汎用 Renderer スケール計測の反映**（閾値緩和・Mob 固有例外なし）:
-    - 原因: `Coral_Golem_Renderer.scale(...)` が `PoseStack.scale(1.75f, 1.75f, 1.75f)` を適用する一方、Server 側 `validateForEntity` が**未スケーリング**ピボット高 `0.99332047` を世界 Hitbox 高 `2.7` と直接比較していた（`0.3679 < 0.45`）。スケール反映後は `1.7383 / 2.7 = 0.6438`。Cataclysm 内の他非 1.0 倍率 Renderer（`Aptrgangr` `1.35`・`Coralssus` `1.35`・`Scylla` `1.15`・`Cindaria` `0.8` 等）も同一構造。
-    - 修正: `HumanoidJointPositions` に `(renderScaleX, renderScaleY, renderScaleZ)` を保持（`MIN_RENDER_SCALE=0.1F`〜`MAX_RENDER_SCALE=10.0F`、`canonicalHash()` は未スケーリング 51 float のまま維持、`equals`/`matches` はスケール差も検出）。`REPORT_FORMAT_V3`（`216 bytes/entry`、V2 も読込互換）・`RendererDiscoveryStore` `schema: 4`（`{"coords":[51],"scale":[3]}`）。Forge/NeoForge 双方で探索報告返信時に `LivingEntityRendererScaleInvoker` / `NeoForgeLivingRendererScaleInvoker` で実倍率を計測（未追加一時 Entity は `finally` で `discard()`）。比率閾値（`0.45`〜`1.60` 等）は一切緩和せず。
-  - **FIX.3 — 初期登録待ちと所有権喪失の分離**（`MultipartRuntimeController` / 両 Bridge）:
-    - `everAdmitted` と `isAwaitingInitialRegistration(key, ownerMissing, hasLiveEfpiPatch, alreadyApprovedByDiscovery)` を追加。
-    - Dedicated Server で初回探索報告前・未装着・未承認・`owner=MISSING`・非隔離の個体は **`HOLD_AWAITING_INITIAL_REGISTRATION`** として Posture・追従・オーバーライド無効（`EntityFollowGate` も未許可/失効）を維持し、`QUARANTINED` へ昇格させず、承認確立後に通常安定化・装着経路へ復帰。`FOREIGN`・`UNKNOWN`・既承認/既装着後の喪失・異常隔離は無条件解除せず維持し、`failedAttach` による再試行制限も維持。
-- **自動検証結果（`a2172f0`）**:
-  - **Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**595/595 passed**、`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar` 含む）。
-  - **NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**562/562 passed**）。
-  - **追加テスト**:
-    - `RendererDiscoverySkeletonSyncTest`: 混在報告での部分受理・`rejectedSkeletons`・再探索/OP 競合での旧骨格破棄・OP 取消での復帰・orphan 全体拒否・V3 スケール送受信・`schema: 4` 永続化・`schema: 2/3` 破棄。
-    - `HumanoidJointPositionsTest`: Coral Golem 実比率（未スケール拒否 / `1.75x` 受理）・範囲外/改ざんスケール拒否・スケール不一致検出。
-    - `MultipartRuntimeControllerTest`: `separatesAwaitingInitialRegistrationFromOwnershipLoss`。
-  - **Forge 1.20.1 Dedicated Server 実起動**（`dedserver-multipart`, `-Defpi.enableMultipartProductionCandidate=true`）: **`EXIT=0`**・`Done (6.525s)!`・`schema 3` 破棄確認・保存済み `Netherite Monstrosity` **2 個体**とも起動 4 秒超（80 tick 超）で **`HOLD_AWAITING_INITIAL_REGISTRATION` を維持・`QUARANTINED` 未発生**（ログ: `.efpi-local/manual-verify-a2172f0/forge-boot.log`）。
-  - **NeoForge 1.21.1 Dedicated Server 実起動**（`neoforge-smoke-server`, `-Defpi.enableMultipartProductionCandidate=true`）: **`EXIT=0`**・`Done (1.008s)!`・`schema 3` 破棄確認・`EFPI registered 2 NeoForge automatic compatibility target(s)`・エラーなし（ログ: `.efpi-local/manual-verify-a2172f0/neoforge-boot.log`）。
+  - 前回実機検証ログ保全: `.efpi-local/manual-verify-a2172f0/manual-logs/`（24 体受理・契約署名完全一致・`EntityFollowGate` 動作実証済み・`cataclysm:ignis` 保留と擬似 2 failures を特定）。
+  - 旧保全 JAR（`434fb7d`〜`a2172f0`）は未変更維持。
+- **今回実装（`b214da2` — 9ファイル・Forge/NeoForge 対称）**:
+  - **FIX.4（案B）— 骨格寸法検証の基準修正**（`HumanoidJointPositions`）:
+    - モデル原点からの**最大ピボット高** `scaledTopY (= maxY * sy)` を `MIN_ENTITY_HEIGHT_RATIO (0.45) ~ MAX_ENTITY_HEIGHT_RATIO (1.60)` と比較、**頭部ピボット高** `scaledHeadY` を `MIN_HEAD_HEIGHT_RATIO (0.40) ~ MAX_HEAD_HEIGHT_RATIO (1.60)` と比較。
+    - 垂直スパンの絶対値範囲（`0.2 ~ 20.0`）に加え、対 Entity 比（`MIN_SPAN_TO_ENTITY_RATIO = 0.30 ~ 1.60`）を維持。
+    - 下端 `scaledMinY` の上限を `0.75 * entH` → **`Math.max(0.50, 0.50 * entH)`** へ引き締め（異常上方移動・圧縮の偽造耐性強化）。
+    - Renderer スケール、有限値、座標範囲、トポロジー、水平スパン、Multipart 実 Part 位置/移動/契約署名/`EntityFollowGate` の安全条件は一切緩和せず。`Ignis` 固有例外なし。
+    - **既知の幾何学的限界（案B）**: メッシュ境界を持たないため、正当な浮遊/スカート型（`Ignis`）と「高さを揃えて意図的に持ち上げた同規模骨格」はピボット座標のみでは区別不能（認証済み OP2 境界内。必要時は `BIND` で案Aを再評価）。
+  - **FIX.5 — 初回 Patch 更新の擬似失敗解消**（`MultipartParentObserver` / `MultipartRuntimeController` / 両 Bridge / 両 `*ExistingPatchRefresh`）:
+    - 副作用なしの `lastDecision(key)` と `isTransientHoldStabilizing(entity)` を追加。
+    - `install` / `refreshMob` で `AttributeMap` 変更前に候補 Patch を取得し、構造的 Multipart・`OWNED`・非隔離・非所有権喪失・`HOLD_STABILIZING` の場合は `InstallResult.DEFERRED` を返却（失敗計上・例外・`WARN` スタックトレースなし、装着成功とも計上しない）。
+    - 同一 tick 内での再評価で安定化カウンタが進まないことを単体テストで確認済み。
+    - 実際の装着失敗・外部所有・隔離・`REJECT_*` は従来どおり厳格拒否／失敗計上。
+- **自動検証結果（`b214da2`）**:
+  - **Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**597/597 passed**・`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar` 含む）。
+  - **NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**564/564 passed**）。
+  - **追加回帰テスト**:
+    - `HumanoidJointPositionsTest.acceptsLeglessFloatingProportionsWhileRejectingShiftedCompressedOrInvertedSkeletons`（浮遊人型通過・極端圧縮・異常上方/下方移動・巨大化・小型地上骨格・反転の拒否）。
+    - `MultipartRuntimeControllerTest.repeatedSameTickObserveDoesNotAdvanceStabilityAndTracksHoldDecision`（同一 tick 2 回観測で `stable=1` 維持・翌 tick で `stable=2` 許可）。
 - **未確認・保留事項**:
-  - **独立再監査完了後に Forge 手動検証を再開**（Client 側も `a2172f0` JAR へ差し替え必須・サーバーは停止済み）。
-  - 実 Client 接続で `cataclysm:coral_golem` を含む実スキャン報告の `REPORT_FORMAT_V3` 受理・`cataclysm:netherite_monstrosity` の既存/新規個体 Patch 装着・Part 追従・Posture・処刑・死亡・再接続・Chunk 再読込・取消/復帰を確認すること。
+  - **独立再監査完了まで手動再検証は保留**（再検証時は Client 側も `b214da2` JAR へ差し替え必要）。
+  - 手動再検証での重点確認: `cataclysm:ignis` を含む全 `25` 体の正常登録、`Netherite Monstrosity` の既存正常動作維持、初回登録時の擬似 `2 patch failures` 解消（`deferred` 扱い）、**死亡時の状態解放**、**承認取消・再承認時の停止と復帰**（前回ログ未確認 2 項目）。
   - NeoForge 手動検証・複数クライアント（2 アカウント同時接続）は未実施。
-- **承認境界**: **独立再監査後の手動検証再開・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
+- **承認境界**: **手動再検証（独立再監査後）・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
