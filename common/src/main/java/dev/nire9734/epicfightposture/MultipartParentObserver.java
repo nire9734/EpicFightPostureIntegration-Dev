@@ -116,6 +116,13 @@ public final class MultipartParentObserver {
         return entry == null ? 0 : entry.consecutiveStableTicks();
     }
 
+    /** Zero-side-effect query returning the latest observed decision for this entity. */
+    public MultipartParentPolicy.EligibilityDecision lastDecision(
+            boolean clientSide, int levelGeneration, String levelKey, UUID parentUuid) {
+        Entry entry = entries.get(new TrackKey(clientSide, levelGeneration, levelKey, parentUuid));
+        return entry == null ? null : entry.lastDecision();
+    }
+
     public void invalidate(boolean clientSide, int levelGeneration, String levelKey, UUID parentUuid) {
         if (levelKey == null || parentUuid == null) return;
         entries.remove(new TrackKey(clientSide, levelGeneration, levelKey, parentUuid));

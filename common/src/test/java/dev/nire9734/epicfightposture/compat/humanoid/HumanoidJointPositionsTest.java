@@ -140,4 +140,51 @@ class HumanoidJointPositionsTest {
         // Spoofed scale inflating player height beyond hitbox ratio must still be rejected.
         assertNotNull(upright(1.0f).withRenderScale(3.0f, 3.0f, 3.0f).validateForEntity(0.6f, 1.8f));
     }
+
+    @Test
+    void acceptsLeglessFloatingProportionsWhileRejectingShiftedCompressedOrInvertedSkeletons() {
+        // Real legless/floating humanoid proportions (Ignis-like): pivot span 1.3738556,
+        // top/head pivot ~2.62 (model origin at feet), entity hitbox 2.25 x 3.5, scale 1.0.
+        float span = 1.3738556f;
+        float lift = 1.25f;
+        float[] floatingCoords = upright(span / 1.43f).toFloatArray();
+        for (int i = 0; i < HumanoidJointPositions.JOINT_COUNT; i++) {
+            floatingCoords[i * 3 + 1] += lift;
+        }
+        HumanoidJointPositions floating = new HumanoidJointPositions(floatingCoords);
+        assertEquals(span, floating.bounds().height(), 1e-4f);
+        assertNull(floating.validateForEntity(2.25f, 3.5f));
+
+        // Extreme compression (e.g. 0.45m tall pancake lifted into 3.5m hitbox) -> REJECTED!
+        float[] compressed = upright(0.45f / 1.43f).toFloatArray();
+        for (int i = 0; i < HumanoidJointPositions.JOINT_COUNT; i++) {
+            compressed[i * 3 + 1] += 2.0f;
+        }
+        assertNotNull(new HumanoidJointPositions(compressed).validateForEntity(2.25f, 3.5f));
+
+        // Abnormal upward translation (minY > 0.50 * entityHeight) -> REJECTED!
+        float[] shiftedUp = upright(1.40f / 1.43f).toFloatArray();
+        for (int i = 0; i < HumanoidJointPositions.JOINT_COUNT; i++) {
+            shiftedUp[i * 3 + 1] += 1.90f;
+        }
+        assertNotNull(new HumanoidJointPositions(shiftedUp).validateForEntity(2.25f, 3.5f));
+
+        // Abnormal downward translation (minY < -max(1.0, 0.5 * entityHeight)) -> REJECTED!
+        float[] shiftedDown = upright(1.40f / 1.43f).toFloatArray();
+        for (int i = 0; i < HumanoidJointPositions.JOINT_COUNT; i++) {
+            shiftedDown[i * 3 + 1] -= 2.10f;
+        }
+        assertNotNull(new HumanoidJointPositions(shiftedDown).validateForEntity(2.25f, 3.5f));
+
+        // Giant bloat beyond 1.60 * entityHeight -> REJECTED!
+        assertNotNull(upright(4.2f).validateForEntity(2.25f, 3.5f));
+
+        // Tiny ground skeleton for tall boss (head/top < 0.45 * entityHeight) -> REJECTED!
+        assertNotNull(upright(1.0f).validateForEntity(2.25f, 3.5f));
+
+        // Inverted torso/head -> REJECTED!
+        float[] inverted = floating.toFloatArray();
+        put(inverted, HumanoidJoint.HEAD, 0.0f, 1.0f, 0.0f);
+        assertNotNull(new HumanoidJointPositions(inverted).validateForEntity(2.25f, 3.5f));
+    }
 }

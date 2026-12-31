@@ -204,6 +204,24 @@ public final class ForgeMultipartParentBridge {
         return CONTROLLER.isOwnerUnavailable(keyOf(entity));
     }
 
+    /**
+     * Zero-side-effect check distinguishing transient {@code HOLD_STABILIZING}
+     * from genuine attach failures, quarantine, or external ownership (FIX.5).
+     */
+    public static boolean isTransientHoldStabilizing(LivingEntity entity) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || entity == null || entity.level() == null) {
+            return false;
+        }
+        if (!VanillaHumanoidCompat.isStructuralMultipart(entity.getClass())) {
+            return false;
+        }
+        MultipartRuntimeController.TrackKey key = keyOf(entity);
+        return !CONTROLLER.isQuarantined(key)
+                && !CONTROLLER.isOwnerUnavailable(key)
+                && EpicFightPatchOwnership.state(entity.getType()) == EpicFightPatchOwnership.State.OWNED
+                && CONTROLLER.lastDecision(key) == MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING;
+    }
+
     public static boolean evaluateDiagnostic(LivingEntity parent, boolean externallyOwned) {
         if (!MultipartParentPolicy.isAnyAdmissionEnabled() || parent == null) {
             return false;

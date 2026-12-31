@@ -133,6 +133,7 @@ final class ForgeExistingPatchRefresh {
             if (type != null) targets.add(type);
         }
         int updated = 0;
+        int deferred = 0;
         int failed = 0;
         int loadedMobs = 0;
         int compatibleMobs = 0;
@@ -161,8 +162,13 @@ final class ForgeExistingPatchRefresh {
                 }
                 if (existing != null) replaceableFallbacks++;
                 try {
-                    if (install(mob, level, existing)) {
+                    InstallResult result = install(mob, level, existing);
+                    if (result == InstallResult.UPDATED) {
                         updated++;
+                    } else if (result == InstallResult.DEFERRED) {
+                        deferred++;
+                        LOGGER.info("EFPI deferred live patch refresh for {} ({}) while HOLD_STABILIZING; will attach after stabilization",
+                                mob.getType(), mob.getUUID());
                     }
                 } catch (ReflectiveOperationException | RuntimeException exception) {
                     failed++;
@@ -172,8 +178,8 @@ final class ForgeExistingPatchRefresh {
             }
         }
         LOGGER.info("EFPI Forge live patch refresh: {} loaded mobs, {} compatibility-enabled, "
-                        + "{} EFPI-owned, {} replaceable fallback patches, {} retained patches, {} updated, {} failed",
-                loadedMobs, compatibleMobs, ownedMobs, replaceableFallbacks, alreadyPatched, updated, failed);
+                        + "{} EFPI-owned, {} replaceable fallback patches, {} retained patches, {} updated, {} deferred, {} failed",
+                loadedMobs, compatibleMobs, ownedMobs, replaceableFallbacks, alreadyPatched, updated, deferred, failed);
         return new RendererDiscoveryRuntime.LiveRefresh(updated, failed);
     }
 
@@ -190,7 +196,7 @@ final class ForgeExistingPatchRefresh {
         EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
         if (existing != null && existing.getClass() != GlobalMobPatch.class) return false;
         try {
-            return install(mob, level, existing);
+            return install(mob, level, existing) == InstallResult.UPDATED;
         } catch (ReflectiveOperationException | RuntimeException exception) {
             LOGGER.warn("EFPI could not attach a live Epic Fight patch to {} ({}) side={}",
                     mob.getType(), mob.getUUID(), level.isClientSide() ? "CLIENT" : "SERVER", exception);
@@ -198,9 +204,23 @@ final class ForgeExistingPatchRefresh {
         }
     }
 
+    private enum InstallResult { UPDATED, DEFERRED }
+
     @SuppressWarnings("unchecked")
-    private static boolean install(Mob mob, Level level, EntityPatch<?> previousPatch)
+    private static InstallResult install(Mob mob, Level level, EntityPatch<?> previousPatch)
             throws ReflectiveOperationException {
+        // Resolve the candidate patch BEFORE mutating AttributeMap so transient
+        // HOLD_STABILIZING leaves zero attribute or dispatcher side effects (FIX.5).
+        EntityPatchProvider provider = new EntityPatchProvider(mob);
+        EntityPatch<?> candidate = provider.get();
+        if (!(candidate instanceof LightweightHumanoidPatch)
+                && !(candidate instanceof LightweightSpiderPatch)) {
+            if (candidate == null && ForgeMultipartParentBridge.isTransientHoldStabilizing(mob)) {
+                return InstallResult.DEFERRED;
+            }
+            // A changed provider registry must not cause a foreign patch to be inserted.
+            throw new IllegalStateException("EFPI registry no longer produces its lightweight patch");
+        }
         // Ensure Epic Fight's official attribute-supplier wrapper is installed so
         // LivingEntityPatch.onJoinWorld/combat hooks see all EF default attributes
         // without overriding any existing attribute value.
@@ -212,13 +232,6 @@ final class ForgeExistingPatchRefresh {
         ICapabilityProvider[] previousProviders = null;
         boolean dispatcherModified = false;
         try {
-            EntityPatchProvider provider = new EntityPatchProvider(mob);
-            EntityPatch<?> candidate = provider.get();
-            if (!(candidate instanceof LightweightHumanoidPatch)
-                    && !(candidate instanceof LightweightSpiderPatch)) {
-                // A changed provider registry must not cause a foreign patch to be inserted.
-                throw new IllegalStateException("EFPI registry no longer produces its lightweight patch");
-            }
             LivingEntityPatch<net.minecraft.world.entity.LivingEntity> patch =
                     (LivingEntityPatch<net.minecraft.world.entity.LivingEntity>) candidate;
             // Epic Fight's construction event calls this before adding the provider.
@@ -269,7 +282,7 @@ final class ForgeExistingPatchRefresh {
             if (!patch.isInitialized()) {
                 throw new IllegalStateException("New Epic Fight patch did not initialize");
             }
-            return true;
+            return InstallResult.UPDATED;
         } catch (ReflectiveOperationException | RuntimeException | Error failure) {
             // M-07R rollback: restore capability dispatcher AND AttributeMap
             // (supplier, WEIGHT instance/base value, and dirtyAttributes entry)

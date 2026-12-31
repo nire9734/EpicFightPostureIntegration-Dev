@@ -196,6 +196,24 @@ public final class NeoForgeMultipartParentBridge {
         return CONTROLLER.isQuarantined(keyOf(entity));
     }
 
+    /**
+     * Zero-side-effect check distinguishing transient {@code HOLD_STABILIZING}
+     * from genuine attach failures, quarantine, or external ownership (FIX.5).
+     */
+    public static boolean isTransientHoldStabilizing(LivingEntity entity) {
+        if (!MultipartParentPolicy.isAnyAdmissionEnabled() || entity == null || entity.level() == null) {
+            return false;
+        }
+        if (!NeoForgeAutoCompatibility.isStructuralMultipart(entity.getClass())) {
+            return false;
+        }
+        MultipartRuntimeController.TrackKey key = keyOf(entity);
+        return !CONTROLLER.isQuarantined(key)
+                && !CONTROLLER.isOwnerUnavailable(key)
+                && NeoForgeAutoCompatibility.isOwnedByEfpi(entity.getType())
+                && CONTROLLER.lastDecision(key) == MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING;
+    }
+
     /** M-19: quarantine an entity when patch rollback itself could not complete cleanly. */
     static void quarantineFailedRefresh(Mob mob) {
         if (mob == null || mob.level() == null) return;

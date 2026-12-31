@@ -245,6 +245,7 @@ public final class NeoForgeExistingPatchRefresh {
             return new RendererDiscoveryRuntime.LiveRefresh(0, 0);
         }
         int updated = 0;
+        int deferred = 0;
         int failed = 0;
         Set<EntityType<?>> targets = new HashSet<>();
         for (ResourceLocation id : affectedTypes) {
@@ -260,8 +261,13 @@ public final class NeoForgeExistingPatchRefresh {
                     continue;
                 }
                 try {
-                    if (refreshMob(mob, level, attachment)) {
+                    InstallResult result = refreshMob(mob, level, attachment);
+                    if (result == InstallResult.UPDATED) {
                         updated++;
+                    } else if (result == InstallResult.DEFERRED) {
+                        deferred++;
+                        LOGGER.info("EFPI NeoForge deferred live patch refresh for {} ({}) while HOLD_STABILIZING; will attach after stabilization",
+                                mob.getType(), mob.getUUID());
                     }
                 } catch (RuntimeException exception) {
                     failed++;
@@ -270,8 +276,9 @@ public final class NeoForgeExistingPatchRefresh {
                 }
             }
         }
-        if (updated > 0 || failed > 0) {
-            LOGGER.info("EFPI NeoForge live patch refresh: {} existing mobs updated, {} failed", updated, failed);
+        if (updated > 0 || deferred > 0 || failed > 0) {
+            LOGGER.info("EFPI NeoForge live patch refresh: {} existing mobs updated, {} deferred, {} failed",
+                    updated, deferred, failed);
         }
         return new RendererDiscoveryRuntime.LiveRefresh(updated, failed);
     }
@@ -285,7 +292,7 @@ public final class NeoForgeExistingPatchRefresh {
         }
         try {
             AttachmentType<AttachmentEntityPatchProvider> attachment = EpicFightAttachmentTypes.ENTITY_PATCH.get();
-            return refreshMob(mob, level, attachment);
+            return refreshMob(mob, level, attachment) == InstallResult.UPDATED;
         } catch (RuntimeException exception) {
             LOGGER.warn("EFPI could not attach live NeoForge patch to {} ({}) side={}",
                     mob.getType(), mob.getUUID(), level.isClientSide() ? "CLIENT" : "SERVER", exception);
@@ -293,21 +300,23 @@ public final class NeoForgeExistingPatchRefresh {
         }
     }
 
-    private static boolean refreshMob(Mob mob, Level level,
-                                      AttachmentType<AttachmentEntityPatchProvider> attachment) {
+    private enum InstallResult { UPDATED, DEFERRED, SKIPPED }
+
+    private static InstallResult refreshMob(Mob mob, Level level,
+                                            AttachmentType<AttachmentEntityPatchProvider> attachment) {
         AttachmentEntityPatchProvider previous = mob.getData(attachment);
         EntityPatch<?> current = previous.getCapability();
         if (current != null && current.getClass() != GlobalMobPatch.class) {
             // Only finish an EFPI-owned patch that already exists but was never initialized.
-            if (!isOurPatch(current)) return false;
+            if (!isOurPatch(current)) return InstallResult.SKIPPED;
             NeoForgeOwnedPatch owned = (NeoForgeOwnedPatch) current;
             if (owned.initialization().failed()) throw new IllegalStateException("Existing EFPI patch previously failed initialization; unsafe to retry");
-            if (owned.initialization().ready() && !current.uninitialized()) return false;
+            if (owned.initialization().ready() && !current.uninitialized()) return InstallResult.SKIPPED;
             // M-18/M-19R1: capture/ensure WEIGHT and quarantine if restore is incomplete.
             AttributeSnapshot retrySnapshot = captureAndEnsureWeight(mob.getAttributes(), EpicFightAttributes.WEIGHT);
             try {
                 initialize(current, mob, level);
-                return true;
+                return InstallResult.UPDATED;
             } catch (RuntimeException | Error exception) {
                 if (retrySnapshot != null && !retrySnapshot.restore()) {
                     NeoForgeMultipartParentBridge.quarantineFailedRefresh(mob);
@@ -320,6 +329,9 @@ public final class NeoForgeExistingPatchRefresh {
         AttachmentEntityPatchProvider fresh = new AttachmentEntityPatchProvider(mob);
         EntityPatch<?> patch = fresh.getCapability();
         if (!isOurPatch(patch)) {
+            if (patch == null && NeoForgeMultipartParentBridge.isTransientHoldStabilizing(mob)) {
+                return InstallResult.DEFERRED;
+            }
             throw new IllegalStateException("EFPI registry no longer produces its lightweight patch");
         }
         if (!NeoForgeAutoCompatibility.isOwnedByEfpi(mob.getType()) || mob.getData(attachment) != previous)
@@ -328,7 +340,7 @@ public final class NeoForgeExistingPatchRefresh {
         try {
             mob.setData(attachment, fresh);
             initialize(patch, mob, level);
-            return true;
+            return InstallResult.UPDATED;
         } catch (RuntimeException | Error exception) {
             // M-19R1/M-19R2: always verify actual attachment state even if setData threw midway,
             // check AttributeSnapshot.restore() return value, and quarantine on any incomplete restore.

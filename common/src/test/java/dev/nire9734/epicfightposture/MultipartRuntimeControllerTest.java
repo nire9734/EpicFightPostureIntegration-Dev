@@ -377,4 +377,35 @@ class MultipartRuntimeControllerTest {
         assertFalse(ctrl.isQuarantined(key));
         assertTrue(ctrl.isAwaitingInitialRegistration(key, true, false, false));
     }
+
+    @Test
+    void repeatedSameTickObserveDoesNotAdvanceStabilityAndTracksHoldDecision() {
+        var ctrl = new MultipartRuntimeController();
+        Object level = new Object();
+        var key = ctrl.keyOf(false, level, "minecraft:overworld", UUID.randomUUID());
+        var parts = List.of(new MultipartParentPolicy.PartObservation(
+                10, 1, true, -0.5, 0.0, -0.5, 0.5, 1.0, 0.5));
+        var snap10 = new MultipartParentPolicy.GenerationSnapshot(
+                10L, MultipartRuntimeController.observerGen(key), 1, true, true, false, 0.0, 0.0, 0.0, 0, parts);
+
+        // First observation on tick 10 -> HOLD_STABILIZING, stable=1.
+        assertEquals(MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING,
+                ctrl.observe(MultipartParentPolicy.AdmissionMode.PRODUCTION, key, snap10, false, true, false));
+        assertEquals(1, ctrl.consecutiveStableTicks(key));
+        assertEquals(MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING, ctrl.lastDecision(key));
+
+        // Second observation on the SAME tick 10 -> MUST remain HOLD_STABILIZING, stable=1!
+        assertEquals(MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING,
+                ctrl.observe(MultipartParentPolicy.AdmissionMode.PRODUCTION, key, snap10, false, true, false));
+        assertEquals(1, ctrl.consecutiveStableTicks(key));
+        assertEquals(MultipartParentPolicy.EligibilityDecision.HOLD_STABILIZING, ctrl.lastDecision(key));
+
+        // Next consecutive tick 11 -> advances to stable=2 and allows!
+        var snap11 = new MultipartParentPolicy.GenerationSnapshot(
+                11L, MultipartRuntimeController.observerGen(key), 1, true, true, false, 0.0, 0.0, 0.0, 0, parts);
+        assertEquals(MultipartParentPolicy.EligibilityDecision.ALLOWED_PRODUCTION,
+                ctrl.observe(MultipartParentPolicy.AdmissionMode.PRODUCTION, key, snap11, false, true, false));
+        assertEquals(2, ctrl.consecutiveStableTicks(key));
+        assertEquals(MultipartParentPolicy.EligibilityDecision.ALLOWED_PRODUCTION, ctrl.lastDecision(key));
+    }
 }

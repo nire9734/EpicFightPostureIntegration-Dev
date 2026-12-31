@@ -53,8 +53,10 @@ public final class HumanoidJointPositions {
     /** Bounds comparing the world-scaled synced joint skeleton to the server's EntityType hitbox. */
     public static final float MIN_ENTITY_HEIGHT_RATIO = 0.45F;
     public static final float MAX_ENTITY_HEIGHT_RATIO = 1.60F;
+    public static final float MIN_SPAN_TO_ENTITY_RATIO = 0.30F;
     public static final float MIN_HEAD_HEIGHT_RATIO = 0.40F;
     public static final float MAX_HEAD_HEIGHT_RATIO = 1.60F;
+    public static final float MAX_MIN_Y_TO_ENTITY_RATIO = 0.50F;
     public static final float MAX_HORIZONTAL_TO_SIZE_RATIO = 3.0F;
 
     private final float[] coords;
@@ -202,11 +204,27 @@ public final class HumanoidJointPositions {
         BodyBounds bounds = bounds();
         float rawHeight = bounds.height();
         float scaledHeight = rawHeight * renderScaleY;
-        float heightRatio = scaledHeight / entityHeight;
-        if (heightRatio < MIN_ENTITY_HEIGHT_RATIO || heightRatio > MAX_ENTITY_HEIGHT_RATIO) {
+        if (scaledHeight < MIN_HEIGHT || scaledHeight > MAX_HEIGHT) {
+            return "scaled skeleton height " + scaledHeight + " (raw=" + rawHeight
+                    + ", scaleY=" + renderScaleY + ") out of bounds";
+        }
+        // FIX.4 (Plan B): Compare model-origin maximum pivot height and head pivot height
+        // to the hitbox height so legless/floating humanoids (whose ankle pivots do not sit
+        // at y=0) are not falsely rejected, while keeping strict span, upper/lower offset,
+        // and horizontal sanity bounds.
+        float rawTopY = bounds.max().y();
+        float scaledTopY = rawTopY * renderScaleY;
+        float topRatio = scaledTopY / entityHeight;
+        if (topRatio < MIN_ENTITY_HEIGHT_RATIO || topRatio > MAX_ENTITY_HEIGHT_RATIO) {
+            return "skeleton top pivot y=" + rawTopY + " (scaleY=" + renderScaleY
+                    + ", scaled=" + scaledTopY + ") inconsistent with entity height " + entityHeight
+                    + " (ratio=" + topRatio + ")";
+        }
+        float spanRatio = scaledHeight / entityHeight;
+        if (spanRatio < MIN_SPAN_TO_ENTITY_RATIO || spanRatio > MAX_ENTITY_HEIGHT_RATIO) {
             return "skeleton height " + rawHeight + " (scaleY=" + renderScaleY
                     + ", scaled=" + scaledHeight + ") inconsistent with entity height " + entityHeight
-                    + " (ratio=" + heightRatio + ")";
+                    + " (spanRatio=" + spanRatio + ")";
         }
         float rawHeadY = position(HumanoidJoint.HEAD).y();
         float scaledHeadY = rawHeadY * renderScaleY;
@@ -218,7 +236,7 @@ public final class HumanoidJointPositions {
         }
         float scaledMinY = bounds.min().y() * renderScaleY;
         float minAllowedY = -Math.max(1.0F, entityHeight * 0.5F);
-        float maxAllowedMinY = Math.max(0.75F, entityHeight * 0.75F);
+        float maxAllowedMinY = Math.max(0.50F, entityHeight * MAX_MIN_Y_TO_ENTITY_RATIO);
         if (scaledMinY < minAllowedY || scaledMinY > maxAllowedMinY) {
             return "skeleton minY " + bounds.min().y() + " (scaleY=" + renderScaleY
                     + ", scaled=" + scaledMinY + ") inconsistent with entity height " + entityHeight;

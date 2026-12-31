@@ -267,6 +267,12 @@ public final class MultipartRuntimeController {
         return observer.consecutiveStableTicks(key.clientSide(), observerGen(key), key.levelKey(), key.parentUuid());
     }
 
+    /** Zero-side-effect query returning the latest observed eligibility decision. */
+    public MultipartParentPolicy.EligibilityDecision lastDecision(TrackKey key) {
+        if (key == null) return null;
+        return observer.lastDecision(key.clientSide(), observerGen(key), key.levelKey(), key.parentUuid());
+    }
+
     public Set<Map.Entry<TrackKey, WeakReference<Object>>> followEntries() {
         return followEntities.entrySet();
     }
