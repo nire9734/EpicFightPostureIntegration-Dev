@@ -56,6 +56,8 @@ public final class HumanoidSkinWeightResolver {
     private final boolean explicitLeftElbow;
     private final boolean explicitRightKnee;
     private final boolean explicitLeftKnee;
+    private final boolean horizontalNonLegRight;
+    private final boolean horizontalNonLegLeft;
 
     public HumanoidSkinWeightResolver(
             SourceRigSnapshot snapshot,
@@ -82,6 +84,21 @@ public final class HumanoidSkinWeightResolver {
         this.explicitLeftElbow = hasDirectSource(analysis, HumanoidJoint.ELBOW_LEFT);
         this.explicitRightKnee = hasDirectSource(analysis, HumanoidJoint.KNEE_RIGHT);
         this.explicitLeftKnee = hasDirectSource(analysis, HumanoidJoint.KNEE_LEFT);
+
+        // Production BIND: detect predominantly horizontal non-leg branches (e.g. hip/waist
+        // armor plates on floating humanoids) and reroute them to TORSO while keeping splayed
+        // load-bearing legs untouched.
+        float torsoSpan = Math.max(0.1F, Math.abs(
+                descriptor.bindModelPosition(HumanoidJoint.CHEST).y()
+                        - descriptor.bindModelPosition(HumanoidJoint.ROOT).y()));
+        this.horizontalNonLegRight = HumanoidBindRefiner.isHorizontalNonLegBranch(
+                descriptor.bindModelPosition(HumanoidJoint.HIP_RIGHT),
+                descriptor.bindModelPosition(HumanoidJoint.ANKLE_RIGHT),
+                torsoSpan);
+        this.horizontalNonLegLeft = HumanoidBindRefiner.isHorizontalNonLegBranch(
+                descriptor.bindModelPosition(HumanoidJoint.HIP_LEFT),
+                descriptor.bindModelPosition(HumanoidJoint.ANKLE_LEFT),
+                torsoSpan);
     }
 
     public SkinWeights weights(String sourceNodeId, SkeletonVec3 position) {
@@ -97,7 +114,7 @@ public final class HumanoidSkinWeightResolver {
             return SkinWeights.rigid(TORSO);
         }
 
-        return switch (owner) {
+        SkinWeights resolved = switch (owner) {
             // Explicit segmented source limbs stay rigid per source segment. A
             // one-bone limb uses the same semanticWeights helper as secondary
             // meshes so their inferred bend transition cannot drift apart.
@@ -115,6 +132,8 @@ public final class HumanoidSkinWeightResolver {
                     : semanticWeights(descriptor, owner, position);
             default -> semanticWeights(descriptor, owner, position);
         };
+        return HumanoidBindRefiner.rerouteHorizontalNonLeg(
+                resolved, horizontalNonLegRight, horizontalNonLegLeft);
     }
 
     /**
@@ -214,15 +233,7 @@ public final class HumanoidSkinWeightResolver {
         SkeletonVec3 start = descriptor.bindModelPosition(HumanoidJoint.ROOT);
         SkeletonVec3 bend = descriptor.bindModelPosition(HumanoidJoint.SPINE);
         SkeletonVec3 end = descriptor.bindModelPosition(HumanoidJoint.CHEST);
-        float distalWeight = distalBlendWeight(position, start, bend, end);
-
-        if (distalWeight <= EPSILON) {
-            return SkinWeights.rigid(TORSO);
-        }
-        if (distalWeight >= 1.0F - EPSILON) {
-            return SkinWeights.rigid(CHEST);
-        }
-        return SkinWeights.blend(TORSO, CHEST, 1.0F - distalWeight, distalWeight);
+        return HumanoidBindRefiner.safeTorsoWeights(position, start, bend, end);
     }
 
     private HumanoidJoint nearestSemanticOwner(String sourceNodeId) {

@@ -47,14 +47,12 @@ public final class HumanoidArmatureFactory {
                 targetJoints
         );
 
-        HumanoidArmature result = new HumanoidArmature(
+        return RetargetingHumanoidArmature.create(
                 name,
-                canonical.getJointNumber(),
                 targetRoot,
-                targetJoints
+                targetJoints,
+                canonical
         );
-        result.bakeOriginMatrices();
-        return result;
     }
 
     /** Creates a non-registry accessor suitable for Armatures.registerEntityTypeArmature. */

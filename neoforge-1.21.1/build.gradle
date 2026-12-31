@@ -153,6 +153,7 @@ sourceSets {
             include 'dev/nire9734/epicfightposture/compat/humanoid/retarget/**'
             include 'dev/nire9734/epicfightposture/compat/humanoid/skeleton/**'
             include 'dev/nire9734/epicfightposture/compat/humanoid/runtime/epicfight/HumanoidArmatureFactory.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/runtime/epicfight/RetargetingHumanoidArmature.java'
             include 'dev/nire9734/epicfightposture/compat/humanoid/runtime/epicfight/SyncedArmatureValidator.java'
             // Procedural spider victim clip is loader-neutral and shared with Forge.
             include 'dev/nire9734/epicfightposture/animation/ProceduralSpiderExecutionAnimation.java'
@@ -225,6 +226,7 @@ sourceSets {
             include 'dev/nire9734/epicfightposture/compat/humanoid/SyncedArmatureStateTest.java'
             include 'dev/nire9734/epicfightposture/compat/humanoid/SyncedArmatureRuntimeIntegrationTest.java'
             include 'dev/nire9734/epicfightposture/compat/humanoid/SyncedArmatureStatusSyncTest.java'
+            include 'dev/nire9734/epicfightposture/compat/humanoid/RetargetingHumanoidArmatureTest.java'
             include 'dev/nire9734/epicfightposture/compat/humanoid/EntityFollowGateTest.java'
             include 'dev/nire9734/epicfightposture/neoforge/network/EntityFollowGatePayloadCodecTest.java'
             include 'dev/nire9734/epicfightposture/neoforge/network/SyncedArmatureStatusPayloadCodecTest.java'

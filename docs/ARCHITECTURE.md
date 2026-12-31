@@ -43,24 +43,22 @@ flowchart TD
 
 図は自動互換の主要正常経路。独立した外部実行・ネイティブPatch・死亡・失敗時の扱いは詳細仕様を参照。ネイティブEF/他Mod所有のPatchは自動Patchに置き換えず、固有の実行契約を維持する。
 
-## BIND / RETARGET 共通入出力契約（評価層・本番未接続）
+## BIND / RETARGET 本番 D 方式（`CONNECT.2` 統合済み）
 
-`feature/animation-quality` では、`compat.humanoid.retarget` に **BIND**（身体パーツ割当・骨格・Skin Weight・細分化）と **RETARGET**（姿勢変換）を論理的に分離する共通契約（`RigQualityContracts` / `AffineMat3x4`）を定義している。既存 EF/CE の本番再生・同期・移動・戦闘イベントは変更しない。
+開発者による 4 方式視覚評価を受け、`feature/animation-quality` で **D 方式（新 BIND ＋ 新 RETARGET）を自動互換人型の唯一の本番方式として一本化**（A/B/C/D 切替や暫定フラグなし。旧ローカル差分比較コードは開発専用 [tools/quality/BaselineCurrentRetargeter.java](../tools/quality/BaselineCurrentRetargeter.java) へ分離）。
 
 ```mermaid
 flowchart LR
-  S["Source Rig + Clip Pose"] --> R["RETARGET (PoseRetargeter)"]
-  B["BIND (BindRig + Mesh/Weights)"] --> R
-  O["RetargetOptions (RootMode / Scale / BindAlign)"] --> R
-  R --> P["RetargetPose (model[], skin[], polarDiagnostics)"]
+  S["SourceRigSnapshot (ModelPart / Lionfish / GeckoLib)"] --> R1["HumanoidSkeletonResolver<br/>(胴体軸反転補正)"]
+  R1 --> W["HumanoidSkinWeightResolver<br/>(上向き安全胴体Weight / 水平非脚再割当)"]
+  W --> M["Mesh Adapters<br/>(適応的 Quad SkinningSubdivision)"]
+  R1 --> A["HumanoidArmatureFactory -> RetargetingHumanoidArmature<br/>(PoseRetargeting.REFERENCE_FIT)"]
+  A --> C["Client 描画 (本体/追加レイヤー/装飾)"]
+  A --> SV["Client/Server Multipart Part追従"]
 ```
 
-| 方式 | BIND | RETARGET | 実装 |
-| --- | --- | --- | --- |
-| A（現行基準） | 現行 3.4.1（`e4c7f60` 以降） | 現行ローカル差分適用 | `PoseRetargeting.CURRENT` |
-| B（RETARGET 単独） | 現行 3.4.1 | 極分解回転＋非Root比例並進＋非拡大Root変位 | `PoseRetargeting.REFERENCE_FIT` |
-| C（BIND 単独） | `HumanoidBindRefiner`＋`SkinningSubdivision` | 現行ローカル差分適用 | opt-in 評価経路 |
-| D（統合版） | `HumanoidBindRefiner`＋`SkinningSubdivision` | `PoseRetargeting.REFERENCE_FIT` | 両方組合せ |
+- **BIND**: `HumanoidSkeletonResolver.resolve()` が `HumanoidBindRefiner.correctInvertedTorsoAxis()` を適用して補正後 `HumanoidSkeletonDescriptor` を生成（既存 `rig-sync v4` 17 関節形式のまま Server へ同期）。`HumanoidSkinWeightResolver` が `safeTorsoWeights()` と `isHorizontalNonLegBranch()` / `rerouteHorizontalNonLeg()` を適用。`ModelPartHumanoidMeshAdapter`・`GeckoHumanoidMeshAdapter`・`LionfishHumanoidMeshAdapter` の全 3 経路が適応的 Quad `SkinningSubdivision` を適用。
+- **RETARGET**: `RetargetingHumanoidArmature`（`HumanoidArmature` 継承）が `setPose()` / `getPoseAsTransformMatrix()` / `getBoundTransformByJointIndex()` / `deepCopy()` すべてで不変 canonical BIPED から `PoseRetargeting.REFERENCE_FIT`（`ROTATION_AND_VERTICAL_OFFSET` ＋ `rootHeightRatio` 比例局所並進、正のローカルスケール上書き保持、特異/反転時は Bind Pose フォールバック）を単一評価。Client 描画・追加レイヤー・Server/Client Multipart Part 追従が同一行列を共有（二重適用・追加パケットなし）。EF/他 Mod 所有 Patch、専用経路、バニラ蜘蛛型、通常 AI・描画は未変更。
 
 ## 仕様書の分担
 

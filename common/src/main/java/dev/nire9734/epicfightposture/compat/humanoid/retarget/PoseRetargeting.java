@@ -10,97 +10,26 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Side-by-side RETARGET implementations sharing {@link RigQualityContracts}:
+ * Production D-mode humanoid pose retargeter ({@link #REFERENCE_FIT}):
  * <ul>
- *   <li>{@link #CURRENT}: baseline Epic Fight style local rotation/translation
- *       transfer relative to each target joint's bind transform.</li>
- *   <li>{@link #REFERENCE_FIT}: selective port of legacy 4.0.0
- *       {@code ReferenceRigFitter.applySourcePose()} using proper polar rotation
- *       extraction, unscaled visual root delta, and proportionally scaled
- *       non-root authored local translation deltas.</li>
+ *   <li>Extracts proper polar rotation from model-space motion delta
+ *       {@code sPose * sBind^-1} (rejects reflection/singularity).</li>
+ *   <li>Preserves Bind Pose exactly when {@code sourcePose == sourceBind}
+ *       and Identity when {@code sourceBind == targetBind}.</li>
+ *   <li>Transfers unscaled vertical root visual delta (matching Epic Fight's
+ *       X/Z locomotion contract) or locks root translation when
+ *       {@link RootTransferMode#ROTATION_ONLY}.</li>
+ *   <li>Scales non-root authored local translation deltas proportionally by
+ *       {@link RetargetOptions#localTransScaleX/Y/Z}.</li>
+ *   <li>Holds unmatched auxiliary target joints rigid in their parent frame.</li>
  * </ul>
  *
- * <p>Opt-in evaluation code only; does not alter production EF/CE playback,
- * entity movement, combat events, or network synchronization.</p>
+ * <p>Legacy baseline comparison code lives strictly under {@code tools/quality/}
+ * and is never shipped in production paths.</p>
  */
 public final class PoseRetargeting {
     private PoseRetargeting() {}
 
-    /**
-     * Baseline transfer (Method A/C): copies local rotation delta and raw
-     * unscaled local translation delta directly into the target joint's parent
-     * space.
-     */
-    public static final PoseRetargeter CURRENT = (sourceBind, sourceModelPose, targetBind, options) -> {
-        validateInputs(sourceBind, sourceModelPose, targetBind, options);
-        int n = targetBind.jointCount();
-        AffineMat3x4[] outModel = new AffineMat3x4[n];
-        AffineMat3x4[] outSkin = new AffineMat3x4[n];
-        int[] order = targetBind.parentFirstOrder();
-        int preservedAux = 0;
-
-        for (int ti : order) {
-            String name = targetBind.jointNames().get(ti);
-            int si = sourceBind.indexOf(name);
-            int tp = targetBind.parentIndices()[ti];
-            AffineMat3x4 tLocalBind = targetBind.bindLocal().get(ti);
-
-            if (si < 0) {
-                // Unmatched auxiliary joint stays rigid relative to its parent.
-                outModel[ti] = tp < 0 ? tLocalBind : outModel[tp].multiply(tLocalBind);
-                outSkin[ti] = outModel[ti].multiply(targetBind.inverseBindModel().get(ti));
-                preservedAux++;
-                continue;
-            }
-
-            int sp = sourceBind.parentIndices()[si];
-            AffineMat3x4 sLocalCur = sp < 0
-                    ? sourceModelPose.get(si)
-                    : sourceModelPose.get(sp).inverse().multiply(sourceModelPose.get(si));
-            AffineMat3x4 sLocalBind = sourceBind.bindLocal().get(si);
-            AffineMat3x4 sLocalDelta = sLocalBind.inverse().multiply(sLocalCur);
-
-            // Baseline: apply raw local delta directly (no polar strip, no scale ratio).
-            AffineMat3x4 tLocal;
-            if (ti == targetBind.motionRootIndex()) {
-                AffineMat3x4 composed = tLocalBind.multiply(sLocalDelta);
-                tLocal = switch (options.rootMode()) {
-                    case ROTATION_ONLY -> composed.withTranslation(tLocalBind.tx(), tLocalBind.ty(), tLocalBind.tz());
-                    case ROTATION_AND_VERTICAL_OFFSET -> composed.withTranslation(
-                            tLocalBind.tx(),
-                            tLocalBind.ty() + (sourceModelPose.get(si).ty() - sourceBind.bindModel().get(si).ty()),
-                            tLocalBind.tz());
-                    case ROTATION_AND_VISUAL_OFFSET -> composed;
-                };
-            } else {
-                tLocal = tLocalBind.multiply(sLocalDelta);
-            }
-            outModel[ti] = tp < 0 ? tLocal : outModel[tp].multiply(tLocal);
-            outSkin[ti] = outModel[ti].multiply(targetBind.inverseBindModel().get(ti));
-        }
-
-        double rootDelta = distance(
-                outModel[targetBind.motionRootIndex()],
-                targetBind.bindModel().get(targetBind.motionRootIndex())
-        );
-        return new RetargetPose(List.of(outModel), List.of(outSkin), 0.0, 0.0, rootDelta, preservedAux);
-    };
-
-    /**
-     * Selective port of legacy 4.0.0 {@code ReferenceRigFitter.applySourcePose()}
-     * (Method B/D):
-     * <ul>
-     *   <li>Extracts proper polar rotation from model-space motion delta
-     *       {@code sPose * sBind^-1} (rejects reflection/singularity).</li>
-     *   <li>Preserves Bind Pose exactly when {@code sourcePose == sourceBind}
-     *       and Identity when {@code sourceBind == targetBind}.</li>
-     *   <li>Transfers unscaled root visual delta (never amplified by ratio) or
-     *       keeps root translation locked when {@link RootTransferMode#ROTATION_ONLY}.</li>
-     *   <li>Scales non-root authored local translation deltas proportionally by
-     *       {@link RetargetOptions#localTransScaleX/Y/Z}.</li>
-     *   <li>Holds unmatched auxiliary target joints rigid in their parent frame.</li>
-     * </ul>
-     */
     public static final PoseRetargeter REFERENCE_FIT = (sourceBind, sourceModelPose, targetBind, options) -> {
         validateInputs(sourceBind, sourceModelPose, targetBind, options);
         int n = targetBind.jointCount();

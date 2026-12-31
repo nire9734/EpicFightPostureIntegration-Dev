@@ -60,6 +60,7 @@ def compile_exporter(classes_dir: Path, gson_jar: Path) -> Path:
         REPO / "common/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/rig/SourceNodeHeuristics.java",
         REPO / "common/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/skeleton/RigidTransform.java",
         REPO / "common/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/skeleton/SkeletonQuat.java",
+        HERE / "BaselineCurrentRetargeter.java",
         HERE / "FourWayExporter.java",
     ]
     cmd = [

@@ -16,7 +16,7 @@
 | ARCH | モデル実装と身体型を分離し、共通取得・型ごとの認識/変換・既存実行基盤を接続 | 3モデル実装の共通取得、独立した人型/蜘蛛型契約、既存機能回帰 | **正式完了**（CI Run `52773480054`・`f29a6b1` / code `0022078`） |
 | DETECT | ModelPart等の取得範囲・人型認識を必要な範囲で改善 | 既存陽性・負例維持、新対象の対応根拠と実Patch/Renderer | **正式完了**（CI Run `52773480054`・`f29a6b1` / code `0022078`・M-21〜M-23 修正済み） |
 | MULTIPART | 独立Partを持つ親の安全互換。Netherite Monstrosityを初期例 | 子Patch拒否、親の所有権/初期化、動作別のPart同期・ダメージ・復帰 | **正式完了**（検証範囲内・code `b214da2`・FULL CI Run `52876084558`。**一般既定有効化は別途判断・既定無効維持**） |
-| BIND / RETARGET（並行） | 3.4.1基盤を維持し、共通入出力契約（`RigQualityContracts`）の上で BIND（割当・骨格・Weight・細分化）と RETARGET（旧4.0.0 `ReferenceRigFitter.applySourcePose()` 選択再利用）を独立改善・4方式（A/B/C/D）比較 | 同一 Mob/Clip/時刻/座標での 4 方式比較、正常対照回帰、視覚比較、Multipart 同期契約影響整理 | **比較基盤修正完了・再視覚評価待ち**（`feature/animation-quality`・`PARITY-01` / `VIEW-01〜03` / `METRIC-01` 対応済み・本番未接続） |
+| BIND / RETARGET（並行） | 3.4.1基盤を維持し、共通入出力契約（`RigQualityContracts`）の上で BIND（割当・骨格・Weight・細分化）と RETARGET（旧4.0.0 `ReferenceRigFitter.applySourcePose()` 選択再利用）を統合 | 同一 Mob/Clip/時刻/座標での 4 方式視覚評価、D方式一本化本番接続、両loader回帰、実機キャプチャ/Server整合、独立監査 | **D方式本番接続・自動検証完了（独立監査待ち・正式完了保留）**（`feature/animation-quality`・A/B/C/D切替なし・旧処理分離済み） |
 | VERIFY | 各工程の回帰と正式統合確認 | 両loader、実機、専用server、固定SHA、発動/終了/異常時 | 横断工程 |
 | RELEASE | 監査・配布準備・利用者向け変更記録 | 正式候補の確認、開発者の公開承認 | 未着手 |
 

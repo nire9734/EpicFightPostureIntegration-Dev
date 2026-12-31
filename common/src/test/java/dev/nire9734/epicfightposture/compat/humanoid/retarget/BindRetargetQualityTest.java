@@ -1,17 +1,29 @@
 package dev.nire9734.epicfightposture.compat.humanoid.retarget;
 
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.RigQualityContracts.BindRig;
-import dev.nire9734.epicfightposture.compat.humanoid.retarget.RigQualityContracts.ComparisonVariant;
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.RigQualityContracts.RetargetOptions;
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.RigQualityContracts.RetargetPose;
 import dev.nire9734.epicfightposture.compat.humanoid.retarget.RigQualityContracts.RootTransferMode;
+import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSemanticAnalysis;
+import dev.nire9734.epicfightposture.compat.humanoid.rig.HumanoidSkeletonResolver;
+import dev.nire9734.epicfightposture.compat.humanoid.rig.SemanticJointCandidate;
+import dev.nire9734.epicfightposture.compat.humanoid.rig.SourceNodeSnapshot;
+import dev.nire9734.epicfightposture.compat.humanoid.rig.SourceRigSnapshot;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.BodyBounds;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidJoint;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.JointOrigin;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.RigidTransform;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonKey;
+import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonQuat;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.SkeletonVec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -232,33 +244,57 @@ class BindRetargetQualityTest {
     }
 
     @Test
-    void fourWayComparisonContractProducesAllVariantsIndependently() {
-        BindRig src = simpleRig("biped", 0.76, 0.35, 0.38, false);
-        BindRig bindA = simpleRig("bindA", 1.438, -0.163, 0.42, true);
-        BindRig bindC = simpleRig("bindC", 1.438, 0.420, 0.42, true);
-        List<AffineMat3x4> srcPose = List.of(
-                rotY(0.3, 0, 0.76, 0),
-                rotY(0.3, 0, 0.76, 0).multiply(rotX(0.5).withTranslation(0, 0.175, 0)),
-                rotY(0.3, 0, 0.76, 0).multiply(rotX(0.5).withTranslation(0, 0.175, 0)).multiply(rotX(0.3).withTranslation(0, 0.175, 0)),
-                rotY(0.3, 0, 0.76, 0).multiply(rotX(0.5).withTranslation(0, 0.175, 0)).multiply(rotX(0.3).withTranslation(0, 0.175, 0)).multiply(rotX(-0.4).withTranslation(0.38, 0.2, 0))
-        );
+    void productionResolverRecoversInvertedTorsoAndWeightsRerouteHorizontalNonLegs() {
+        // Synthetic Maledictus-like inverted torso: CHEST.y=1.275 < ROOT.y=1.438, HEAD/shoulders above ROOT.
+        SkeletonKey key = new SkeletonKey("test:inverted_torso", "SyntheticModel");
+        Map<String, SourceNodeSnapshot> nodes = new LinkedHashMap<>();
+        String[] ids = {"root", "torso", "chest", "head", "arm_r", "arm_l", "leg_r", "leg_l"};
+        for (String id : ids) {
+            nodes.put(id, new SourceNodeSnapshot(
+                    id, id, id.equals("root") ? null : "root",
+                    new RigidTransform(SkeletonVec3.ZERO, SkeletonQuat.IDENTITY),
+                    null, true));
+        }
+        SourceRigSnapshot snap = new SourceRigSnapshot(
+                key, nodes, new BodyBounds(new SkeletonVec3(-0.6F, 0F, -0.4F), new SkeletonVec3(0.6F, 2.5F, 0.4F)), false);
 
-        Map<ComparisonVariant, RetargetPose> matrix = Map.of(
-                ComparisonVariant.A_CURRENT_CURRENT,
-                PoseRetargeting.CURRENT.retarget(src, srcPose, bindA, RetargetOptions.DEFAULT_SAFE),
-                ComparisonVariant.B_CURRENT_NEW,
-                PoseRetargeting.REFERENCE_FIT.retarget(src, srcPose, bindA, RetargetOptions.DEFAULT_SAFE),
-                ComparisonVariant.C_NEW_CURRENT,
-                PoseRetargeting.CURRENT.retarget(src, srcPose, bindC, RetargetOptions.DEFAULT_SAFE),
-                ComparisonVariant.D_NEW_NEW,
-                PoseRetargeting.REFERENCE_FIT.retarget(src, srcPose, bindC, RetargetOptions.DEFAULT_SAFE)
-        );
-        assertEquals(4, matrix.size());
-        // Bind C strictly puts Chest above Root for both C and D variants.
-        assertTrue(matrix.get(ComparisonVariant.C_NEW_CURRENT).modelTransforms().get(2).ty()
-                > matrix.get(ComparisonVariant.A_CURRENT_CURRENT).modelTransforms().get(2).ty());
-        assertTrue(matrix.get(ComparisonVariant.D_NEW_NEW).modelTransforms().get(2).ty()
-                > matrix.get(ComparisonVariant.B_CURRENT_NEW).modelTransforms().get(2).ty());
+        EnumMap<HumanoidJoint, SemanticJointCandidate> cands = new EnumMap<>(HumanoidJoint.class);
+        cands.put(HumanoidJoint.ROOT, new SemanticJointCandidate(HumanoidJoint.ROOT, new SkeletonVec3(0F, 1.438F, -0.188F), Optional.of("root"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.SPINE, new SemanticJointCandidate(HumanoidJoint.SPINE, new SkeletonVec3(0F, 1.356F, -0.075F), Optional.of("torso"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.CHEST, new SemanticJointCandidate(HumanoidJoint.CHEST, new SkeletonVec3(0F, 1.275F, 0.038F), Optional.of("chest"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.HEAD, new SemanticJointCandidate(HumanoidJoint.HEAD, new SkeletonVec3(0F, 2.312F, -0.212F), Optional.of("head"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.SHOULDER_RIGHT, new SemanticJointCandidate(HumanoidJoint.SHOULDER_RIGHT, new SkeletonVec3(0.419F, 2.275F, -0.03F), Optional.of("arm_r"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.WRIST_RIGHT, SemanticJointCandidate.virtual(HumanoidJoint.WRIST_RIGHT, new SkeletonVec3(0.419F, 1.4F, -0.03F), 0.9F));
+        cands.put(HumanoidJoint.SHOULDER_LEFT, new SemanticJointCandidate(HumanoidJoint.SHOULDER_LEFT, new SkeletonVec3(-0.419F, 2.275F, -0.092F), Optional.of("arm_l"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.WRIST_LEFT, SemanticJointCandidate.virtual(HumanoidJoint.WRIST_LEFT, new SkeletonVec3(-0.419F, 1.4F, -0.092F), 0.9F));
+        cands.put(HumanoidJoint.HIP_RIGHT, new SemanticJointCandidate(HumanoidJoint.HIP_RIGHT, new SkeletonVec3(0.15F, 1.4F, 0F), Optional.of("leg_r"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.ANKLE_RIGHT, SemanticJointCandidate.virtual(HumanoidJoint.ANKLE_RIGHT, new SkeletonVec3(0.15F, 0.1F, 0F), 0.9F));
+        cands.put(HumanoidJoint.HIP_LEFT, new SemanticJointCandidate(HumanoidJoint.HIP_LEFT, new SkeletonVec3(-0.15F, 1.4F, 0F), Optional.of("leg_l"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.ANKLE_LEFT, SemanticJointCandidate.virtual(HumanoidJoint.ANKLE_LEFT, new SkeletonVec3(-0.15F, 0.1F, 0F), 0.9F));
+
+        HumanoidSkeletonDescriptor resolved = HumanoidSkeletonResolver.resolve(snap, new HumanoidSemanticAnalysis(cands));
+        assertTrue(resolved.bindModelPosition(HumanoidJoint.CHEST).y() > resolved.bindModelPosition(HumanoidJoint.ROOT).y());
+        assertTrue(resolved.bindModelPosition(HumanoidJoint.SPINE).y() > resolved.bindModelPosition(HumanoidJoint.ROOT).y());
+        assertTrue(resolved.bindModelPosition(HumanoidJoint.CHEST).y() < resolved.bindModelPosition(HumanoidJoint.HEAD).y());
+        // Vertical legs are NOT rerouted to TORSO.
+        HumanoidSkinWeightResolver normalWeights = new HumanoidSkinWeightResolver(snap, new HumanoidSemanticAnalysis(cands), resolved);
+        assertEquals(HumanoidSkinWeightResolver.THIGH_RIGHT,
+                normalWeights.weights("leg_r", new SkeletonVec3(0.15F, 1.2F, 0F)).firstJoint());
+
+        // Synthetic Ignis-like horizontal non-leg branches: hip->ankle runs along +Z, not downward.
+        cands.put(HumanoidJoint.CHEST, new SemanticJointCandidate(HumanoidJoint.CHEST, new SkeletonVec3(0F, 1.9F, 0F), Optional.of("chest"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.SPINE, new SemanticJointCandidate(HumanoidJoint.SPINE, new SkeletonVec3(0F, 1.65F, 0F), Optional.of("torso"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.HIP_RIGHT, new SemanticJointCandidate(HumanoidJoint.HIP_RIGHT, new SkeletonVec3(0.35F, 1.35F, 0F), Optional.of("leg_r"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.ANKLE_RIGHT, SemanticJointCandidate.virtual(HumanoidJoint.ANKLE_RIGHT, new SkeletonVec3(0.38F, 1.36F, 0.44F), 0.9F));
+        cands.put(HumanoidJoint.HIP_LEFT, new SemanticJointCandidate(HumanoidJoint.HIP_LEFT, new SkeletonVec3(-0.35F, 1.35F, 0F), Optional.of("leg_l"), JointOrigin.SOURCE, 1F));
+        cands.put(HumanoidJoint.ANKLE_LEFT, SemanticJointCandidate.virtual(HumanoidJoint.ANKLE_LEFT, new SkeletonVec3(-0.38F, 1.36F, 0.44F), 0.9F));
+        HumanoidSemanticAnalysis horizAnalysis = new HumanoidSemanticAnalysis(cands);
+        HumanoidSkeletonDescriptor horizDesc = HumanoidSkeletonResolver.resolve(snap, horizAnalysis);
+        HumanoidSkinWeightResolver horizWeights = new HumanoidSkinWeightResolver(snap, horizAnalysis, horizDesc);
+        assertEquals(HumanoidSkinWeightResolver.TORSO,
+                horizWeights.weights("leg_r", new SkeletonVec3(0.35F, 1.35F, 0.1F)).firstJoint());
+        assertEquals(HumanoidSkinWeightResolver.TORSO,
+                horizWeights.weights("leg_l", new SkeletonVec3(-0.35F, 1.35F, 0.1F)).firstJoint());
     }
 
     @Test
@@ -403,9 +439,9 @@ class BindRetargetQualityTest {
                 rotY(0.25, 0.0, 1.05, 0.0).multiply(rotX(-0.3).withTranslation(-0.2, -0.1, 0)),
                 rotY(0.25, 0.0, 1.05, 0.0).multiply(rotX(0.5).withTranslation(0.2, -0.1, 0)).multiply(AffineMat3x4.translation(0, -0.2, 0.05))
         );
-        RetargetPose out = PoseRetargeting.CURRENT.retarget(
+        RetargetPose out = PoseRetargeting.REFERENCE_FIT.retarget(
                 canonical, srcPose, canonical, RetargetOptions.uniformScale(RootTransferMode.ROTATION_AND_VERTICAL_OFFSET, 1.0));
-        // When indexed by true ID, CURRENT matches source pose with exact invBind skinning even when
+        // When indexed by true ID, REFERENCE_FIT matches source pose with exact invBind skinning even when
         // child joint Knee_R (id=4) appears after sibling Thigh_L (id=3).
         for (int id = 0; id < canonical.jointCount(); id++) {
             AffineMat3x4 expectedSkin = srcPose.get(id).multiply(canonical.inverseBindModel().get(id));

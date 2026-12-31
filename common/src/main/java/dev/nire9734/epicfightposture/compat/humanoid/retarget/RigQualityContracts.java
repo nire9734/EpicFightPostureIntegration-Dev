@@ -30,25 +30,8 @@ public final class RigQualityContracts {
         ROTATION_AND_VISUAL_OFFSET
     }
 
-    public enum ComparisonVariant {
-        A_CURRENT_CURRENT("A: current BIND + current RETARGET"),
-        B_CURRENT_NEW("B: current BIND + new RETARGET"),
-        C_NEW_CURRENT("C: new BIND + current RETARGET"),
-        D_NEW_NEW("D: new BIND + new RETARGET");
-
-        private final String label;
-
-        ComparisonVariant(String label) {
-            this.label = label;
-        }
-
-        public String label() {
-            return label;
-        }
-    }
-
     /**
-     * Immutable output of BIND consumed independently by RETARGET.
+     * Immutable output of BIND consumed by RETARGET.
      * Joint indices must be sorted in parent-first topological order (or
      * {@link #parentFirstOrder()} computes parent-first evaluation order).
      */

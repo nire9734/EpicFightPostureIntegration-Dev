@@ -247,8 +247,8 @@ public final class FourWayExporter {
                 }
                 List<AffineMat3x4> srcPose = parseMatrixList(srcFrames.get(fi).getAsJsonObject().getAsJsonArray("model"));
 
-                // Q-01 / PARITY-01 check: compare Java PoseRetargeting.CURRENT vs real captured EF output (by canonical joint ID).
-                RetargetPose curA = PoseRetargeting.CURRENT.retarget(sourceBind, srcPose, targetBindA, opts);
+                // Q-01 / PARITY-01 check: compare dev-tool BaselineCurrentRetargeter vs real captured EF output (by canonical joint ID).
+                RetargetPose curA = BaselineCurrentRetargeter.INSTANCE.retarget(sourceBind, srcPose, targetBindA, opts);
                 List<AffineMat3x4> efModel = parseMatrixList(efFrame.getAsJsonArray("model"));
                 List<AffineMat3x4> efSkin = parseMatrixList(efFrame.getAsJsonArray("skin"));
                 for (int j = 0; j < targetBindA.jointCount(); j++) {
@@ -264,8 +264,8 @@ public final class FourWayExporter {
                 }
                 framesB.add(frameJson(time, poseB));
 
-                // Variant C: new BIND + Java CURRENT
-                RetargetPose poseC = PoseRetargeting.CURRENT.retarget(sourceBind, srcPose, bindC.rig, optsC);
+                // Variant C: new BIND + BaselineCurrentRetargeter
+                RetargetPose poseC = BaselineCurrentRetargeter.INSTANCE.retarget(sourceBind, srcPose, bindC.rig, optsC);
                 for (int j = 0; j < targetBindA.jointCount(); j++) {
                     maxAvsCModel = Math.max(maxAvsCModel, matDiff(efModel.get(j), poseC.modelTransforms().get(j)));
                     maxAvsCSkin = Math.max(maxAvsCSkin, matDiff(efSkin.get(j), poseC.skinMatrices().get(j)));

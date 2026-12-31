@@ -159,60 +159,104 @@ public final class ModelPartHumanoidMeshAdapter {
                 normal.normalize();
             }
 
-            int first = vertices.size();
-            List<SingleGroupVertexBuilder> built = new ArrayList<>(4);
+            Vector3f[] rawPos = new Vector3f[4];
+            float[] rawU = new float[4];
+            float[] rawV = new float[4];
+            HumanoidSkinWeightResolver.SkinWeights[] cornerWeights =
+                    new HumanoidSkinWeightResolver.SkinWeights[4];
+            boolean ok = true;
             for (int v = 0; v < 4; v++) {
                 Object sourceVertex = Array.get(sourceVertices, v);
                 if (sourceVertex == null) {
-                    built.clear();
+                    ok = false;
                     break;
                 }
-
                 VertexFields vertexFields = vertexFields(sourceVertex.getClass());
                 Object positionValue = vertexFields.position().get(sourceVertex);
                 if (!(positionValue instanceof Vector3f sourcePosition)) {
-                    built.clear();
+                    ok = false;
                     break;
                 }
-
-                Vector4f position4 = new Vector4f(
-                        sourcePosition.x() / 16.0F,
-                        sourcePosition.y() / 16.0F,
-                        sourcePosition.z() / 16.0F,
-                        1.0F
-                );
-                position4.mul(entry.pose());
-                SkeletonVec3 position = new SkeletonVec3(position4.x(), position4.y(), position4.z());
-                HumanoidSkinWeightResolver.SkinWeights skin = weights.weights(entry.nodeId(), position);
-
-                built.add(new SingleGroupVertexBuilder()
-                        .setPosition(new Vec3f(position.x(), position.y(), position.z()))
-                        .setNormal(new Vec3f(normal.x(), normal.y(), normal.z()))
-                        .setTextureCoordinate(new Vec2f(
-                                vertexFields.u().getFloat(sourceVertex),
-                                vertexFields.v().getFloat(sourceVertex)
-                        ))
-                        .setEffectiveJointIDs(new Vec3f(skin.firstJoint(), skin.secondJoint(), 0.0F))
-                        .setEffectiveJointWeights(new Vec3f(skin.firstWeight(), skin.secondWeight(), 0.0F))
-                        .setEffectiveJointNumber(skin.count()));
+                rawPos[v] = sourcePosition;
+                rawU[v] = vertexFields.u().getFloat(sourceVertex);
+                rawV[v] = vertexFields.v().getFloat(sourceVertex);
+                SkeletonVec3 position = transformModelPos(sourcePosition, entry.pose());
+                cornerWeights[v] = weights.weights(entry.nodeId(), position);
             }
-
-            if (built.size() != 4) {
+            if (!ok) {
                 continue;
             }
-            vertices.addAll(built);
-            triangulateQuad(indices, first);
+
+            // Production BIND: adaptive quad subdivision (matches LionfishHumanoidMeshAdapter)
+            // for oversized ModelPart limbs/torsos whose corner skin weights vary.
+            boolean uVaries = SkinningSubdivision.weightsDiffer(cornerWeights[0], cornerWeights[1])
+                    || SkinningSubdivision.weightsDiffer(cornerWeights[3], cornerWeights[2]);
+            boolean vVaries = SkinningSubdivision.weightsDiffer(cornerWeights[0], cornerWeights[3])
+                    || SkinningSubdivision.weightsDiffer(cornerWeights[1], cornerWeights[2]);
+            float uLenPx = Math.max(rawPos[0].distance(rawPos[1]), rawPos[3].distance(rawPos[2]));
+            float vLenPx = Math.max(rawPos[0].distance(rawPos[3]), rawPos[1].distance(rawPos[2]));
+            int uSegs = SkinningSubdivision.segmentCount(uLenPx, uVaries);
+            int vSegs = SkinningSubdivision.segmentCount(vLenPx, vVaries);
+
+            int first = vertices.size();
+            for (int vi = 0; vi <= vSegs; vi++) {
+                float tv = (float) vi / (float) vSegs;
+                for (int ui = 0; ui <= uSegs; ui++) {
+                    float tu = (float) ui / (float) uSegs;
+                    Vector3f top = new Vector3f(rawPos[0]).lerp(rawPos[1], tu);
+                    Vector3f bot = new Vector3f(rawPos[3]).lerp(rawPos[2], tu);
+                    Vector3f interpPos = top.lerp(bot, tv);
+                    float interpU = lerp(lerp(rawU[0], rawU[1], tu), lerp(rawU[3], rawU[2], tu), tv);
+                    float interpV = lerp(lerp(rawV[0], rawV[1], tu), lerp(rawV[3], rawV[2], tu), tv);
+                    SkeletonVec3 position = transformModelPos(interpPos, entry.pose());
+                    HumanoidSkinWeightResolver.SkinWeights skin = weights.weights(entry.nodeId(), position);
+                    vertices.add(new SingleGroupVertexBuilder()
+                            .setPosition(new Vec3f(position.x(), position.y(), position.z()))
+                            .setNormal(new Vec3f(normal.x(), normal.y(), normal.z()))
+                            .setTextureCoordinate(new Vec2f(interpU, interpV))
+                            .setEffectiveJointIDs(new Vec3f(skin.firstJoint(), skin.secondJoint(), 0.0F))
+                            .setEffectiveJointWeights(new Vec3f(skin.firstWeight(), skin.secondWeight(), 0.0F))
+                            .setEffectiveJointNumber(skin.count()));
+                }
+            }
+            triangulateGrid(indices, first, uSegs, vSegs);
         }
     }
 
-    private static void triangulateQuad(Map<MeshPartDefinition, IntList> indices, int first) {
+    private static SkeletonVec3 transformModelPos(Vector3f sourcePosition, org.joml.Matrix4f pose) {
+        Vector4f p = new Vector4f(
+                sourcePosition.x() / 16.0F,
+                sourcePosition.y() / 16.0F,
+                sourcePosition.z() / 16.0F,
+                1.0F
+        );
+        p.mul(pose);
+        return new SkeletonVec3(p.x(), p.y(), p.z());
+    }
+
+    private static float lerp(float a, float b, float t) {
+        return a + (b - a) * t;
+    }
+
+    private static void triangulateGrid(
+            Map<MeshPartDefinition, IntList> indices, int first, int uSegs, int vSegs) {
         IntList list = indices.computeIfAbsent(PART, ignored -> new IntArrayList());
-        add3(list, first);
-        add3(list, first + 1);
-        add3(list, first + 3);
-        add3(list, first + 3);
-        add3(list, first + 1);
-        add3(list, first + 2);
+        int row = uSegs + 1;
+        for (int vi = 0; vi < vSegs; vi++) {
+            for (int ui = 0; ui < uSegs; ui++) {
+                int tl = first + vi * row + ui;
+                int tr = tl + 1;
+                int bl = tl + row;
+                int br = bl + 1;
+                // Exact same winding as legacy (0, 1, 3) and (3, 1, 2).
+                add3(list, tl);
+                add3(list, tr);
+                add3(list, bl);
+                add3(list, bl);
+                add3(list, tr);
+                add3(list, br);
+            }
+        }
     }
 
     private static void add3(IntList list, int value) {

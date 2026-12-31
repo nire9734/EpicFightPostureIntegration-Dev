@@ -158,27 +158,57 @@ public final class GeckoHumanoidMeshAdapter {
             }
 
             Vector3f normal = operations.transformNormal(stack, quad.normal());
+            GeoVertex[] qv = quad.vertices();
+            Vector3f[] rawPos = new Vector3f[4];
+            HumanoidSkinWeightResolver.SkinWeights[] cornerWeights =
+                    new HumanoidSkinWeightResolver.SkinWeights[4];
+            for (int i = 0; i < 4; i++) {
+                rawPos[i] = new Vector3f(qv[i].position());
+                SkeletonVec3 pos = operations.transformPosition(stack, new Vector3f(rawPos[i]));
+                cornerWeights[i] = weights.weights(nodeId, pos);
+            }
+
+            // Production BIND: adaptive quad subdivision (consistent with ModelPart & Lionfish).
+            boolean uVaries = SkinningSubdivision.weightsDiffer(cornerWeights[0], cornerWeights[1])
+                    || SkinningSubdivision.weightsDiffer(cornerWeights[3], cornerWeights[2]);
+            boolean vVaries = SkinningSubdivision.weightsDiffer(cornerWeights[0], cornerWeights[3])
+                    || SkinningSubdivision.weightsDiffer(cornerWeights[1], cornerWeights[2]);
+            // GeoVertex positions are in blocks (16 px = 1 block).
+            float uLenPx = Math.max(rawPos[0].distance(rawPos[1]), rawPos[3].distance(rawPos[2])) * 16.0F;
+            float vLenPx = Math.max(rawPos[0].distance(rawPos[3]), rawPos[1].distance(rawPos[2])) * 16.0F;
+            int uSegs = SkinningSubdivision.segmentCount(uLenPx, uVaries);
+            int vSegs = SkinningSubdivision.segmentCount(vLenPx, vVaries);
 
             int first = vertices.size();
-            for (GeoVertex vertex : quad.vertices()) {
-                SkeletonVec3 position = operations.transformPosition(
-                        stack,
-                        new Vector3f(vertex.position())
-                );
-                HumanoidSkinWeightResolver.SkinWeights skin = weights.weights(nodeId, position);
+            for (int vi = 0; vi <= vSegs; vi++) {
+                float tv = (float) vi / (float) vSegs;
+                for (int ui = 0; ui <= uSegs; ui++) {
+                    float tu = (float) ui / (float) uSegs;
+                    Vector3f top = new Vector3f(rawPos[0]).lerp(rawPos[1], tu);
+                    Vector3f bot = new Vector3f(rawPos[3]).lerp(rawPos[2], tu);
+                    Vector3f interpPos = top.lerp(bot, tv);
+                    float interpU = lerp(lerp(qv[0].texU(), qv[1].texU(), tu), lerp(qv[3].texU(), qv[2].texU(), tu), tv);
+                    float interpV = lerp(lerp(qv[0].texV(), qv[1].texV(), tu), lerp(qv[3].texV(), qv[2].texV(), tu), tv);
+                    SkeletonVec3 position = operations.transformPosition(stack, interpPos);
+                    HumanoidSkinWeightResolver.SkinWeights skin = weights.weights(nodeId, position);
 
-                vertices.add(new SingleGroupVertexBuilder()
-                        .setPosition(new Vec3f(position.x(), position.y(), position.z()))
-                        .setNormal(new Vec3f(normal.x(), normal.y(), normal.z()))
-                        .setTextureCoordinate(new Vec2f(vertex.texU(), vertex.texV()))
-                        .setEffectiveJointIDs(new Vec3f(skin.firstJoint(), skin.secondJoint(), 0.0F))
-                        .setEffectiveJointWeights(new Vec3f(skin.firstWeight(), skin.secondWeight(), 0.0F))
-                        .setEffectiveJointNumber(skin.count()));
+                    vertices.add(new SingleGroupVertexBuilder()
+                            .setPosition(new Vec3f(position.x(), position.y(), position.z()))
+                            .setNormal(new Vec3f(normal.x(), normal.y(), normal.z()))
+                            .setTextureCoordinate(new Vec2f(interpU, interpV))
+                            .setEffectiveJointIDs(new Vec3f(skin.firstJoint(), skin.secondJoint(), 0.0F))
+                            .setEffectiveJointWeights(new Vec3f(skin.firstWeight(), skin.secondWeight(), 0.0F))
+                            .setEffectiveJointNumber(skin.count()));
+                }
             }
-            triangulateQuad(indices, first);
+            triangulateGrid(indices, first, uSegs, vSegs);
         }
 
         stack.popPose();
+    }
+
+    private static float lerp(float a, float b, float t) {
+        return a + (b - a) * t;
     }
 
     private static boolean isRenderableQuad(GeoQuad quad) {
@@ -197,14 +227,25 @@ public final class GeckoHumanoidMeshAdapter {
         return true;
     }
 
-    private static void triangulateQuad(Map<MeshPartDefinition, IntList> indices, int first) {
+    private static void triangulateGrid(
+            Map<MeshPartDefinition, IntList> indices, int first, int uSegs, int vSegs) {
         IntList list = indices.computeIfAbsent(PART, ignored -> new IntArrayList());
-        add3(list, first);
-        add3(list, first + 1);
-        add3(list, first + 3);
-        add3(list, first + 3);
-        add3(list, first + 1);
-        add3(list, first + 2);
+        int row = uSegs + 1;
+        for (int vi = 0; vi < vSegs; vi++) {
+            for (int ui = 0; ui < uSegs; ui++) {
+                int tl = first + vi * row + ui;
+                int tr = tl + 1;
+                int bl = tl + row;
+                int br = bl + 1;
+                // Exact same winding as legacy (0, 1, 3) and (3, 1, 2).
+                add3(list, tl);
+                add3(list, tr);
+                add3(list, bl);
+                add3(list, bl);
+                add3(list, tr);
+                add3(list, br);
+            }
+        }
     }
 
     private static void add3(IntList list, int value) {

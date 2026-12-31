@@ -1,5 +1,6 @@
 package dev.nire9734.epicfightposture.compat.humanoid.rig;
 
+import dev.nire9734.epicfightposture.compat.humanoid.retarget.HumanoidBindRefiner;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.BodyBounds;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidJoint;
 import dev.nire9734.epicfightposture.compat.humanoid.skeleton.HumanoidSkeletonDescriptor;
@@ -48,6 +49,7 @@ public final class HumanoidSkeletonResolver {
         recoverCollapsedSourceJoints(snapshot, resolved);
         completeVirtualJoints(resolved);
         repairCollapsedInteriorJoints(resolved);
+        recoverInvertedTorsoAxis(resolved);
 
         List<HumanoidJoint> missing = HumanoidTopology.ORDER.stream()
                 .filter(joint -> !resolved.containsKey(joint))
@@ -294,6 +296,42 @@ public final class HumanoidSkeletonResolver {
                 SkeletonVec3.lerp(proximalPosition, terminalPosition, 0.5F),
                 confidence
         ));
+    }
+
+    /**
+     * Recovers upright CHEST/SPINE pivots when an authored humanoid rig reports
+     * CHEST.y <= ROOT.y while both HEAD and the shoulder midpoint sit strictly
+     * above ROOT.y (zero Mob IDs; shared by ModelPart, Lionfish, and GeckoLib).
+     */
+    private static void recoverInvertedTorsoAxis(
+            EnumMap<HumanoidJoint, SemanticJointCandidate> joints) {
+        HumanoidJoint[] required = {
+                HumanoidJoint.ROOT, HumanoidJoint.SPINE, HumanoidJoint.CHEST,
+                HumanoidJoint.HEAD, HumanoidJoint.SHOULDER_LEFT, HumanoidJoint.SHOULDER_RIGHT
+        };
+        EnumMap<HumanoidJoint, SkeletonVec3> positions = new EnumMap<>(HumanoidJoint.class);
+        for (HumanoidJoint j : required) {
+            SemanticJointCandidate c = joints.get(j);
+            if (c == null) return;
+            positions.put(j, c.bindModelPosition());
+        }
+        HumanoidBindRefiner.TorsoCorrection correction =
+                HumanoidBindRefiner.correctInvertedTorsoAxis(positions);
+        if (!correction.corrected()) {
+            return;
+        }
+        for (HumanoidJoint target : new HumanoidJoint[]{HumanoidJoint.SPINE, HumanoidJoint.CHEST}) {
+            SemanticJointCandidate prev = joints.get(target);
+            SkeletonVec3 recovered = correction.positions().get(target);
+            if (prev == null || recovered == null) continue;
+            joints.put(target, new SemanticJointCandidate(
+                    target,
+                    recovered,
+                    prev.sourceNodeId(),
+                    prev.origin() == JointOrigin.VIRTUAL ? JointOrigin.VIRTUAL : JointOrigin.INFERRED_FROM_GEOMETRY,
+                    Math.min(prev.confidence(), GEOMETRY_RECOVERY_CONFIDENCE)
+            ));
+        }
     }
 
     private static void inferBetween(
