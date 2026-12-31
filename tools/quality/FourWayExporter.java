@@ -185,6 +185,8 @@ public final class FourWayExporter {
 
             double maxParityModel = 0.0;
             double maxParitySkin = 0.0;
+            double maxAvsCModel = 0.0;
+            double maxAvsCSkin = 0.0;
             double maxPolarDistB = 0.0;
             double maxPolarDistD = 0.0;
             double maxAbJointDelta = 0.0;
@@ -201,6 +203,23 @@ public final class FourWayExporter {
             List<int[]> wIdxC = readJointIds(bindC.mesh.getAsJsonArray("weightIndices"));
             int[] countsA = readIntArray(meshA.getAsJsonArray("counts"));
             int[] countsC = readIntArray(bindC.mesh.getAsJsonArray("counts"));
+
+            int origVertCount = posA.size();
+            boolean hasSharedOrigVerts = posC.size() >= origVertCount;
+            double[][] origEdgeData = extractCommonEdges(meshA, posA, 0.05, 4000);
+            int sliverEdgeCount = countSliverEdges(meshA, posA, 0.05);
+            int[][] origTris = extractOriginalTriangles(meshA, posA, 1.0E-4, 4000);
+            double[] origTriAreas = computeTriangleAreas(posA, origTris);
+            int[][] seamPairs = extractSeamPairs(posA, jtsA, wIdxA, weightsPoolA, countsA, 2000);
+
+            double[] commonEdgeP95 = new double[]{1, 1, 1, 1};
+            double[] commonEdgeMax = new double[]{1, 1, 1, 1};
+            double[] areaDistP95 = new double[4];
+            double[] areaDistMax = new double[4];
+            double[] seamGapMax = new double[4];
+            double[] vertDispSum = new double[4];
+            double[] vertDispMax = new double[4];
+            int vertDispSamples = 0;
 
             double midShoulderY = isBiped
                     ? 0.5 * (targetBindA.bindModel().get(targetBindA.indexOf("Arm_R")).ty()
@@ -228,7 +247,7 @@ public final class FourWayExporter {
                 }
                 List<AffineMat3x4> srcPose = parseMatrixList(srcFrames.get(fi).getAsJsonObject().getAsJsonArray("model"));
 
-                // Q-01 parity check: compare Java PoseRetargeting.CURRENT vs real captured EF output.
+                // Q-01 / PARITY-01 check: compare Java PoseRetargeting.CURRENT vs real captured EF output (by canonical joint ID).
                 RetargetPose curA = PoseRetargeting.CURRENT.retarget(sourceBind, srcPose, targetBindA, opts);
                 List<AffineMat3x4> efModel = parseMatrixList(efFrame.getAsJsonArray("model"));
                 List<AffineMat3x4> efSkin = parseMatrixList(efFrame.getAsJsonArray("skin"));
@@ -247,6 +266,10 @@ public final class FourWayExporter {
 
                 // Variant C: new BIND + Java CURRENT
                 RetargetPose poseC = PoseRetargeting.CURRENT.retarget(sourceBind, srcPose, bindC.rig, optsC);
+                for (int j = 0; j < targetBindA.jointCount(); j++) {
+                    maxAvsCModel = Math.max(maxAvsCModel, matDiff(efModel.get(j), poseC.modelTransforms().get(j)));
+                    maxAvsCSkin = Math.max(maxAvsCSkin, matDiff(efSkin.get(j), poseC.skinMatrices().get(j)));
+                }
                 framesC.add(frameJson(time, poseC));
 
                 // Variant D: new BIND + Java REFERENCE_FIT
@@ -254,7 +277,7 @@ public final class FourWayExporter {
                 maxPolarDistD = Math.max(maxPolarDistD, poseD.maxPolarDistortion());
                 framesD.add(frameJson(time, poseD));
 
-                // Evaluate geometric metrics on every 4th frame (non-trivial edge stretch + upper torso drift).
+                // Evaluate geometric & METRIC-01 common-reference-point metrics every 4th frame.
                 if (fi % 4 == 0) {
                     if (!upperTorsoVertsA.isEmpty() && chestIdx >= 0) {
                         maxUpperTorsoErrA = Math.max(maxUpperTorsoErrA,
@@ -266,8 +289,51 @@ public final class FourWayExporter {
                     }
                     maxEdgeRatioA = Math.max(maxEdgeRatioA, maxEdgeStretch(posA, jtsA, wIdxA, weightsPoolA, countsA, edgesA, efSkin));
                     maxEdgeRatioC = Math.max(maxEdgeRatioC, maxEdgeStretch(posC, jtsC, wIdxC, weightsPoolC, countsC, edgesC, poseC.skinMatrices()));
+
+                    if (hasSharedOrigVerts) {
+                        double[][] pA = skinFirstN(posA, jtsA, wIdxA, weightsPoolA, countsA, origVertCount, efSkin);
+                        double[][] pB = skinFirstN(posA, jtsA, wIdxA, weightsPoolA, countsA, origVertCount, poseB.skinMatrices());
+                        double[][] pC = skinFirstN(posC, jtsC, wIdxC, weightsPoolC, countsC, origVertCount, poseC.skinMatrices());
+                        double[][] pD = skinFirstN(posC, jtsC, wIdxC, weightsPoolC, countsC, origVertCount, poseD.skinMatrices());
+                        double[][][] allP = new double[][][]{pA, pB, pC, pD};
+                        for (int vi = 0; vi < 4; vi++) {
+                            double[] es = evalCommonEdgeStretch(allP[vi], origEdgeData);
+                            commonEdgeP95[vi] = Math.max(commonEdgeP95[vi], es[0]);
+                            commonEdgeMax[vi] = Math.max(commonEdgeMax[vi], es[1]);
+                            double[] ad = evalAreaDistortion(allP[vi], origTris, origTriAreas);
+                            areaDistP95[vi] = Math.max(areaDistP95[vi], ad[0]);
+                            areaDistMax[vi] = Math.max(areaDistMax[vi], ad[1]);
+                            seamGapMax[vi] = Math.max(seamGapMax[vi], evalSeamGap(allP[vi], seamPairs));
+                        }
+                        for (int u = 0; u < origVertCount; u++) {
+                            for (int vi = 1; vi < 4; vi++) {
+                                double d = dist3(allP[vi][u], pA[u]);
+                                vertDispSum[vi] += d;
+                                vertDispMax[vi] = Math.max(vertDispMax[vi], d);
+                            }
+                        }
+                        vertDispSamples += origVertCount;
+                    }
                 }
             }
+
+            boolean parityOk = hasSourceFrames && maxParityModel <= 1.0E-4 && maxParitySkin <= 1.0E-4;
+            boolean bindUnchanged = bindC.notes.isEmpty();
+            boolean aEqualsCOk = !bindUnchanged || (hasSourceFrames && maxAvsCModel <= 1.0E-4 && maxAvsCSkin <= 1.0E-4);
+            boolean baseAssetsOk = capture.has("texture") && capture.has("mesh");
+            JsonObject variantStatuses = new JsonObject();
+            variantStatuses.addProperty("A", !baseAssetsOk ? "MISSING_RENDER_ASSETS"
+                    : (!hasSourceFrames ? "PARITY_UNVERIFIED"
+                    : (parityOk ? "VERIFIED_BASELINE" : "PARITY_MISMATCH")));
+            variantStatuses.addProperty("B", !baseAssetsOk ? "MISSING_RENDER_ASSETS"
+                    : (!hasSourceFrames ? "UNAVAILABLE"
+                    : (parityOk ? "GENERATED" : "PARITY_MISMATCH")));
+            variantStatuses.addProperty("C", !baseAssetsOk ? "MISSING_RENDER_ASSETS"
+                    : (!hasSourceFrames ? "UNAVAILABLE"
+                    : ((!parityOk || !aEqualsCOk) ? "PARITY_MISMATCH" : "GENERATED")));
+            variantStatuses.addProperty("D", !baseAssetsOk ? "MISSING_RENDER_ASSETS"
+                    : (!hasSourceFrames ? "UNAVAILABLE"
+                    : ((!parityOk || !aEqualsCOk) ? "PARITY_MISMATCH" : "GENERATED")));
 
             JsonObject clipEntry = new JsonObject();
             clipEntry.addProperty("animation", clipObj.has("animation") ? clipObj.get("animation").getAsString() : clipKey);
@@ -284,8 +350,15 @@ public final class FourWayExporter {
             vf.add("C", hasSourceFrames ? framesC : null);
             vf.add("D", hasSourceFrames ? framesD : null);
             clipEntry.add("variants", vf);
+            clipEntry.add("variantStatuses", variantStatuses);
             if (!hasSourceFrames) {
                 clipEntry.addProperty("unavailableReason", "sourceFrames missing or length mismatch; B/C/D not substituted");
+            } else if (!parityOk) {
+                clipEntry.addProperty("parityHeldReason", String.format(
+                        "基準不一致 (model=%.6f, skin=%.6f > 1e-4) のため比較保留", maxParityModel, maxParitySkin));
+            } else if (!aEqualsCOk) {
+                clipEntry.addProperty("parityHeldReason", String.format(
+                        "BIND未変更時にA≠C (model=%.6f, skin=%.6f)", maxAvsCModel, maxAvsCSkin));
             }
             clipsOut.add(clipKey, clipEntry);
 
@@ -294,12 +367,18 @@ public final class FourWayExporter {
             cs.addProperty("frames", nFrames);
             cs.addProperty("reference", refKey);
             cs.addProperty("hasSourceFrames", hasSourceFrames);
+            cs.addProperty("bindUnchanged", bindUnchanged);
+            cs.addProperty("parityOk", parityOk);
+            cs.addProperty("aEqualsCOk", aEqualsCOk);
+            cs.add("variantStatuses", variantStatuses);
             cs.addProperty("rootHeightRatio", round(rootRatio, 4));
             cs.addProperty("torsoHeightRatio", round(torsoRatio, 4));
             cs.addProperty("shoulderSpanRatio", round(shoulderRatio, 4));
             cs.addProperty("chosenScale", round(chosenScale, 4));
             cs.addProperty("parityCurrentVsEfModel", round(maxParityModel, 6));
             cs.addProperty("parityCurrentVsEfSkin", round(maxParitySkin, 6));
+            cs.addProperty("aVsCModelDiff", round(maxAvsCModel, 6));
+            cs.addProperty("aVsCSkinDiff", round(maxAvsCSkin, 6));
             cs.addProperty("maxPolarDistortionB", round(maxPolarDistB, 6));
             cs.addProperty("maxPolarDistortionD", round(maxPolarDistD, 6));
             cs.addProperty("maxAvsBJointDelta", round(maxAbJointDelta, 5));
@@ -307,18 +386,42 @@ public final class FourWayExporter {
             cs.addProperty("upperTorsoVsChestC", round(maxUpperTorsoErrC, 4));
             cs.addProperty("maxEdgeStretchRatioA", round(maxEdgeRatioA, 4));
             cs.addProperty("maxEdgeStretchRatioC", round(maxEdgeRatioC, 4));
+            // METRIC-01: common reference-point metrics evaluated identically on original mesh vertices/edges/tris.
+            cs.addProperty("origEdgeCount", origEdgeData.length);
+            cs.addProperty("sliverEdgeCount", sliverEdgeCount);
+            cs.addProperty("origTriCount", origTris.length);
+            cs.addProperty("seamPairCount", seamPairs.length);
+            JsonObject commonMetrics = new JsonObject();
+            String[] vk = new String[]{"A", "B", "C", "D"};
+            for (int vi = 0; vi < 4; vi++) {
+                JsonObject m = new JsonObject();
+                m.addProperty("edgeStretchP95", round(commonEdgeP95[vi], 4));
+                m.addProperty("edgeStretchMax", round(commonEdgeMax[vi], 4));
+                m.addProperty("areaDistP95", round(areaDistP95[vi], 4));
+                m.addProperty("areaDistMax", round(areaDistMax[vi], 4));
+                m.addProperty("seamGapMax", round(seamGapMax[vi], 4));
+                if (vi > 0 && vertDispSamples > 0) {
+                    m.addProperty("vertDispVsAMean", round(vertDispSum[vi] / vertDispSamples, 4));
+                    m.addProperty("vertDispVsAMax", round(vertDispMax[vi], 4));
+                }
+                commonMetrics.add(vk[vi], m);
+            }
+            cs.add("commonMetrics", commonMetrics);
             clipsSummary.add(clipKey, cs);
         }
 
         mobSummary.add("clips", clipsSummary);
+        JsonObject layerSummary = summarizeExtraLayers(capture);
+        mobSummary.add("layers", layerSummary);
 
         JsonObject payload = new JsonObject();
-        payload.addProperty("schema", 2);
+        payload.addProperty("schema", 3);
         payload.addProperty("id", targetId);
         payload.addProperty("captureMode", capture.has("captureMode") ? capture.get("captureMode").getAsString() : "attached");
         payload.addProperty("scaleMode", scaleMode);
         if (capture.has("texture")) payload.add("texture", capture.get("texture"));
         if (capture.has("sourceDraw")) payload.add("sourceDraw", capture.get("sourceDraw"));
+        if (capture.has("extraLayers")) payload.add("extraLayers", capture.get("extraLayers"));
         payload.add("references", refs);
         payload.add("variants", variantDefs);
         payload.add("clips", clipsOut);
@@ -678,30 +781,47 @@ public final class FourWayExporter {
         return o;
     }
 
+    /**
+     * PARITY-01: Index joints strictly by their canonical runtime {@code joint.getId()}
+     * (0..n-1) rather than DFS traversal order. Native rigs such as Enderman emit
+     * DFS-ordered joint arrays while model/skin matrices and mesh vertex weights are
+     * always indexed by {@code joint.getId()}. Fails closed on duplicate, negative,
+     * or non-contiguous IDs.
+     */
     private static BindRig parseBindRig(String id, JsonArray jointsArr) {
         int n = jointsArr.size();
-        Map<Integer, Integer> idToIndex = new HashMap<>();
-        List<String> names = new ArrayList<>(n);
-        int[] rawParents = new int[n];
-        List<AffineMat3x4> locals = new ArrayList<>(n);
+        String[] namesArr = new String[n];
+        int[] parents = new int[n];
+        AffineMat3x4[] localsArr = new AffineMat3x4[n];
+        boolean[] seen = new boolean[n];
+        int root = -1;
         for (int i = 0; i < n; i++) {
             JsonObject j = jointsArr.get(i).getAsJsonObject();
-            idToIndex.put(j.get("id").getAsInt(), i);
-            names.add(j.get("name").getAsString());
-            rawParents[i] = j.get("parent").getAsInt();
-            locals.add(parseMatrix(j.getAsJsonArray("local")));
-        }
-        int[] parents = new int[n];
-        int root = 0;
-        for (int i = 0; i < n; i++) {
-            if (rawParents[i] < 0) {
-                parents[i] = -1;
-                root = i;
-            } else {
-                parents[i] = idToIndex.get(rawParents[i]);
+            int jid = j.get("id").getAsInt();
+            if (jid < 0 || jid >= n || seen[jid]) {
+                throw new IllegalArgumentException(
+                        "Non-contiguous or duplicate joint ID " + jid + " in rig " + id + " (count=" + n + ")");
+            }
+            seen[jid] = true;
+            namesArr[jid] = j.get("name").getAsString();
+            int p = j.get("parent").getAsInt();
+            if (p >= n || p < -1 || p == jid) {
+                throw new IllegalArgumentException(
+                        "Invalid parent ID " + p + " for joint " + jid + " in rig " + id);
+            }
+            parents[jid] = p;
+            localsArr[jid] = parseMatrix(j.getAsJsonArray("local"));
+            if (p < 0) {
+                if (root >= 0) {
+                    throw new IllegalArgumentException("Multiple root joints in rig " + id);
+                }
+                root = jid;
             }
         }
-        return BindRig.fromLocal(id, names, parents, locals, root);
+        if (root < 0) {
+            throw new IllegalArgumentException("No root joint found in rig " + id);
+        }
+        return BindRig.fromLocal(id, List.of(namesArr), parents, List.of(localsArr), root);
     }
 
     private static boolean hasJoints(BindRig rig, String... required) {
@@ -873,5 +993,201 @@ public final class FourWayExporter {
     private static double dist3(double[] a, double[] b) {
         double dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static JsonObject summarizeExtraLayers(JsonObject capture) {
+        JsonObject out = new JsonObject();
+        int total = 0, primaryReuse = 0, staticBind = 0, conditionalHidden = 0, errors = 0, missingTex = 0;
+        if (capture.has("extraLayers") && capture.get("extraLayers").isJsonArray()) {
+            for (JsonElement el : capture.getAsJsonArray("extraLayers")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject layer = el.getAsJsonObject();
+                total++;
+                String mode = layer.has("mode") ? layer.get("mode").getAsString() : "";
+                switch (mode) {
+                    case "primary_mesh_reuse" -> primaryReuse++;
+                    case "static_bind_geometry" -> staticBind++;
+                    case "conditional_not_emitted" -> conditionalHidden++;
+                    case "capture_error" -> errors++;
+                    default -> {}
+                }
+                if (layer.has("textureMissing") && layer.get("textureMissing").getAsBoolean()) {
+                    missingTex++;
+                }
+            }
+        }
+        out.addProperty("total", total);
+        out.addProperty("primaryMeshReuse", primaryReuse);
+        out.addProperty("staticBindGeometry", staticBind);
+        out.addProperty("conditionalNotEmitted", conditionalHidden);
+        out.addProperty("captureErrors", errors);
+        out.addProperty("missingTextures", missingTex);
+        return out;
+    }
+
+    private static double[][] extractCommonEdges(JsonObject mesh, List<double[]> pos, double minLen, int maxEdges) {
+        Set<Long> seen = new HashSet<>();
+        List<double[]> list = new ArrayList<>();
+        double minSq = minLen * minLen;
+        for (Map.Entry<String, JsonElement> pe : mesh.getAsJsonObject("parts").entrySet()) {
+            JsonObject part = pe.getValue().getAsJsonObject();
+            if (part.get("hidden").getAsBoolean()) continue;
+            JsonArray corners = part.getAsJsonArray("corners");
+            for (int i = 0; i + 2 < corners.size() && list.size() < maxEdges; i += 3) {
+                int a = corners.get(i).getAsJsonArray().get(0).getAsInt();
+                int b = corners.get(i + 1).getAsJsonArray().get(0).getAsInt();
+                int c = corners.get(i + 2).getAsJsonArray().get(0).getAsInt();
+                int[][] pairs = new int[][]{{a, b}, {b, c}, {c, a}};
+                for (int[] pr : pairs) {
+                    int lo = Math.min(pr[0], pr[1]), hi = Math.max(pr[0], pr[1]);
+                    long key = (((long) lo) << 32) | (hi & 0xffffffffL);
+                    if (!seen.add(key)) continue;
+                    double dx = pos.get(lo)[0] - pos.get(hi)[0];
+                    double dy = pos.get(lo)[1] - pos.get(hi)[1];
+                    double dz = pos.get(lo)[2] - pos.get(hi)[2];
+                    double sq = dx * dx + dy * dy + dz * dz;
+                    if (sq < minSq) continue;
+                    list.add(new double[]{lo, hi, Math.sqrt(sq)});
+                }
+            }
+        }
+        return list.toArray(new double[0][]);
+    }
+
+    private static int countSliverEdges(JsonObject mesh, List<double[]> pos, double minLen) {
+        Set<Long> seen = new HashSet<>();
+        int count = 0;
+        double minSq = minLen * minLen;
+        for (Map.Entry<String, JsonElement> pe : mesh.getAsJsonObject("parts").entrySet()) {
+            JsonObject part = pe.getValue().getAsJsonObject();
+            if (part.get("hidden").getAsBoolean()) continue;
+            JsonArray corners = part.getAsJsonArray("corners");
+            for (int i = 0; i + 2 < corners.size(); i += 3) {
+                int a = corners.get(i).getAsJsonArray().get(0).getAsInt();
+                int b = corners.get(i + 1).getAsJsonArray().get(0).getAsInt();
+                int c = corners.get(i + 2).getAsJsonArray().get(0).getAsInt();
+                for (int[] pr : new int[][]{{a, b}, {b, c}, {c, a}}) {
+                    int lo = Math.min(pr[0], pr[1]), hi = Math.max(pr[0], pr[1]);
+                    long key = (((long) lo) << 32) | (hi & 0xffffffffL);
+                    if (!seen.add(key)) continue;
+                    double dx = pos.get(lo)[0] - pos.get(hi)[0];
+                    double dy = pos.get(lo)[1] - pos.get(hi)[1];
+                    double dz = pos.get(lo)[2] - pos.get(hi)[2];
+                    double sq = dx * dx + dy * dy + dz * dz;
+                    if (sq >= 1.0E-6 && sq < minSq) count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int[][] extractOriginalTriangles(JsonObject mesh, List<double[]> pos, double minArea, int maxTris) {
+        List<int[]> list = new ArrayList<>();
+        for (Map.Entry<String, JsonElement> pe : mesh.getAsJsonObject("parts").entrySet()) {
+            JsonObject part = pe.getValue().getAsJsonObject();
+            if (part.get("hidden").getAsBoolean()) continue;
+            JsonArray corners = part.getAsJsonArray("corners");
+            for (int i = 0; i + 2 < corners.size() && list.size() < maxTris; i += 3) {
+                int a = corners.get(i).getAsJsonArray().get(0).getAsInt();
+                int b = corners.get(i + 1).getAsJsonArray().get(0).getAsInt();
+                int c = corners.get(i + 2).getAsJsonArray().get(0).getAsInt();
+                if (triArea(pos.get(a), pos.get(b), pos.get(c)) >= minArea) {
+                    list.add(new int[]{a, b, c});
+                }
+            }
+        }
+        return list.toArray(new int[0][]);
+    }
+
+    private static double[] computeTriangleAreas(List<double[]> pos, int[][] tris) {
+        double[] out = new double[tris.length];
+        for (int i = 0; i < tris.length; i++) {
+            out[i] = triArea(pos.get(tris[i][0]), pos.get(tris[i][1]), pos.get(tris[i][2]));
+        }
+        return out;
+    }
+
+    private static double triArea(double[] a, double[] b, double[] c) {
+        double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+        double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        double cx = uy * vz - uz * vy;
+        double cy = uz * vx - ux * vz;
+        double cz = ux * vy - uy * vx;
+        return 0.5 * Math.sqrt(cx * cx + cy * cy + cz * cz);
+    }
+
+    private static int[][] extractSeamPairs(
+            List<double[]> pos, List<int[]> jts, List<int[]> wIdx, double[] pool, int[] counts, int maxPairs) {
+        // Bucket vertices by 1mm quantized rest position; pair coincident vertices whose weights differ.
+        Map<String, List<Integer>> buckets = new HashMap<>();
+        for (int i = 0; i < pos.size(); i++) {
+            double[] p = pos.get(i);
+            String key = Math.round(p[0] * 1000) + "," + Math.round(p[1] * 1000) + "," + Math.round(p[2] * 1000);
+            buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(i);
+        }
+        List<int[]> pairs = new ArrayList<>();
+        for (List<Integer> group : buckets.values()) {
+            if (group.size() < 2) continue;
+            for (int i = 0; i < group.size() && pairs.size() < maxPairs; i++) {
+                int a = group.get(i);
+                for (int k = i + 1; k < group.size() && pairs.size() < maxPairs; k++) {
+                    int b = group.get(k);
+                    if (dist3(pos.get(a), pos.get(b)) > 2.0E-3) continue;
+                    if (sameWeights(jts.get(a), wIdx.get(a), counts[a], jts.get(b), wIdx.get(b), counts[b], pool)) {
+                        continue;
+                    }
+                    pairs.add(new int[]{a, b});
+                }
+            }
+        }
+        return pairs.toArray(new int[0][]);
+    }
+
+    private static boolean sameWeights(int[] ja, int[] wa, int ca, int[] jb, int[] wb, int cb, double[] pool) {
+        if (ca != cb) return false;
+        for (int i = 0; i < ca; i++) {
+            if (ja[i] != jb[i] || Math.abs(pool[wa[i]] - pool[wb[i]]) > 1.0E-3) return false;
+        }
+        return true;
+    }
+
+    private static double[][] skinFirstN(
+            List<double[]> pos, List<int[]> jts, List<int[]> wIdx, double[] pool, int[] counts,
+            int n, List<AffineMat3x4> skin) {
+        double[][] out = new double[n][];
+        for (int i = 0; i < n; i++) {
+            out[i] = skinPoint(pos.get(i), jts.get(i), wIdx.get(i), pool, counts[i], skin);
+        }
+        return out;
+    }
+
+    private static double[] evalCommonEdgeStretch(double[][] posed, double[][] edges) {
+        if (edges.length == 0) return new double[]{1.0, 1.0};
+        double[] ratios = new double[edges.length];
+        for (int i = 0; i < edges.length; i++) {
+            int a = (int) edges[i][0], b = (int) edges[i][1];
+            ratios[i] = dist3(posed[a], posed[b]) / edges[i][2];
+        }
+        java.util.Arrays.sort(ratios);
+        return new double[]{ratios[Math.min(ratios.length - 1, (int) Math.floor(ratios.length * 0.95))], ratios[ratios.length - 1]};
+    }
+
+    private static double[] evalAreaDistortion(double[][] posed, int[][] tris, double[] restAreas) {
+        if (tris.length == 0) return new double[]{0.0, 0.0};
+        double[] errs = new double[tris.length];
+        for (int i = 0; i < tris.length; i++) {
+            double area = triArea(posed[tris[i][0]], posed[tris[i][1]], posed[tris[i][2]]);
+            errs[i] = Math.abs(area / restAreas[i] - 1.0);
+        }
+        java.util.Arrays.sort(errs);
+        return new double[]{errs[Math.min(errs.length - 1, (int) Math.floor(errs.length * 0.95))], errs[errs.length - 1]};
+    }
+
+    private static double evalSeamGap(double[][] posed, int[][] seamPairs) {
+        double max = 0.0;
+        for (int[] pr : seamPairs) {
+            max = Math.max(max, dist3(posed[pr[0]], posed[pr[1]]));
+        }
+        return max;
     }
 }

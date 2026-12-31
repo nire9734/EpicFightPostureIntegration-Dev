@@ -377,4 +377,50 @@ class BindRetargetQualityTest {
         assertEquals(1.0, PoseRetargeting.torsoHeightRatio(src, floating), EPS);
         assertEquals(2.0, PoseRetargeting.shoulderSpanRatio(src, floating), EPS);
     }
+
+    @Test
+    void nonDfsJointIdOrderMatchesCanonicalIndexing_PARITY01() {
+        // Synthetic 5-joint rig whose IDs are NOT in DFS order (simulates native rigs like Enderman).
+        // Canonical IDs: 0=Root, 1=Thigh_R, 2=Leg_R, 3=Thigh_L, 4=Knee_R (parent=1).
+        // Skin/model/mesh arrays are always indexed by ID (0..n-1).
+        BindRig canonical = BindRig.fromLocal(
+                "canon",
+                List.of("Root", "Thigh_R", "Leg_R", "Thigh_L", "Knee_R"),
+                new int[]{-1, 0, 1, 0, 1},
+                List.of(
+                        AffineMat3x4.translation(0, 1.0, 0),
+                        AffineMat3x4.translation(0.2, -0.1, 0),
+                        AffineMat3x4.translation(0, -0.4, 0),
+                        AffineMat3x4.translation(-0.2, -0.1, 0),
+                        AffineMat3x4.translation(0, -0.2, 0.05)
+                ),
+                0
+        );
+        List<AffineMat3x4> srcPose = List.of(
+                rotY(0.25, 0.0, 1.05, 0.0),
+                rotY(0.25, 0.0, 1.05, 0.0).multiply(rotX(0.5).withTranslation(0.2, -0.1, 0)),
+                rotY(0.25, 0.0, 1.05, 0.0).multiply(rotX(0.5).withTranslation(0.2, -0.1, 0)).multiply(rotX(-0.6).withTranslation(0, -0.4, 0)),
+                rotY(0.25, 0.0, 1.05, 0.0).multiply(rotX(-0.3).withTranslation(-0.2, -0.1, 0)),
+                rotY(0.25, 0.0, 1.05, 0.0).multiply(rotX(0.5).withTranslation(0.2, -0.1, 0)).multiply(AffineMat3x4.translation(0, -0.2, 0.05))
+        );
+        RetargetPose out = PoseRetargeting.CURRENT.retarget(
+                canonical, srcPose, canonical, RetargetOptions.uniformScale(RootTransferMode.ROTATION_AND_VERTICAL_OFFSET, 1.0));
+        // When indexed by true ID, CURRENT matches source pose with exact invBind skinning even when
+        // child joint Knee_R (id=4) appears after sibling Thigh_L (id=3).
+        for (int id = 0; id < canonical.jointCount(); id++) {
+            AffineMat3x4 expectedSkin = srcPose.get(id).multiply(canonical.inverseBindModel().get(id));
+            assertEquals(0.0, out.skinMatrices().get(id).linearFrobeniusDistance(expectedSkin), EPS);
+            assertEquals(expectedSkin.tx(), out.skinMatrices().get(id).tx(), EPS);
+            assertEquals(expectedSkin.ty(), out.skinMatrices().get(id).ty(), EPS);
+            assertEquals(expectedSkin.tz(), out.skinMatrices().get(id).tz(), EPS);
+        }
+        // Re-evaluating with parentFirstOrder() guarantees parent always precedes child.
+        int[] order = canonical.parentFirstOrder();
+        int[] pos = new int[order.length];
+        for (int k = 0; k < order.length; k++) pos[order[k]] = k;
+        for (int id = 0; id < canonical.jointCount(); id++) {
+            int p = canonical.parentOf(id);
+            if (p >= 0) assertTrue(pos[p] < pos[id]);
+        }
+    }
 }

@@ -127,7 +127,7 @@ def sampling_path(root, file):
     return member
 
 
-def quality(data):
+def quality(data, sample_step=1, skip_crossings=False):
     points, weights, faces, edges, regions = prepare(data["mesh"])
     joints = data["joints"]
     root = next(j["id"] for j in joints if j["parent"] == -1)
@@ -144,14 +144,20 @@ def quality(data):
                                   for a in vertices for b in regions[anchor])
             seams.append((joint, anchor, distance, a, b))
     owners = {vertex: owner for owner, vertices in regions.items() for vertex in vertices}
-    bind_crossings, bind_truncated = region_crossings(rest, faces, owners)
+    if skip_crossings:
+        bind_crossings, bind_truncated = set(), True
+    else:
+        bind_crossings, bind_truncated = region_crossings(rest, faces, owners)
     detached = data.get("captureMode") == "detached_multipart"
     result = {"captureMode": "detached_multipart" if detached else "attached",
+              "sampleStep": sample_step,
+              "crossingsEvaluated": not skip_crossings,
               "nativeBindError": verify(points, weights, bind),
               "nativeLivePoseError": None if detached else verify(points, weights, data["live"]),
               "bindDraw": verify_draw(points, weights, data["mesh"], bind),
               "liveDraw": None if detached else verify_draw(points, weights, data["mesh"], data["live"]),
-              "bindCrossings": len(bind_crossings), "bindCrossingBudgetExceeded": bind_truncated, "clips": {}}
+              "bindCrossings": None if skip_crossings else len(bind_crossings),
+              "bindCrossingBudgetExceeded": bind_truncated, "clips": {}}
     for action, clip in data["clips"].items():
         frames = clip.get("frames")
         if not frames:
@@ -176,13 +182,16 @@ def quality(data):
                 if name not in peaks or value > peaks[name]["value"]:
                     peaks[name] = {"value": value, "frame": sample, "time": frame["time"], "witness": witness}
 
-            posed = list(skin(points, weights, frame["skin"]))
+            # Always verify nativeVertexError and nativeDraw on every frame!
             record("nativeVertexError", verify(points, weights, frame))
             draw = verify_draw(points, weights, data["mesh"], frame)
             if draw is not None:
                 draws += 1
                 record("nativeDrawPositionError", draw["positionError"])
                 record("nativeDrawUvError", draw["uvError"])
+            if sample % sample_step != 0 and sample != len(frames) - 1:
+                continue
+            posed = list(skin(points, weights, frame["skin"]))
             record("rootTravel", math.dist(root_start, transform(frame["model"][root], (0, 0, 0))), root)
             if posed:
                 floor, vertex = min((y, i) for i, (_, y, _) in enumerate(posed))
@@ -200,7 +209,7 @@ def quality(data):
                         record("cornerCosineDeparture", abs(original_cos - posed_cos), [a,b,c])
             for joint, anchor, baseline, a, b in seams:
                 record("seamGrowth", max(0, math.dist(posed[a], posed[b]) - baseline), [joint, anchor, a, b])
-            if sample % 15 == 0 and not bind_truncated:
+            if not skip_crossings and sample % 15 == 0 and not bind_truncated:
                 intersections, truncated = region_crossings(posed, faces, owners)
                 if truncated:
                     crossing_truncated += 1
@@ -250,19 +259,21 @@ def write_preview(output, inventory, models):
     output.write_text(template.replace("__BASE_DATA__", payload), encoding="utf-8")
 
 
-def build(capture, output):
+def build(capture, output, sample_step=1, skip_crossings=False, mobs_filter=None):
     inventory = json.loads((capture / "inventory.json").read_text(encoding="utf-8"))
     models = {}
     report = {}
     for target, row in inventory.items():
         if "file" not in row:
             continue
+        if mobs_filter and target not in mobs_filter:
+            continue
         source = sampling_path(capture, row["file"])
         model = json.loads(source.read_text(encoding="utf-8"))
         if model["schema"] != 1 or model["id"] != target:
             raise ValueError(f"unexpected fixture identity: {source.name}")
         if "mesh" in model:
-            report[target] = quality(model)
+            report[target] = quality(model, sample_step=sample_step, skip_crossings=skip_crossings)
             for frame in (model["bind"], model["live"]):
                 frame.pop("nativeDraw", None)
             for clip in model["clips"].values():
@@ -278,8 +289,9 @@ def build(capture, output):
     draw_errors += [c["peaks"][field]["value"] for v in report.values() for c in v["clips"].values()
                     for field in ("nativeDrawPositionError", "nativeDrawUvError") if field in c["peaks"]]
     detached_count = sum(v["captureMode"] == "detached_multipart" for v in report.values())
-    print(f"targets={len(inventory)} nativePairs={len(report) - detached_count} detachedPairs={detached_count}"
+    print(f"targets={len(inventory)} evaluated={len(report)} nativePairs={len(report) - detached_count} detachedPairs={detached_count}"
           f" sampledClips={sum(len(v['clips']) for v in report.values())}"
+          f" sampleStep={sample_step} crossings={'off' if skip_crossings else 'on'}"
           f" replayVertexMax={max(errors, default=0):.6g} replayDrawMax={max(draw_errors, default=0):.6g}")
     if not report or max(errors) > 1e-4 or max(draw_errors, default=0) > 1e-4:
         raise ValueError("native replay verification failed or absent")
@@ -293,8 +305,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--sample-step", type=int, default=1, help="Stride for heavy edge/face/seam metrics (native vertex/draw parity always checked on every frame)")
+    parser.add_argument("--no-crossings", action="store_true", help="Skip triangle-triangle region_crossings (reported as crossingsEvaluated=false)")
+    parser.add_argument("--mobs", type=str, default="", help="Comma-separated entity IDs to evaluate")
     args = parser.parse_args()
-    build(local_path(args.capture), local_path(args.output))
+    if args.sample_step < 1:
+        raise ValueError("--sample-step must be >= 1")
+    mobs = {m.strip() for m in args.mobs.split(",") if m.strip()} or None
+    build(local_path(args.capture), local_path(args.output),
+          sample_step=args.sample_step, skip_crossings=args.no_crossings, mobs_filter=mobs)
 
 
 if __name__ == "__main__":

@@ -362,6 +362,21 @@ public final class BaseCapture {
         data.put("joints", joints);
         data.put("originalClipSampling", "registered clip evaluated through native renderer joint modifier; no gameplay events or blending");
         data.put("bind", frame(mesh, arm, new Pose(), true));
+        // Capture additional source RenderLayers generically at Bind Pose via production replay scopes.
+        try {
+            var bindFrame = (Map<String, Object>) data.get("bind");
+            var bindDraw = (List<float[]>) bindFrame.get("nativeDraw");
+            var descriptor = prepared == null ? null : prepared.skeleton().orElse(null);
+            var primaryTex = original == null ? null : ((EntityRenderer) original).getTextureLocation(entity);
+            var extraLayers = dev.nire9734.epicfightposture.compat.humanoid.client.ExtraLayerCaptureBridge.captureLayers(
+                    mc, output, stem, entity, original, arm, mesh, descriptor, primaryTex, bindDraw);
+            if (!extraLayers.isEmpty()) {
+                data.put("extraLayers", extraLayers);
+                row.put("extraLayerCount", extraLayers.size());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            row.put("extraLayersError", e.toString());
+        }
         var live = patch.getAnimator().getPose(0);
         renderer.setJointTransforms(patch, arm, live, 0);
         data.put("live", frame(mesh, arm, live, true));

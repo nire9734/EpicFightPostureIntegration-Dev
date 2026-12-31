@@ -82,6 +82,9 @@ def inline_textures_for_file(capture_dir: Path, payload_path: Path) -> None:
         return "data:image/png;base64," + base64.b64encode(fp.read_bytes()).decode("ascii")
     if "texture" in payload:
         payload["texture"] = enc(payload["texture"])
+    for layer in payload.get("extraLayers") or []:
+        if isinstance(layer, dict) and "texture" in layer:
+            layer["texture"] = enc(layer["texture"])
     for ref in (payload.get("references") or {}).values():
         if isinstance(ref, dict) and "texture" in ref:
             ref["texture"] = enc(ref["texture"])
