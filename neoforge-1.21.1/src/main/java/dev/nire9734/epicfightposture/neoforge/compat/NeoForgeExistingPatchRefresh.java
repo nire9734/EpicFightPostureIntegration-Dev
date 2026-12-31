@@ -260,10 +260,22 @@ public final class NeoForgeExistingPatchRefresh {
                         || !NeoForgeAutoCompatibility.isEnabled(mob.getType())) {
                     continue;
                 }
+                ResourceLocation typeId = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType());
+                boolean readyForResync = !NeoForgeAutoCompatibility.hasPendingArmatureUpdate(typeId)
+                        && !NeoForgeMultipartParentBridge.isQuarantined(mob);
                 try {
                     InstallResult result = refreshMob(mob, level, attachment);
                     if (result == InstallResult.UPDATED) {
                         updated++;
+                        if (readyForResync) {
+                            dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync.resyncAfterApproval(mob);
+                        }
+                    } else if (result == InstallResult.SKIPPED_OWNED_READY) {
+                        // C-08: ensure clients that ran StartTracking before approval receive
+                        // the initial Posture snapshot without waiting for a reconnect.
+                        if (readyForResync) {
+                            dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync.resyncAfterApproval(mob);
+                        }
                     } else if (result == InstallResult.DEFERRED) {
                         deferred++;
                         LOGGER.info("EFPI NeoForge deferred live patch refresh for {} ({}) while HOLD_STABILIZING; will attach after stabilization",
@@ -300,7 +312,43 @@ public final class NeoForgeExistingPatchRefresh {
         }
     }
 
-    private enum InstallResult { UPDATED, DEFERRED, SKIPPED }
+    /**
+     * Resyncs Posture HUD state for already-loaded, eligible, initialized EFPI-owned
+     * mobs after a deferred combat update finishes (C-08). Never touches foreign,
+     * uninitialized, quarantined, or still-deferred entities.
+     */
+    public static void resyncApprovedType(MinecraftServer server, ResourceLocation id) {
+        if (server == null || id == null || !server.isSameThread()) {
+            return;
+        }
+        EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
+        if (type == null
+                || !NeoForgeAutoCompatibility.isOwnedByEfpi(type)
+                || !NeoForgeAutoCompatibility.isEnabled(type)
+                || NeoForgeAutoCompatibility.hasPendingArmatureUpdate(id)) {
+            return;
+        }
+        AttachmentType<AttachmentEntityPatchProvider> attachment = EpicFightAttachmentTypes.ENTITY_PATCH.get();
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Entity entity : level.getAllEntities()) {
+                if (!(entity instanceof Mob mob) || mob.isRemoved() || mob.getType() != type) {
+                    continue;
+                }
+                if (NeoForgeMultipartParentBridge.isQuarantined(mob)) {
+                    continue;
+                }
+                EntityPatch<?> current = mob.getData(attachment).getCapability();
+                if (isOurPatch(current)
+                        && ((NeoForgeOwnedPatch) current).initialization().ready()
+                        && !current.uninitialized()
+                        && NeoForgeAutoCompatibility.canUsePatch(current)) {
+                    dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync.resyncAfterApproval(mob);
+                }
+            }
+        }
+    }
+
+    private enum InstallResult { UPDATED, DEFERRED, SKIPPED_OWNED_READY, SKIPPED_FOREIGN }
 
     private static InstallResult refreshMob(Mob mob, Level level,
                                             AttachmentType<AttachmentEntityPatchProvider> attachment) {
@@ -308,10 +356,14 @@ public final class NeoForgeExistingPatchRefresh {
         EntityPatch<?> current = previous.getCapability();
         if (current != null && current.getClass() != GlobalMobPatch.class) {
             // Only finish an EFPI-owned patch that already exists but was never initialized.
-            if (!isOurPatch(current)) return InstallResult.SKIPPED;
+            if (!isOurPatch(current)) return InstallResult.SKIPPED_FOREIGN;
             NeoForgeOwnedPatch owned = (NeoForgeOwnedPatch) current;
             if (owned.initialization().failed()) throw new IllegalStateException("Existing EFPI patch previously failed initialization; unsafe to retry");
-            if (owned.initialization().ready() && !current.uninitialized()) return InstallResult.SKIPPED;
+            if (owned.initialization().ready() && !current.uninitialized()) {
+                return NeoForgeAutoCompatibility.canUsePatch(current)
+                        ? InstallResult.SKIPPED_OWNED_READY
+                        : InstallResult.SKIPPED_FOREIGN;
+            }
             // M-18/M-19R1: capture/ensure WEIGHT and quarantine if restore is incomplete.
             AttributeSnapshot retrySnapshot = captureAndEnsureWeight(mob.getAttributes(), EpicFightAttributes.WEIGHT);
             try {

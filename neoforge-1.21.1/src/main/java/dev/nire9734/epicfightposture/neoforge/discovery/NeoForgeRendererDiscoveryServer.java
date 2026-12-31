@@ -196,15 +196,37 @@ public final class NeoForgeRendererDiscoveryServer {
     // between durable removal and cancellation.
     private static synchronized RendererDiscoveryReportProcessor.Revoked revokeReport(
             String key, net.minecraft.server.MinecraftServer server) {
-        Set<ResourceLocation> previousExtended = RendererDiscoveryStore.pendingTargets().extendedHumanoid();
+        RendererDiscoveryStore.ActiveTargets previous = RendererDiscoveryStore.pendingTargets();
+        Set<ResourceLocation> previousExtended = previous.extendedHumanoid();
         var result = RendererDiscoveryReportProcessor.revoke(key, SESSIONS, UPLOADS,
                 (id, kind) -> NeoForgeAutoCompatibility.registerTrustedDedicatedTarget(server, id, kind),
                 affected -> NeoForgeExistingPatchRefresh.refresh(server, affected));
         if (result.status() == RendererDiscoveryStore.Revocation.REMOVED) {
+            RendererDiscoveryStore.ActiveTargets current = RendererDiscoveryStore.pendingTargets();
             NeoForgeAutoCompatibility.reconcileWithdrawnArmatures(
-                    server, previousExtended, RendererDiscoveryStore.pendingTargets().extendedHumanoid());
+                    server, previousExtended, current.extendedHumanoid());
+            // C-07: clear client Posture HUDs only for EntityTypes that lost final
+            // approval (partial revocation where another OP still approves is untouched).
+            Set<ResourceLocation> withdrawn = withdrawnAll(previous, current);
+            if (!withdrawn.isEmpty()) {
+                dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync
+                        .removeWithdrawnTypes(server, withdrawn);
+            }
         }
         return result;
+    }
+
+    private static Set<ResourceLocation> withdrawnAll(
+            RendererDiscoveryStore.ActiveTargets previous,
+            RendererDiscoveryStore.ActiveTargets current) {
+        Set<ResourceLocation> withdrawn = new java.util.HashSet<>();
+        withdrawn.addAll(previous.vanillaHumanoid());
+        withdrawn.addAll(previous.extendedHumanoid());
+        withdrawn.addAll(previous.vanillaSpider());
+        withdrawn.removeAll(current.vanillaHumanoid());
+        withdrawn.removeAll(current.extendedHumanoid());
+        withdrawn.removeAll(current.vanillaSpider());
+        return withdrawn;
     }
 
     private static void onRegisterCommands(RegisterCommandsEvent event) {

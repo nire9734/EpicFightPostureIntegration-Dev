@@ -425,12 +425,16 @@ public final class VanillaHumanoidCompat {
             }
             if (!RendererDiscoveryStore.isRuntimeApproved(id, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID)) {
                 revertToCanonicalOrDefer(server, id, type, "withdrawn_after_combat");
+                dev.nire9734.epicfightposture.sync.PostureSyncEvents.removeWithdrawnTypes(server, Set.of(id));
                 continue;
             }
             boolean applied = registerTrustedDedicatedTarget(server, id, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID);
             if (applied) {
                 LOGGER.info("EFPI deferred synced armature resolved side=SERVER id={} status={} appliedHash={} gen={}",
                         id, armatureState.status(id), armatureState.appliedHash(id), armatureState.generation(id));
+                if (!armatureState.hasPendingUpdate(id)) {
+                    ForgeExistingPatchRefresh.resyncApprovedType(server, id);
+                }
             }
         }
     }

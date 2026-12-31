@@ -1,33 +1,31 @@
 package dev.nire9734.epicfightposture.neoforge.network;
 
-import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.HashSet;
+import java.util.Set;
 import dev.nire9734.epicfightposture.HookGuard;
 import dev.nire9734.epicfightposture.ExecutionVictimProtection;
 import dev.nire9734.epicfightposture.client.ClientExecutionProtection;
 import dev.nire9734.epicfightposture.NeoForgePostureServerEvents;
 import dev.nire9734.epicfightposture.PostureEngine;
+import dev.nire9734.epicfightposture.PostureSyncTracker;
 import dev.nire9734.epicfightposture.PostureTuning;
 import dev.nire9734.epicfightposture.client.ClientPostureStore;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** Sync only when posture actually changes, with a four-tick periodic fallback. */
+/** Sync only when posture actually changes, via shared {@link PostureSyncTracker}. */
 public final class NeoForgePostureSync {
-    private record Snapshot(float current, float max, boolean broken) {
-        boolean same(Snapshot other) {
-            return other != null
-                    && Float.floatToIntBits(current) == Float.floatToIntBits(other.current)
-                    && Float.floatToIntBits(max) == Float.floatToIntBits(other.max)
-                    && broken == other.broken;
-        }
-    }
-
-    private static final Map<LivingEntity, Snapshot> LAST = new WeakHashMap<>();
+    private static final PostureSyncTracker<LivingEntity, ServerPlayer> TRACKER = new PostureSyncTracker<>();
     private static boolean registered;
 
     public static synchronized void register() {
@@ -42,36 +40,59 @@ public final class NeoForgePostureSync {
 
     public static void syncPeriodic(LivingEntity mob, PostureEngine.SyncState state) {
         if (Math.floorMod(mob.tickCount + mob.getId(), PostureTuning.SYNC_INTERVAL_TICKS) != 0) return;
-        if (state == null) {
-            // As in Forge: a state that became unavailable clears the client HUD entry.
-            removeNow(mob);
-            return;
-        }
-        syncNow(mob, state);
+        TRACKER.syncPeriodic(mob, toSnapshot(state), NeoForgePostureSync::sendTracking);
     }
 
     /** A null state (blacklisted or untracked mob) has nothing to send. */
     public static void syncNow(LivingEntity mob, PostureEngine.SyncState state) {
         if (state == null || mob.level().isClientSide()) return;
-        Snapshot next = new Snapshot(state.current(), state.max(), state.broken());
-        if (next.same(LAST.get(mob))) return;
-        LAST.put(mob, next);
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(mob, packet(mob, next, true));
+        TRACKER.syncIfChanged(mob, toSnapshot(state), NeoForgePostureSync::sendTracking);
     }
 
     /** Pushes an initial pristine snapshot immediately after dynamic Server patch attach (M-08). */
     public static void syncInitialNow(LivingEntity mob) {
         if (mob == null || mob.level().isClientSide()) return;
-        PostureEngine.SyncState state = NeoForgePostureServerEvents.stateForTracking(mob);
-        if (state != null) {
-            syncNow(mob, state);
-        }
+        TRACKER.syncIfChanged(mob, toSnapshot(NeoForgePostureServerEvents.stateForTracking(mob)),
+                NeoForgePostureSync::sendTracking);
+    }
+
+    /**
+     * Forces an initial Posture HUD resync after approval/re-approval or deferred
+     * combat resolution (C-08), even when snapshot values match {@code lastBroadcast}.
+     */
+    public static void resyncAfterApproval(LivingEntity mob) {
+        if (mob == null || mob.level().isClientSide()) return;
+        TRACKER.forceResyncTracking(mob, toSnapshot(NeoForgePostureServerEvents.stateForTracking(mob)),
+                NeoForgePostureSync::sendTracking);
     }
 
     public static void removeNow(LivingEntity mob) {
-        Snapshot old = LAST.remove(mob);
-        if (old != null && !mob.level().isClientSide()) {
-            PacketDistributor.sendToPlayersTrackingEntityAndSelf(mob, packet(mob, old, false));
+        if (mob == null || mob.level().isClientSide()) return;
+        TRACKER.removeIfTracked(mob, NeoForgePostureSync::sendTracking);
+    }
+
+    /**
+     * Unconditionally clears client Posture HUDs for loaded mobs whose EntityType
+     * lost final approval (C-07). Preserves mid-execution victims covered by
+     * {@code keepExcludedExecution}.
+     */
+    public static void removeWithdrawnTypes(MinecraftServer server, Set<ResourceLocation> withdrawnTypes) {
+        if (server == null || withdrawnTypes == null || withdrawnTypes.isEmpty()) return;
+        Set<EntityType<?>> types = new HashSet<>();
+        for (ResourceLocation id : withdrawnTypes) {
+            BuiltInRegistries.ENTITY_TYPE.getOptional(id).ifPresent(types::add);
+        }
+        if (types.isEmpty()) return;
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Entity entity : level.getAllEntities()) {
+                if (!(entity instanceof LivingEntity living) || living.isRemoved() || !types.contains(living.getType())) {
+                    continue;
+                }
+                if (NeoForgePostureServerEvents.stateForSync(living) != null) {
+                    continue;
+                }
+                TRACKER.forceRemoveTracking(living, NeoForgePostureSync::sendTracking);
+            }
         }
     }
 
@@ -81,11 +102,8 @@ public final class NeoForgePostureSync {
         if (ExecutionVictimProtection.active(mob))
             PacketDistributor.sendToPlayer(player, new ExecutionProtectionPayload(mob.getId(), mob.getUUID(), true));
         dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onStartTracking(player, mob);
-        PostureEngine.SyncState state = NeoForgePostureServerEvents.stateForTracking(mob);
-        if (state != null) {
-            Snapshot snapshot = new Snapshot(state.current(), state.max(), state.broken());
-            PacketDistributor.sendToPlayer(player, packet(mob, snapshot, true));
-        }
+        TRACKER.onStartTracking(mob, player, toSnapshot(NeoForgePostureServerEvents.stateForTracking(mob)),
+                NeoForgePostureSync::sendPlayer);
     }
 
     private static void onLeave(EntityLeaveLevelEvent event) {
@@ -94,13 +112,28 @@ public final class NeoForgePostureSync {
             ClientPostureStore.remove(mob.getId(), mob.getUUID());
             ClientExecutionProtection.remove(mob.getId(), mob.getUUID());
         } else {
-            LAST.remove(mob);
+            TRACKER.forget(mob);
             NeoForgePostureServerEvents.forget(mob);
         }
         dev.nire9734.epicfightposture.neoforge.compat.NeoForgeMultipartParentBridge.onEntityLeave(mob);
     }
 
-    private static PostureStatePayload packet(LivingEntity mob, Snapshot value, boolean present) {
+    private static void sendTracking(LivingEntity mob, PostureSyncTracker.Snapshot value, boolean present) {
+        if (!mob.level().isClientSide()) {
+            PacketDistributor.sendToPlayersTrackingEntityAndSelf(mob, packet(mob, value, present));
+        }
+    }
+
+    private static void sendPlayer(LivingEntity mob, ServerPlayer player,
+                                   PostureSyncTracker.Snapshot value, boolean present) {
+        PacketDistributor.sendToPlayer(player, packet(mob, value, present));
+    }
+
+    private static PostureSyncTracker.Snapshot toSnapshot(PostureEngine.SyncState state) {
+        return state == null ? null : new PostureSyncTracker.Snapshot(state.current(), state.max(), state.broken());
+    }
+
+    private static PostureStatePayload packet(LivingEntity mob, PostureSyncTracker.Snapshot value, boolean present) {
         return new PostureStatePayload(mob.getId(), mob.getUUID(),
                 value.current(), value.max(), value.broken(), present);
     }

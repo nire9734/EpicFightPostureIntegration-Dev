@@ -151,11 +151,19 @@ final class ForgeExistingPatchRefresh {
                 compatibleMobs++;
                 if (EpicFightPatchOwnership.state(mob.getType()) != EpicFightPatchOwnership.State.OWNED) continue;
                 ownedMobs++;
+                ResourceLocation typeId = EntityType.getKey(mob.getType());
+                boolean readyForResync = !VanillaHumanoidCompat.hasPendingArmatureUpdate(typeId)
+                        && !ForgeMultipartParentBridge.isQuarantined(mob);
                 // Only Epic Fight's exact generic fallback may be replaced.
                 // Keep genuine native/addon patches, including subclasses of GlobalMobPatch.
                 EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
                 if (existing != null && existing.getClass() != GlobalMobPatch.class) {
                     alreadyPatched++;
+                    if (readyForResync && isOurInitializedPatch(existing)) {
+                        // C-08: ensure clients that ran StartTracking before approval receive
+                        // the initial Posture snapshot without waiting for a reconnect.
+                        dev.nire9734.epicfightposture.sync.PostureSyncEvents.resyncAfterApproval(mob);
+                    }
                     LOGGER.debug("EFPI kept existing Epic Fight patch {} for {} ({})",
                             existing.getClass().getName(), mob.getType(), mob.getUUID());
                     continue;
@@ -165,6 +173,9 @@ final class ForgeExistingPatchRefresh {
                     InstallResult result = install(mob, level, existing);
                     if (result == InstallResult.UPDATED) {
                         updated++;
+                        if (readyForResync) {
+                            dev.nire9734.epicfightposture.sync.PostureSyncEvents.resyncAfterApproval(mob);
+                        }
                     } else if (result == InstallResult.DEFERRED) {
                         deferred++;
                         LOGGER.info("EFPI deferred live patch refresh for {} ({}) while HOLD_STABILIZING; will attach after stabilization",
@@ -202,6 +213,45 @@ final class ForgeExistingPatchRefresh {
                     mob.getType(), mob.getUUID(), level.isClientSide() ? "CLIENT" : "SERVER", exception);
             return false;
         }
+    }
+
+    /**
+     * Resyncs Posture HUD state for already-loaded, eligible, initialized EFPI-owned
+     * mobs after a deferred combat update finishes (C-08). Never touches foreign,
+     * uninitialized, quarantined, or still-deferred entities.
+     */
+    static void resyncApprovedType(MinecraftServer server, ResourceLocation id) {
+        if (server == null || id == null || !server.isSameThread()) {
+            return;
+        }
+        EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(id);
+        if (type == null
+                || !VanillaHumanoidCompat.isCompatibilityEnabled(type)
+                || EpicFightPatchOwnership.state(type) != EpicFightPatchOwnership.State.OWNED
+                || VanillaHumanoidCompat.hasPendingArmatureUpdate(id)) {
+            return;
+        }
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Entity entity : level.getAllEntities()) {
+                if (!(entity instanceof Mob mob) || mob.isRemoved() || mob.getType() != type) {
+                    continue;
+                }
+                if (ForgeMultipartParentBridge.isQuarantined(mob)) {
+                    continue;
+                }
+                EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
+                if (isOurInitializedPatch(existing)) {
+                    dev.nire9734.epicfightposture.sync.PostureSyncEvents.resyncAfterApproval(mob);
+                }
+            }
+        }
+    }
+
+    private static boolean isOurInitializedPatch(EntityPatch<?> patch) {
+        if (!(patch instanceof LightweightHumanoidPatch) && !(patch instanceof LightweightSpiderPatch)) {
+            return false;
+        }
+        return patch instanceof LivingEntityPatch<?> living && living.isInitialized();
     }
 
     private enum InstallResult { UPDATED, DEFERRED }

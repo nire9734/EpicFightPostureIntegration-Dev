@@ -504,12 +504,17 @@ public final class NeoForgeAutoCompatibility {
             }
             if (!RendererDiscoveryStore.isRuntimeApproved(id, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID)) {
                 revertToCanonicalOrDefer(server, id, type, "withdrawn_after_combat");
+                dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync
+                        .removeWithdrawnTypes(server, Set.of(id));
                 continue;
             }
             boolean applied = registerTrustedDedicatedTarget(server, id, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID);
             if (applied) {
                 LOGGER.info("EFPI deferred NeoForge synced armature resolved side=SERVER id={} status={} appliedHash={} gen={}",
                         id, ARMATURE_STATE.status(id), ARMATURE_STATE.appliedHash(id), ARMATURE_STATE.generation(id));
+                if (!ARMATURE_STATE.hasPendingUpdate(id)) {
+                    NeoForgeExistingPatchRefresh.resyncApprovedType(server, id);
+                }
             }
         }
     }
