@@ -53,11 +53,14 @@ Java 側で全フレームの `model[]`・`skin[]`・メッシュ・Weight を�
    py -3 tools/quality/build_viewer.py '.efpi-local/<captureRun>/capture' '.efpi-local/quality-4way' --scale root
    ```
    - ビューワー UI（`viewer.html`）のみ更新したい場合は `--skip-java` を付与すれば再抽出・Minecraft 再起動は不要です。
-3. ローカル HTTP サーバーで開く:
-   ```powershell
-   py -3 -m http.server 8765 --directory '.efpi-local/quality-4way'
-   ```
-   ブラウザで `http://localhost:8765/viewer.html` を開きます。
+3. ローカル HTTP サーバーで開く（開発者による手動起動・停止運用）:
+   - **[open_viewer.bat](open_viewer.bat) をダブルクリック**すると、`127.0.0.1:8765` で専用コンソールを起動し、既定のブラウザで `http://127.0.0.1:8765/viewer.html` を自動で開きます。
+   - Python 3 未導入・再生データ（`viewer.html` / `manifest.json`）未生成・ポート `8765` 競合時はエラーメッセージを表示して停止します。
+   - サーバーを停止するには、開いたコンソールウィンドウで `Ctrl+C` を押してください。
+   - コマンドライン起動例:
+     ```powershell
+     py -3 -m http.server 8765 --bind 127.0.0.1 --directory '.efpi-local/quality-4way'
+     ```
 
 ## カメラ・表示（`VIEW-01`）
 

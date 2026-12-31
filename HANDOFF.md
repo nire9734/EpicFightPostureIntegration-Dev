@@ -22,7 +22,7 @@
 - **単体テスト（XML 照合済み）**:
   - Forge 1.20.1 `BindRetargetQualityTest`: **`11/11 passed`** (`0 skipped, 0 failures, 0 errors`, `0.125s`)
   - NeoForge 1.21.1 `BindRetargetQualityTest`: **`11/11 passed`** (`0 skipped, 0 failures, 0 errors`, `0.138s`)
-- **実ブラウザ検証**（`http://127.0.0.1:8765/viewer.html`、`task-5404` 起動中）: JS コンソールエラー **0**、HTTP 4xx/5xx **0**（11/11 成功）。明色/暗色背景切替、正面投影（Zombie）、Enderman `guard_break` 1.000s（破綻解消）、Maledictus `guard_break`（`Maledictus_Layer` `実α`/`α強調`/OFF 切替 & `execution` 再生 `0.000→3.850s`）、Monstrosity `execution` 2.000s（発光 3 レイヤー）、Ignis `guard_break`（`Ignis_Shield_Layer`）を確認。
+- **実ブラウザ検証**（`http://127.0.0.1:8765/viewer.html`、`task-5404` 起動中 → 停止済み）: JS コンソールエラー **0**、HTTP 4xx/5xx **0**（11/11 成功）。明色/暗色背景切替、正面投影（Zombie）、Enderman `guard_break` 1.000s（破綻解消）、Maledictus `guard_break`（`Maledictus_Layer` `実α`/`α強調`/OFF 切替 & `execution` 再生 `0.000→3.850s`）、Monstrosity `execution` 2.000s（発光 3 レイヤー）、Ignis `guard_break`（`Ignis_Shield_Layer`）を確認。
 
 ## 残存制約・次の作業
 
