@@ -47,7 +47,8 @@ import yesman.epicfight.world.damagesource.StunType;
  */
 public final class NeoForgePostureServerEvents {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final PostureEngine<LivingEntity> ENGINE = new PostureEngine<>(new NeoForgeHost());
+    private static final NeoForgeHost HOST = new NeoForgeHost();
+    private static final PostureEngine<LivingEntity> ENGINE = new PostureEngine<>(HOST);
     /** Player-versus-player Posture on Epic Fight stamina. */
     private static final PvpPostureEngine<Player> PVP = new PvpPostureEngine<>(
             new EpicFightPvpHost(NeoForgeServerSettings::serverPvpEnabled,
@@ -183,6 +184,13 @@ public final class NeoForgePostureServerEvents {
      */
     public static PostureEngine.SyncState stateForTracking(LivingEntity mob) {
         return mob instanceof Player player ? PVP.snapshot(player) : ENGINE.snapshot(mob, true);
+    }
+
+    /** Fast, observation-free eligibility check for preserving undamaged pristine HUDs (C-09). */
+    public static boolean canKeepPristineHud(LivingEntity mob) {
+        if (mob == null || mob.isRemoved()) return false;
+        if (mob instanceof Player) return true;
+        return canReceive(mob) && !HOST.isBlacklisted(mob);
     }
 
     /** Clear per-mob posture state when the entity leaves the server level. */

@@ -1,45 +1,45 @@
-# HANDOFF — CONNECT.6a Posture 同期ライフサイクル修正完了（C-07 / C-08・ローカル検証済み・独立監査待ち）
+# HANDOFF — CONNECT.6b Posture 同期追加修正完了（C-09 / C-10・ローカル検証済み・再監査待ち）
 
-- 作業ブランチ: **`feature/animation-quality`**（開始コード: `3dc81b9dd0d6eba4f48d2ebe2fe4f11d3ad8cecb` / 前回文書: `0f1f1d04f2d4e03ab427260ded0587d91cb4d2f9`）。
+- 作業ブランチ: **`feature/animation-quality`**（前回監査 HEAD: `1b1b50be080fc555bfec4082e6aec36eba029e88` / `CONNECT.6` 検証基準コード: `3dc81b9dd0d6eba4f48d2ebe2fe4f11d3ad8cecb`）。
 - 保全基準ブランチ: `feature/body-profile-compatibility`（未変更・コード `b214da24d9f45885f5192bc845e74b650ae01954` / FULL CI Run [`52876084558`](https://github.com/nire9734/EpicFightPostureIntegration-Dev/actions/runs/52876084558) 全 3 ジョブ success）。
 - **正式完了承認済み**: `ARCH` / `DETECT`（CI Run `52773480054`）・`MULTIPART`（code `b214da2`・FULL CI Run `52876084558`。**一般 Multipart 既定有効化は未承認・既定 `false` 維持**）。
-- **プロトコル**: `rig-sync v4` / `REPORT_FORMAT_V3` / `schema: 4`（変更なし）。BIND・RETARGET アルゴリズム、Mob 固有処理、通常周期同期のパケット数・走査量は未変更。
+- **プロトコル**: `rig-sync v4` / `REPORT_FORMAT_V3` / `schema: 4`（変更なし）。BIND・RETARGET アルゴリズム、Mob 固有処理、既存安全性検査（`rigProof` / `EntityFollowGate`）は未変更。
 
-## `CONNECT.6` 手動実機検証結果（`3dc81b9`・合格＋2 件発見）
+## `CONNECT.6b` — 独立監査指摘（C-09 / C-10）対応内容
 
-- **証拠保全先**: `.efpi-local/manual-verify-3dc81b9/`（`forge-logs/`・`neoforge-logs/`・`pre-state-backup/`。旧 NeoForge 重複 JAR は `pre-state-backup/neoforge/` へ退避済み・未削除）。
-- **合格**: Forge 1.20.1 / NeoForge 1.21.1 双方で旧キャッシュ更新（`cataclysm:maledictus` `5da5c73dc9acfdcd` → **`3b0fec4bffb9433c`** / `contract=71dbcfbb85786c56`、`royal_draugr` `92687948f9e65d38`、`draugr` `0f49d2a719a08a2d` — 両 Loader 完全一致）、重点 3 体（`Maledictus`/`Netherite Monstrosity`/`Ignis`）＋`Zombie` 目視確認、追加レイヤー、Multipart 追従（`liveBindDelta=0.0000`）、再起動復元、`RETARGET` 退避 0・`QUARANTINE` 0・例外 0。
-- **発見不具合**:
-  - **C-07（Medium）**: Forge で承認取消後に未ダメージ `Netherite Monstrosity` を攻撃すると赤 HP＋黄/白 Posture バーが表示され、満タンのまま減らない（NeoForge の未ダメージ条件では未再現・不存在とは断定せず）。
-  - **C-08（暫定 High）**: NeoForge で `revoke` → 切断 → 再接続（2 回目ログイン）直後、`StartTracking` が再承認より `0.289s` 先行したため `Maledictus` が一時的に `UNSUPPORTED / ENTITY_BLACKLISTED` となり、3 回目ログインで再承認・`selectRig`・Patch 更新なしに自然復帰。
-- **旧版発生条件確認**: `b214da2` の実コード照合で、`PostureSyncEvents.onStartTracking` / `NeoForgePostureSync.onStartTracking` が `LAST_SENT`/`LAST` 未登録のまま `present=true` を送信し、`ForgeExistingPatchRefresh` / `NeoForgeExistingPatchRefresh` が初期化済み既存 Patch を `SKIPPED` して再同期しない構造が同一であることを確認済み。
+### C-09（High）— 再同期後の未ダメージ HUD 誤消去
+- **修正前失敗確認**: `forceResyncPristineSurvivesPeriodicTicksAndClearsOnRevocation_C09`（L231）および `syncInitialNowPristineSurvivesPeriodicTicks_C09`（L259）を先に追加し、Forge 実行で **`10 tests completed, 2 failed`** を確認済み。
+- **修正**: [PostureSyncTracker.java](common/src/main/java/dev/nire9734/epicfightposture/PostureSyncTracker.java) の `Entry` を **3 状態分離**（`lastActive` / `lastPristine` / `primedPlayers`）し、`BroadcastKind`（`ACTIVE` / `PRISTINE`）を明示化（満タン値推定なし）。
+  - `syncPeriodic(entity, activeSnapshot, stillEligible, sender)` は、未追跡個体（`entry == null`）では `stillEligible` を呼ばず即 return（追加負荷 0）。追跡済みかつ `activeSnapshot == null` の場合のみ遅延適格性確認（[PostureManager.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/PostureManager.java) `canKeepPristineHud` / [NeoForgePostureServerEvents.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/NeoForgePostureServerEvents.java) `canKeepPristineHud` — `observe()` 副作用なし・O(1)）を実行。
+  - **適格かつ未ダメージ（`lastActive == null`）**: `lastPristine` / `primedPlayers` を誤消去せずパケット 0 件。
+  - **非適格化（取消・報告更新・競合・隔離・ブラックリスト）**: `lastActive` / `lastPristine` / `primedPlayers` いずれであっても `present=false` で確実に消去。
+  - `PRISTINE` 送信は既存の `ACTIVE` バーを上書きせず、`ACTIVE` が `null` に戻った場合は従来どおり消去。
+  - [PostureSyncEvents.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/sync/PostureSyncEvents.java) / [NeoForgePostureSync.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/neoforge/network/NeoForgePostureSync.java) の `syncInitialNow` / `resyncAfterApproval` も `BroadcastKind.ACTIVE` / `PRISTINE` を明示。
 
-## `CONNECT.6a` 修正内容（共通状態機械＋両 Loader 統一契約）
+### C-10（Medium）— 本番呼出経路の共有化・追加検証
+- **共通ヘルパー抽出（本番直接利用）**:
+  - `PostureSyncTracker.withdrawnTargets(previous, current)`: [HumanoidDiscoveryServer.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/HumanoidDiscoveryServer.java) と [NeoForgeRendererDiscoveryServer.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/neoforge/discovery/NeoForgeRendererDiscoveryServer.java) の **`revokeReport()` だけでなく `processReport()` / `acceptReport()`** でも呼出し、報告内容更新・種別/骨格競合による承認喪失時も即座に `removeWithdrawnTypes()` を実行。
+  - `PostureSyncTracker.shouldResyncExistingPatch(...)`: [ForgeExistingPatchRefresh.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/ForgeExistingPatchRefresh.java) と [NeoForgeExistingPatchRefresh.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/neoforge/compat/NeoForgeExistingPatchRefresh.java) 双方で直接呼出し、非所有・未初期化・隔離・延期中・`canUsePatch()==false` を一律抑止。
+- **追加テスト（[PostureSyncTrackerTest.java](common/src/test/java/dev/nire9734/epicfightposture/PostureSyncTrackerTest.java) `8 → 14` 件）**:
+  - C-09 2 件（`forceResyncTracking` / `syncInitialNow` の pristine が複数 `syncPeriodic(null)` を越えて維持され、非適格化/取消時に消去）
+  - 未追跡個体の `stillEligible` 未呼出＋`PRISTINE` 非上書き＋`ACTIVE` 期限切れ消去
+  - `shouldResyncExistingPatch` 全 7 ガード条件
+  - `RendererDiscoveryStore`＋`RendererDiscoveryReportProcessor` を通した **報告更新・競合（`CONFLICT`）時の承認喪失→消去→部分取消による復帰→周期維持**
+  - `Snapshot.REMOVAL`（`0,0,false,present=false`）と `ClientPostureStore.remove()` 整合確認（Forge `PostureSyncPacket.handle` / NeoForge `NeoForgePostureNetworking.receiveOnClient` はともに `present=false` で値無視・削除）
+- **ヘッドレス JUnit の限界（未検証範囲の明示）**: `ServerLevel` / `EntityPatchProvider` / `AttachmentEntityPatchProvider` を伴う実 Minecraft ワールド上での `HumanoidDiscoveryServer`・`ForgeExistingPatchRefresh`・`NeoForgeExistingPatchRefresh`・`PostureSyncPacket` ワイヤ送受信のエンドツーエンド実行は、後続の手動実機再検証で確認する。
 
-- **新規共通クラス**: [PostureSyncTracker.java](common/src/main/java/dev/nire9734/epicfightposture/PostureSyncTracker.java)（純 Java 17・`neoforge-1.21.1/build.gradle` の明示 `include` に追加）。
-  - 状態分離: `UNTRACKED` / `PRISTINE_SYNCED`（単一 Player の `StartTracking` のみ、`primedPlayers` で弱参照管理・`lastBroadcast` 非汚染）/ `BROADCAST_SYNCED`（Entity 単位の broadcast）。
-  - **C-07**:
-    - [PostureSyncEvents.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/sync/PostureSyncEvents.java) / [NeoForgePostureSync.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/neoforge/network/NeoForgePostureSync.java) を `PostureSyncTracker` へ委譲。
-    - `syncPeriodic()` は `lastBroadcast == null` の未ダメージ個体を誤消去しない。
-    - `removeNow()` は `lastBroadcast` だけでなく `primedPlayers` からも `present=false` を送信。
-    - `HumanoidDiscoveryServer.revokeReport()` / `NeoForgeRendererDiscoveryServer.revokeReport()` で `previous \ current` の **最終承認喪失 `EntityType` のみ** `removeWithdrawnTypes()` を呼び、`forceRemoveTracking()` で `LAST` 未登録状態からも確実に消去（部分取消時は非消去、実行中 `keepExcludedExecution` は保護）。
-  - **C-08**:
-    - `PostureSyncEvents.resyncAfterApproval()` / `NeoForgePostureSync.resyncAfterApproval()` が `forceResyncTracking()` により同一値でも再同期を実行（`snapshot == null` の非適格/非所有/隔離/延期対象は送信拒否）。
-    - [ForgeExistingPatchRefresh.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/ForgeExistingPatchRefresh.java) / [NeoForgeExistingPatchRefresh.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/neoforge/compat/NeoForgeExistingPatchRefresh.java) で初期化済み EFPI 所有 Patch（`SKIPPED_OWNED_READY`）および `UPDATED` を、非隔離・非延期・Server 適格性（NeoForge は `canUsePatch` / `rigProof` 含む）確認後に再同期。非所有 Patch は再同期しない。
-    - [VanillaHumanoidCompat.java](forge-1.20.1/src/main/java/dev/nire9734/epicfightposture/compat/humanoid/VanillaHumanoidCompat.java) / [NeoForgeAutoCompatibility.java](neoforge-1.21.1/src/main/java/dev/nire9734/epicfightposture/neoforge/compat/NeoForgeAutoCompatibility.java) の `tickPendingArmatureUpdates()` で戦闘中延期解除時に `resyncApprovedType()`、戦闘後取消時に `removeWithdrawnTypes()` を実行。
-- **新規回帰テスト**: [PostureSyncTrackerTest.java](common/src/test/java/dev/nire9734/epicfightposture/PostureSyncTrackerTest.java)（8 テストケース・C-07/C-08/複数 Player 順序/部分取消 vs 最終取消/戦闘中延期・解除/非所有・隔離対象ガード/leave・clear を両 Loader で実行）。
-
-## ローカル検証結果（`CONNECT.6a`）
+## ローカル検証結果（`CONNECT.6b`）
 
 | 検証項目 | 結果 |
 | --- | --- |
-| Forge 1.20.1 フル JUnit | `BUILD SUCCESSFUL in 48s`。**106 suites / `619/619 passed`**（`0 skipped, 0 failures, 0 errors`、`PostureSyncTrackerTest` **`8/8`**）。 |
-| NeoForge 1.21.1 フル JUnit | `BUILD SUCCESSFUL in 40s`。**100 suites / `586/586 passed`**（`0 skipped, 0 failures, 0 errors`、`PostureSyncTrackerTest` **`8/8`**）。 |
-| 性能影響 | 通常周期同期の追加走査・追加パケット **0**（`revoke` / 再承認 / 延期解除の稀少イベント時のみ）。 |
+| Forge 1.20.1 フル JUnit | `BUILD SUCCESSFUL in 46s`。**106 suites / `625/625 passed`**（`0 skipped, 0 failures, 0 errors`、`PostureSyncTrackerTest` **`14/14`**）。 |
+| NeoForge 1.21.1 フル JUnit | `BUILD SUCCESSFUL in 41s`。**100 suites / `592/592 passed`**（`0 skipped, 0 failures, 0 errors`、`PostureSyncTrackerTest` **`14/14`**）。 |
+| 性能影響 | 未追跡個体への追加負荷 **0**。追跡済み未ダメージ個体も周期ごとに `O(1)` の `canKeepPristineHud` 確認のみでパケット増加 **0**。 |
 | 稼働タスク / サーバー | **0 件**（ポート `25565` 解放済み）。 |
 
-## 未確認事項・次の作業・承認境界
+## 次の作業・承認境界
 
-- **次工程**: `CONNECT.6a` の独立監査 → 承認後に **Forge / NeoForge 手動再検証**（C-07 消去確認、C-08 2 回目再接続直後の即時復帰確認）。
-- **`VERIFY` へ引き継ぎ**: GeckoLib 実モデル（Mod JAR 未導入）、複数 OP 競合実機、合成非一様スケール＋補助関節の実機描画、残存 `region_crossings`（`Monstrosity`/`Ignis` 予算超過フレーム・EF/CE 5 体）、性能評価、FULL CI、Coral Golem 既知接地問題（除外）。
-- **未承認**: 一般 Multipart 既定有効化、`main` 統合、旧ブランチ削除、公開、FULL CI 実行。
+- **次工程**: `CONNECT.6b` 再監査 → 承認後に Forge / NeoForge 手動実機再検証（C-07 取消消去、C-08 再承認 2 回目ログイン直後の即時復帰、C-09 再同期後の未ダメージ HUD 維持）。
+- **`CONNECT.6` 証拠保全先**: `.efpi-local/manual-verify-3dc81b9/`（`forge-logs/`・`neoforge-logs/`・`pre-state-backup/`。旧 NeoForge 重複 JAR 退避済み・未削除）。
+- **`VERIFY` 引き継ぎ**: GeckoLib 実モデル（Mod JAR 未導入）、複数 OP 競合実機、合成非一様スケール＋補助関節、残存 `region_crossings`（`Monstrosity`/`Ignis` 予算超過フレーム・EF/CE 5 体）、性能評価、FULL CI、Coral Golem 既知接地問題（除外）。
+- **未承認**: 手動実機検証開始、一般 Multipart 既定有効化、`main` 統合、旧ブランチ削除、公開、FULL CI 実行。

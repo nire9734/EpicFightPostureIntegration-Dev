@@ -1,26 +1,30 @@
 package dev.nire9734.epicfightposture;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
- * Shared, loader-independent Posture HUD synchronization state machine (C-07 / C-08).
+ * Shared, loader-independent Posture HUD synchronization state machine (C-07 / C-08 / C-09 / C-10).
  *
- * <p>Explicitly separates entity-wide broadcast state ({@code lastBroadcast}) from
- * single-player {@code StartTracking} priming ({@code primedPlayers}) so that:
+ * <p>Explicitly separates three independent client sync states per entity:
  * <ul>
- *   <li>A single player's {@code StartTracking} never poisons entity-wide
- *       deduplication for other players or active combat updates.</li>
- *   <li>Normal undamaged eligible mobs keep their HUD across periodic ticks
- *       (zero spurious removals, zero extra periodic packets).</li>
- *   <li>Explicit removal on final approval withdrawal (C-07) clears client HUDs
- *       even when only a pristine {@code StartTracking} snapshot was ever sent
- *       (i.e. {@code lastBroadcast == null}).</li>
- *   <li>Approval/re-approval and deferred-combat completion (C-08) can force a
- *       tracking resync even when the snapshot values match {@code lastBroadcast}.</li>
+ *   <li>{@code lastActive}: last active combat Posture snapshot broadcast
+ *       ({@code includePristine=false}).</li>
+ *   <li>{@code lastPristine}: last pristine initial snapshot broadcast
+ *       ({@code includePristine=true}, e.g. late attach or post-approval resync).</li>
+ *   <li>{@code primedPlayers}: individual players primed via {@code StartTracking}
+ *       (never mutates entity-wide broadcast deduplication).</li>
  * </ul>
+ *
+ * <p>Because {@code lastPristine} is kept distinct from {@code lastActive}, periodic
+ * ticks ({@code activeSnapshot == null}) never erase a pristine HUD while the entity
+ * remains eligible (C-09). Conversely, if the entity becomes ineligible (revoked,
+ * blacklisted, quarantined, report-updated to unsupported), the lazy eligibility
+ * check clears {@code lastActive}, {@code lastPristine}, and {@code primedPlayers}.</p>
  *
  * @param <E> server-side living entity type
  * @param <P> server-side player type
@@ -37,13 +41,19 @@ public final class PostureSyncTracker<E, P> {
         }
     }
 
+    /** Explicitly distinguishes active server Posture state from pristine initial bars. */
+    public enum BroadcastKind {
+        ACTIVE,
+        PRISTINE
+    }
+
     public enum LifecycleState {
         /** No broadcast sent and no player primed via StartTracking. */
         UNTRACKED,
-        /** One or more players received a pristine snapshot via StartTracking only. */
+        /** Pristine HUD sent (StartTracking and/or pristine broadcast), no active combat state yet. */
         PRISTINE_SYNCED,
-        /** Active or broadcast snapshot was sent to all tracking players. */
-        BROADCAST_SYNCED
+        /** Active server Posture state was broadcast to all tracking players. */
+        ACTIVE_SYNCED
     }
 
     @FunctionalInterface
@@ -57,20 +67,60 @@ public final class PostureSyncTracker<E, P> {
     }
 
     private static final class Entry<P> {
-        Snapshot lastBroadcast;
+        Snapshot lastActive;
+        Snapshot lastPristine;
         final Set<P> primedPlayers = Collections.newSetFromMap(new WeakHashMap<>());
 
         boolean hasAnyClientEntry() {
-            return lastBroadcast != null || !primedPlayers.isEmpty();
+            return lastActive != null || lastPristine != null || !primedPlayers.isEmpty();
+        }
+
+        Snapshot removalPayload() {
+            if (lastActive != null) return lastActive;
+            if (lastPristine != null) return lastPristine;
+            return Snapshot.REMOVAL;
         }
     }
 
     private final Map<E, Entry<P>> entries = new WeakHashMap<>();
 
+    /** Shared withdrawal computation used identically by Forge and NeoForge discovery servers. */
+    public static <T> Set<T> withdrawnTargets(Set<T> previous, Set<T> current) {
+        if (previous == null || previous.isEmpty()) {
+            return Set.of();
+        }
+        Set<T> withdrawn = new HashSet<>(previous);
+        if (current != null && !current.isEmpty()) {
+            withdrawn.removeAll(current);
+        }
+        return withdrawn;
+    }
+
+    /**
+     * Shared C-08 admission gate for resyncing an already-initialized existing patch
+     * after approval/re-approval or deferred combat resolution.
+     */
+    public static boolean shouldResyncExistingPatch(
+            boolean compatEnabled,
+            boolean efpiTypeOwned,
+            boolean efpiPatchOwned,
+            boolean patchInitialized,
+            boolean patchUsable,
+            boolean quarantined,
+            boolean deferred) {
+        return compatEnabled
+                && efpiTypeOwned
+                && efpiPatchOwned
+                && patchInitialized
+                && patchUsable
+                && !quarantined
+                && !deferred;
+    }
+
     /**
      * Handles {@code StartTracking} for a single {@code player}. Never mutates
-     * {@code lastBroadcast}, so Player A's tracking order never suppresses
-     * Player B or subsequent active combat broadcasts.
+     * {@code lastActive} or {@code lastPristine}, so Player A's tracking order
+     * never suppresses Player B or subsequent broadcasts.
      */
     public synchronized boolean onStartTracking(
             E entity,
@@ -97,71 +147,110 @@ public final class PostureSyncTracker<E, P> {
     }
 
     /**
-     * Periodic tick synchronization for active Posture state only ({@code includePristine=false}).
+     * Periodic tick synchronization for active Posture state only ({@code includePristine=false}),
+     * with lazy eligibility verification when an entity is tracked without an active state (C-09).
      *
-     * <p>When {@code activeSnapshot == null}:
-     * <ul>
-     *   <li>If {@code lastBroadcast != null}, the previously broadcast active state
-     *       became ineligible and must be cleared for all tracking players.</li>
-     *   <li>If {@code lastBroadcast == null} (e.g. a normal undamaged mob primed only
-     *       via {@code StartTracking}), nothing is sent so its pristine HUD stays intact.</li>
-     * </ul>
+     * <p>Untracked entities ({@code entry == null}) return immediately without invoking
+     * {@code stillEligible}. Normal undamaged eligible entities keep their pristine HUD
+     * with zero extra packets. Entities that lose eligibility (revoke, conflict, report
+     * update, blacklist, quarantine) are cleared even when only pristine state was sent.</p>
      */
     public synchronized boolean syncPeriodic(
             E entity,
             Snapshot activeSnapshot,
+            BooleanSupplier stillEligible,
             BroadcastSender<E> sender) {
         if (entity == null) {
             return false;
         }
         Entry<P> entry = entries.get(entity);
         if (activeSnapshot == null) {
-            if (entry != null && entry.lastBroadcast != null) {
-                Snapshot removed = entry.lastBroadcast;
+            if (entry == null || !entry.hasAnyClientEntry()) {
+                return false;
+            }
+            boolean eligible = stillEligible == null || stillEligible.getAsBoolean();
+            if (!eligible) {
+                Snapshot removed = entry.removalPayload();
+                entries.remove(entity);
+                sender.send(entity, removed, false);
+                return true;
+            }
+            if (entry.lastActive != null) {
+                Snapshot removed = entry.lastActive;
                 entries.remove(entity);
                 sender.send(entity, removed, false);
                 return true;
             }
             return false;
         }
-        return broadcastIfChanged(entity, entry, activeSnapshot, sender);
+        return broadcastIfChanged(entity, entry, activeSnapshot, BroadcastKind.ACTIVE, sender);
     }
 
-    /** Sends an immediate update only when the snapshot changed from {@code lastBroadcast}. */
+    /** Convenience overload assuming an entity without active state remains eligible. */
+    public synchronized boolean syncPeriodic(
+            E entity,
+            Snapshot activeSnapshot,
+            BroadcastSender<E> sender) {
+        return syncPeriodic(entity, activeSnapshot, () -> true, sender);
+    }
+
+    /** Sends an immediate active-state update only when changed from {@code lastActive}. */
     public synchronized boolean syncIfChanged(
             E entity,
             Snapshot snapshot,
             BroadcastSender<E> sender) {
-        if (entity == null || snapshot == null) {
+        return syncIfChanged(entity, snapshot, BroadcastKind.ACTIVE, sender);
+    }
+
+    /**
+     * Sends an immediate update only when changed from the corresponding slot
+     * ({@code lastActive} for {@link BroadcastKind#ACTIVE}, {@code lastPristine}
+     * for {@link BroadcastKind#PRISTINE}). A pristine push never overwrites an
+     * already-broadcast active bar.
+     */
+    public synchronized boolean syncIfChanged(
+            E entity,
+            Snapshot snapshot,
+            BroadcastKind kind,
+            BroadcastSender<E> sender) {
+        if (entity == null || snapshot == null || kind == null) {
             return false;
         }
-        return broadcastIfChanged(entity, entries.get(entity), snapshot, sender);
+        return broadcastIfChanged(entity, entries.get(entity), snapshot, kind, sender);
     }
 
     /**
      * Forces a tracking broadcast on approval/re-approval transition or deferred
-     * combat resolution (C-08), even when {@code snapshot} equals {@code lastBroadcast}.
+     * combat resolution (C-08), even when {@code snapshot} equals the previous value.
      * Callers must pass {@code null} whenever the entity is ineligible, unapproved,
      * foreign-owned, uninitialized, quarantined, or deferred.
      */
     public synchronized boolean forceResyncTracking(
             E entity,
             Snapshot snapshot,
+            BroadcastKind kind,
             BroadcastSender<E> sender) {
-        if (entity == null || snapshot == null) {
+        if (entity == null || snapshot == null || kind == null) {
             return false;
         }
         Entry<P> entry = entries.computeIfAbsent(entity, ignored -> new Entry<>());
-        entry.lastBroadcast = snapshot;
-        entry.primedPlayers.clear();
+        recordBroadcast(entry, snapshot, kind);
         sender.send(entity, snapshot, true);
         return true;
     }
 
+    /** Convenience overload defaulting to {@link BroadcastKind#PRISTINE} (initial resync). */
+    public synchronized boolean forceResyncTracking(
+            E entity,
+            Snapshot snapshot,
+            BroadcastSender<E> sender) {
+        return forceResyncTracking(entity, snapshot, BroadcastKind.PRISTINE, sender);
+    }
+
     /**
      * Clears client state when an entity becomes ineligible, quarantined, or dead.
-     * Sends {@code present=false} if either {@code lastBroadcast} was sent OR any
-     * player was primed via {@code StartTracking} (C-07).
+     * Sends {@code present=false} if {@code lastActive}, {@code lastPristine}, or
+     * any {@code StartTracking}-primed player exists (C-07 / C-09).
      */
     public synchronized boolean removeIfTracked(E entity, BroadcastSender<E> sender) {
         if (entity == null) {
@@ -169,8 +258,7 @@ public final class PostureSyncTracker<E, P> {
         }
         Entry<P> entry = entries.remove(entity);
         if (entry != null && entry.hasAnyClientEntry()) {
-            Snapshot removed = entry.lastBroadcast != null ? entry.lastBroadcast : Snapshot.REMOVAL;
-            sender.send(entity, removed, false);
+            sender.send(entity, entry.removalPayload(), false);
             return true;
         }
         return false;
@@ -178,17 +266,14 @@ public final class PostureSyncTracker<E, P> {
 
     /**
      * Unconditionally broadcasts {@code present=false} and drops local tracking state.
-     * Reserved for explicit final approval withdrawal (C-07) so even entities whose
-     * prior prime packet predated tracker state cannot leave a stale client HUD.
+     * Reserved for explicit final approval withdrawal / report conflict (C-07 / C-10).
      */
     public synchronized void forceRemoveTracking(E entity, BroadcastSender<E> sender) {
         if (entity == null) {
             return;
         }
         Entry<P> entry = entries.remove(entity);
-        Snapshot removed = (entry != null && entry.lastBroadcast != null)
-                ? entry.lastBroadcast
-                : Snapshot.REMOVAL;
+        Snapshot removed = entry != null ? entry.removalPayload() : Snapshot.REMOVAL;
         sender.send(entity, removed, false);
     }
 
@@ -209,8 +294,8 @@ public final class PostureSyncTracker<E, P> {
         if (entry == null || !entry.hasAnyClientEntry()) {
             return LifecycleState.UNTRACKED;
         }
-        return entry.lastBroadcast != null
-                ? LifecycleState.BROADCAST_SYNCED
+        return entry.lastActive != null
+                ? LifecycleState.ACTIVE_SYNCED
                 : LifecycleState.PRISTINE_SYNCED;
     }
 
@@ -223,14 +308,29 @@ public final class PostureSyncTracker<E, P> {
             E entity,
             Entry<P> existing,
             Snapshot snapshot,
+            BroadcastKind kind,
             BroadcastSender<E> sender) {
-        if (existing != null && snapshot.same(existing.lastBroadcast)) {
+        if (kind == BroadcastKind.PRISTINE) {
+            if (existing != null && (existing.lastActive != null || snapshot.same(existing.lastPristine))) {
+                return false;
+            }
+        } else if (existing != null && snapshot.same(existing.lastActive)) {
             return false;
         }
         Entry<P> entry = existing != null ? existing : entries.computeIfAbsent(entity, ignored -> new Entry<>());
-        entry.lastBroadcast = snapshot;
-        entry.primedPlayers.clear();
+        recordBroadcast(entry, snapshot, kind);
         sender.send(entity, snapshot, true);
         return true;
+    }
+
+    private static <P> void recordBroadcast(Entry<P> entry, Snapshot snapshot, BroadcastKind kind) {
+        if (kind == BroadcastKind.ACTIVE) {
+            entry.lastActive = snapshot;
+            entry.lastPristine = null;
+        } else {
+            entry.lastPristine = snapshot;
+            entry.lastActive = null;
+        }
+        entry.primedPlayers.clear();
     }
 }

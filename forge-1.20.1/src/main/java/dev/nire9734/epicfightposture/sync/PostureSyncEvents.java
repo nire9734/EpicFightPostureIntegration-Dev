@@ -40,7 +40,9 @@ public final class PostureSyncEvents {
         if (Math.floorMod(entity.tickCount + entity.getId(), SYNC_INTERVAL_TICKS) != 0) {
             return;
         }
-        TRACKER.syncPeriodic(entity, snapshot(entity, false), PostureSyncEvents::sendTracking);
+        TRACKER.syncPeriodic(entity, snapshot(entity, false),
+                () -> PostureManager.canKeepPristineHud(entity),
+                PostureSyncEvents::sendTracking);
     }
 
     /** Sends an immediate state change caused by damage, parry, break, or execution transitions. */
@@ -48,7 +50,8 @@ public final class PostureSyncEvents {
         if (!RuntimeAccess.isServerEntity(entity)) {
             return;
         }
-        TRACKER.syncIfChanged(entity, snapshot(entity, false), PostureSyncEvents::sendTracking);
+        TRACKER.syncIfChanged(entity, snapshot(entity, false),
+                PostureSyncTracker.BroadcastKind.ACTIVE, PostureSyncEvents::sendTracking);
     }
 
     /**
@@ -59,19 +62,34 @@ public final class PostureSyncEvents {
         if (!RuntimeAccess.isServerEntity(entity)) {
             return;
         }
-        TRACKER.syncIfChanged(entity, snapshot(entity, true), PostureSyncEvents::sendTracking);
+        PostureSyncTracker.Snapshot active = snapshot(entity, false);
+        if (active != null) {
+            TRACKER.syncIfChanged(entity, active,
+                    PostureSyncTracker.BroadcastKind.ACTIVE, PostureSyncEvents::sendTracking);
+            return;
+        }
+        TRACKER.syncIfChanged(entity, snapshot(entity, true),
+                PostureSyncTracker.BroadcastKind.PRISTINE, PostureSyncEvents::sendTracking);
     }
 
     /**
      * Forces an initial Posture HUD resync after approval/re-approval or deferred
-     * combat resolution (C-08), even when snapshot values match {@code lastBroadcast}.
-     * Only sends if the entity is currently server-eligible (non-null snapshot).
+     * combat resolution (C-08), even when snapshot values match previous broadcasts.
+     * Distinguishes ACTIVE vs PRISTINE explicitly so periodic ticks never erase
+     * an undamaged eligible mob's HUD (C-09).
      */
     public static void resyncAfterApproval(LivingEntity entity) {
         if (!RuntimeAccess.isServerEntity(entity)) {
             return;
         }
-        TRACKER.forceResyncTracking(entity, snapshot(entity, true), PostureSyncEvents::sendTracking);
+        PostureSyncTracker.Snapshot active = snapshot(entity, false);
+        if (active != null) {
+            TRACKER.forceResyncTracking(entity, active,
+                    PostureSyncTracker.BroadcastKind.ACTIVE, PostureSyncEvents::sendTracking);
+            return;
+        }
+        TRACKER.forceResyncTracking(entity, snapshot(entity, true),
+                PostureSyncTracker.BroadcastKind.PRISTINE, PostureSyncEvents::sendTracking);
     }
 
     /** Removes a stale client HUD entry when a server-side state becomes ineligible or quarantined. */

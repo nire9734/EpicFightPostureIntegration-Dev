@@ -152,14 +152,16 @@ final class ForgeExistingPatchRefresh {
                 if (EpicFightPatchOwnership.state(mob.getType()) != EpicFightPatchOwnership.State.OWNED) continue;
                 ownedMobs++;
                 ResourceLocation typeId = EntityType.getKey(mob.getType());
-                boolean readyForResync = !VanillaHumanoidCompat.hasPendingArmatureUpdate(typeId)
-                        && !ForgeMultipartParentBridge.isQuarantined(mob);
+                boolean deferredType = VanillaHumanoidCompat.hasPendingArmatureUpdate(typeId);
+                boolean quarantined = ForgeMultipartParentBridge.isQuarantined(mob);
                 // Only Epic Fight's exact generic fallback may be replaced.
                 // Keep genuine native/addon patches, including subclasses of GlobalMobPatch.
                 EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
                 if (existing != null && existing.getClass() != GlobalMobPatch.class) {
                     alreadyPatched++;
-                    if (readyForResync && isOurInitializedPatch(existing)) {
+                    if (dev.nire9734.epicfightposture.PostureSyncTracker.shouldResyncExistingPatch(
+                            true, true, isOurPatch(existing), isPatchInitialized(existing),
+                            true, quarantined, deferredType)) {
                         // C-08: ensure clients that ran StartTracking before approval receive
                         // the initial Posture snapshot without waiting for a reconnect.
                         dev.nire9734.epicfightposture.sync.PostureSyncEvents.resyncAfterApproval(mob);
@@ -173,7 +175,7 @@ final class ForgeExistingPatchRefresh {
                     InstallResult result = install(mob, level, existing);
                     if (result == InstallResult.UPDATED) {
                         updated++;
-                        if (readyForResync) {
+                        if (!quarantined && !deferredType) {
                             dev.nire9734.epicfightposture.sync.PostureSyncEvents.resyncAfterApproval(mob);
                         }
                     } else if (result == InstallResult.DEFERRED) {
@@ -240,17 +242,20 @@ final class ForgeExistingPatchRefresh {
                     continue;
                 }
                 EntityPatch<?> existing = EpicFightCapabilities.getEntityPatch(mob, EntityPatch.class);
-                if (isOurInitializedPatch(existing)) {
+                if (dev.nire9734.epicfightposture.PostureSyncTracker.shouldResyncExistingPatch(
+                        true, true, isOurPatch(existing), isPatchInitialized(existing),
+                        true, ForgeMultipartParentBridge.isQuarantined(mob), false)) {
                     dev.nire9734.epicfightposture.sync.PostureSyncEvents.resyncAfterApproval(mob);
                 }
             }
         }
     }
 
-    private static boolean isOurInitializedPatch(EntityPatch<?> patch) {
-        if (!(patch instanceof LightweightHumanoidPatch) && !(patch instanceof LightweightSpiderPatch)) {
-            return false;
-        }
+    private static boolean isOurPatch(EntityPatch<?> patch) {
+        return patch instanceof LightweightHumanoidPatch || patch instanceof LightweightSpiderPatch;
+    }
+
+    private static boolean isPatchInitialized(EntityPatch<?> patch) {
         return patch instanceof LivingEntityPatch<?> living && living.isInitialized();
     }
 

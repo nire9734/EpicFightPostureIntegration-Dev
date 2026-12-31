@@ -338,10 +338,13 @@ public final class NeoForgeExistingPatchRefresh {
                     continue;
                 }
                 EntityPatch<?> current = mob.getData(attachment).getCapability();
-                if (isOurPatch(current)
+                boolean patchReady = isOurPatch(current)
                         && ((NeoForgeOwnedPatch) current).initialization().ready()
-                        && !current.uninitialized()
-                        && NeoForgeAutoCompatibility.canUsePatch(current)) {
+                        && !current.uninitialized();
+                if (dev.nire9734.epicfightposture.PostureSyncTracker.shouldResyncExistingPatch(
+                        true, true, isOurPatch(current), patchReady,
+                        patchReady && NeoForgeAutoCompatibility.canUsePatch(current),
+                        NeoForgeMultipartParentBridge.isQuarantined(mob), false)) {
                     dev.nire9734.epicfightposture.neoforge.network.NeoForgePostureSync.resyncAfterApproval(mob);
                 }
             }

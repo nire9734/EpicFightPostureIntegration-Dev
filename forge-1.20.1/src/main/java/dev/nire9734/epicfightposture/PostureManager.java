@@ -41,7 +41,8 @@ import java.util.WeakHashMap;
  */
 public final class PostureManager {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final PostureEngine<LivingEntity> ENGINE = new PostureEngine<>(new ForgeHost());
+    private static final ForgeHost HOST = new ForgeHost();
+    private static final PostureEngine<LivingEntity> ENGINE = new PostureEngine<>(HOST);
     /** Player-versus-player Posture on Epic Fight stamina. */
     private static final PvpPostureEngine<Player> PVP = new PvpPostureEngine<>(
             new EpicFightPvpHost(PostureServerConfig::serverPvpEnabled,
@@ -199,6 +200,13 @@ public final class PostureManager {
     /** Snapshot for the network synchronizer; see {@link PostureEngine#snapshot}. */
     public static PostureEngine.SyncState syncState(LivingEntity entity, boolean includePristine) {
         return entity instanceof Player player ? PVP.snapshot(player) : ENGINE.snapshot(entity, includePristine);
+    }
+
+    /** Fast, observation-free eligibility check for preserving undamaged pristine HUDs (C-09). */
+    public static boolean canKeepPristineHud(LivingEntity entity) {
+        if (entity == null || entity.isRemoved()) return false;
+        if (entity instanceof Player) return true;
+        return canReceivePosture(entity) && !HOST.isBlacklisted(entity);
     }
 
     public static void forgetState(LivingEntity entity, boolean notifyClients) {

@@ -146,6 +146,7 @@ public final class HumanoidDiscoveryServer {
             Set<ResourceLocation> vanillaSpider,
             Map<ResourceLocation, HumanoidJointPositions> skeletons) {
 
+        RendererDiscoveryStore.ActiveTargets previous = RendererDiscoveryStore.pendingTargets();
         RendererDiscoveryReportProcessor.Outcome outcome = RendererDiscoveryReportProcessor.process(
                 sender.getUUID(), environmentFingerprint, inspected,
                 vanillaHumanoid, extendedHumanoid, vanillaSpider,
@@ -183,6 +184,13 @@ public final class HumanoidDiscoveryServer {
                     sender.getGameProfile().getName());
             sender.sendSystemMessage(OperatorNoticeText.failure());
             return;
+        }
+        // C-07 / C-10: report updates or conflicts that withdraw an EntityType from
+        // pendingTargets must also clear stale client Posture HUDs immediately.
+        Set<ResourceLocation> withdrawnOnUpdate = withdrawnAll(previous, RendererDiscoveryStore.pendingTargets());
+        if (!withdrawnOnUpdate.isEmpty()) {
+            dev.nire9734.epicfightposture.sync.PostureSyncEvents.removeWithdrawnTypes(
+                    sender.getServer(), withdrawnOnUpdate);
         }
         LOGGER.info("{}", outcome.acceptanceSummary(sender.getGameProfile().getName()));
         ForgePostureCoverage.replaceTrustedRendererScan(
@@ -224,14 +232,15 @@ public final class HumanoidDiscoveryServer {
     private static Set<ResourceLocation> withdrawnAll(
             RendererDiscoveryStore.ActiveTargets previous,
             RendererDiscoveryStore.ActiveTargets current) {
-        Set<ResourceLocation> withdrawn = new java.util.HashSet<>();
-        withdrawn.addAll(previous.vanillaHumanoid());
-        withdrawn.addAll(previous.extendedHumanoid());
-        withdrawn.addAll(previous.vanillaSpider());
-        withdrawn.removeAll(current.vanillaHumanoid());
-        withdrawn.removeAll(current.extendedHumanoid());
-        withdrawn.removeAll(current.vanillaSpider());
-        return withdrawn;
+        Set<ResourceLocation> prevAll = new java.util.HashSet<>();
+        prevAll.addAll(previous.vanillaHumanoid());
+        prevAll.addAll(previous.extendedHumanoid());
+        prevAll.addAll(previous.vanillaSpider());
+        Set<ResourceLocation> currAll = new java.util.HashSet<>();
+        currAll.addAll(current.vanillaHumanoid());
+        currAll.addAll(current.extendedHumanoid());
+        currAll.addAll(current.vanillaSpider());
+        return dev.nire9734.epicfightposture.PostureSyncTracker.withdrawnTargets(prevAll, currAll);
     }
 
     @SubscribeEvent

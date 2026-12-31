@@ -1,5 +1,6 @@
 package dev.nire9734.epicfightposture;
 
+import dev.nire9734.epicfightposture.client.ClientPostureStore;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryReportProcessor;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoveryRuntime;
 import dev.nire9734.epicfightposture.compat.humanoid.RendererDiscoverySessions;
@@ -67,7 +68,7 @@ class PostureSyncTrackerTest {
 
         assertTrue(tracker.syncIfChanged("ignis", DAMAGED,
                 (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
-        assertEquals(PostureSyncTracker.LifecycleState.BROADCAST_SYNCED, tracker.stateOf("ignis"));
+        assertEquals(PostureSyncTracker.LifecycleState.ACTIVE_SYNCED, tracker.stateOf("ignis"));
 
         // Becoming ineligible on periodic sync sends present=false and clears state.
         assertTrue(tracker.syncPeriodic("ignis", null,
@@ -122,8 +123,9 @@ class PostureSyncTrackerTest {
         assertTrue(sent.get(0).present());
         assertEquals(PRISTINE, sent.get(0).snapshot());
 
-        // Normal syncIfChanged suppresses identical duplicate snapshot.
+        // Normal syncIfChanged(PRISTINE) suppresses identical duplicate snapshot.
         assertFalse(tracker.syncIfChanged("maledictus", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
                 (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
         assertEquals(1, sent.size());
 
@@ -200,7 +202,7 @@ class PostureSyncTrackerTest {
 
         tracker.forget("mobA");
         assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("mobA"));
-        assertEquals(PostureSyncTracker.LifecycleState.BROADCAST_SYNCED, tracker.stateOf("mobB"));
+        assertEquals(PostureSyncTracker.LifecycleState.ACTIVE_SYNCED, tracker.stateOf("mobB"));
 
         tracker.clear();
         assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("mobB"));
@@ -208,6 +210,192 @@ class PostureSyncTrackerTest {
         assertFalse(tracker.removeIfTracked("mobB",
                 (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
         assertEquals(2, sent.size());
+    }
+
+    @Test
+    void forceResyncPristineSurvivesPeriodicTicksAndClearsOnRevocation_C09() {
+        PostureSyncTracker<String, String> tracker = new PostureSyncTracker<>();
+        List<Sent> sent = new ArrayList<>();
+
+        // 1. StartTracking while unapproved.
+        assertFalse(tracker.onStartTracking("maledictus", "playerA", null,
+                (e, p, s, pr) -> sent.add(new Sent("player", e, p, s, pr))));
+        assertTrue(sent.isEmpty());
+
+        // 2. Re-approval pushes pristine initial snapshot (undamaged eligible mob).
+        assertTrue(tracker.forceResyncTracking("maledictus", PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(1, sent.size());
+        assertTrue(sent.get(0).present());
+
+        // 3. Multiple periodic ticks with activeSnapshot == null (still eligible, just undamaged).
+        for (int i = 0; i < 5; i++) {
+            assertFalse(tracker.syncPeriodic("maledictus", null,
+                    (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))),
+                    "C-09: periodic sync must NOT erase pristine HUD restored by forceResyncTracking");
+        }
+        // 4. HUD kept, zero present=false emitted.
+        assertEquals(1, sent.size());
+        assertTrue(sent.stream().allMatch(Sent::present));
+
+        // 5. Final revocation clears HUD reliably.
+        tracker.forceRemoveTracking("maledictus",
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr)));
+        assertEquals(2, sent.size());
+        assertFalse(sent.get(1).present());
+        assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("maledictus"));
+    }
+
+    @Test
+    void syncInitialNowPristineSurvivesPeriodicTicks_C09() {
+        PostureSyncTracker<String, String> tracker = new PostureSyncTracker<>();
+        List<Sent> sent = new ArrayList<>();
+
+        // Pristine initial broadcast via syncInitialNow (e.g. dynamic late attach).
+        assertTrue(tracker.syncIfChanged("monstrosity", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(1, sent.size());
+        assertTrue(sent.get(0).present());
+
+        // Duplicate pristine push suppressed while active state is absent.
+        assertFalse(tracker.syncIfChanged("monstrosity", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+
+        for (int i = 0; i < 5; i++) {
+            assertFalse(tracker.syncPeriodic("monstrosity", null, () -> true,
+                    (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))),
+                    "C-09: periodic sync must NOT erase pristine HUD sent by syncInitialNow");
+        }
+        assertEquals(1, sent.size());
+
+        // When eligibility is later lost, periodic sync clears the pristine HUD.
+        assertTrue(tracker.syncPeriodic("monstrosity", null, () -> false,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(2, sent.size());
+        assertFalse(sent.get(1).present());
+        assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("monstrosity"));
+    }
+
+    @Test
+    void syncPeriodicSkipsEligibilityCheckForUntrackedMobsAndNeverLetsPristineOverrideActive_C09() {
+        PostureSyncTracker<String, String> tracker = new PostureSyncTracker<>();
+        List<Sent> sent = new ArrayList<>();
+        int[] checks = {0};
+
+        // Untracked mob incurs zero eligibility checks.
+        assertFalse(tracker.syncPeriodic("sheep", null, () -> { checks[0]++; return false; },
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(0, checks[0]);
+
+        // Pristine -> active transition -> pristine must NOT overwrite active bar.
+        assertTrue(tracker.forceResyncTracking("ignis", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertTrue(tracker.syncIfChanged("ignis", DAMAGED,
+                PostureSyncTracker.BroadcastKind.ACTIVE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertEquals(PostureSyncTracker.LifecycleState.ACTIVE_SYNCED, tracker.stateOf("ignis"));
+        assertFalse(tracker.syncIfChanged("ignis", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+
+        // Active state expiring to null clears the HUD even while entity stays eligible.
+        assertTrue(tracker.syncPeriodic("ignis", null, () -> true,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertFalse(sent.get(sent.size() - 1).present());
+        assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("ignis"));
+    }
+
+    @Test
+    void shouldResyncExistingPatchGuardsForeignUninitializedQuarantinedAndDeferred_C10() {
+        // Only the exact fully eligible EFPI-owned initialized state passes.
+        assertTrue(PostureSyncTracker.shouldResyncExistingPatch(true, true, true, true, true, false, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(false, true, true, true, true, false, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(true, false, true, true, true, false, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(true, true, false, true, true, false, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(true, true, true, false, true, false, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(true, true, true, true, false, false, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(true, true, true, true, true, true, false));
+        assertFalse(PostureSyncTracker.shouldResyncExistingPatch(true, true, true, true, true, false, true));
+    }
+
+    @Test
+    void reportUpdateAndConflictWithdrawTargetAndClearStaleHud_C10() {
+        RendererDiscoveryStore.bootstrap("srv-c10", configDir);
+        RendererDiscoveryReportProcessor.invalidateRuntimeValidation();
+
+        ResourceLocation maledictus = ResourceLocation.tryParse("cataclysm:maledictus");
+        UUID opA = UUID.randomUUID();
+        UUID opB = UUID.randomUUID();
+        RendererDiscoverySessions sessions = new RendererDiscoverySessions();
+        RendererDiscoveryUpload.Assembler<ResourceLocation> uploads = new RendererDiscoveryUpload.Assembler<>();
+        PostureSyncTracker<String, String> tracker = new PostureSyncTracker<>();
+        List<Sent> sent = new ArrayList<>();
+
+        // Initial approval by OP A.
+        RendererDiscoveryReportProcessor.process(opA, FP, Set.of(maledictus), Set.of(),
+                Set.of(maledictus), Set.of(), id -> true, (id, kind) -> true,
+                ids -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertTrue(tracker.forceResyncTracking("mal_c10", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+
+        // OP B reports the same entity as unsupported -> CONFLICT withdraws it via shared withdrawnTargets().
+        var beforeConflict = RendererDiscoveryStore.pendingTargets();
+        RendererDiscoveryReportProcessor.process(opB, FP, Set.of(maledictus), Set.of(),
+                Set.of(), Set.of(), id -> true, (id, kind) -> true,
+                ids -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        Set<ResourceLocation> withdrawnOnConflict = withdrawnAll(beforeConflict, RendererDiscoveryStore.pendingTargets());
+        assertEquals(Set.of(maledictus), withdrawnOnConflict);
+        tracker.forceRemoveTracking("mal_c10",
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr)));
+        assertFalse(sent.get(sent.size() - 1).present());
+        assertEquals(PostureSyncTracker.LifecycleState.UNTRACKED, tracker.stateOf("mal_c10"));
+
+        // Revoking OP B restores OP A's approval -> resync survives periodic ticks (C-09 + C-10).
+        assertEquals(RendererDiscoveryStore.Revocation.REMOVED,
+                RendererDiscoveryReportProcessor.revoke(FP + "@" + opB, sessions, uploads,
+                        (id, kind) -> true, ids -> new RendererDiscoveryRuntime.LiveRefresh(0, 0)).status());
+        assertTrue(RendererDiscoveryStore.isRuntimeApproved(maledictus, RendererDiscoveryRuntime.Kind.EXTENDED_HUMANOID));
+        assertTrue(tracker.forceResyncTracking("mal_c10", PRISTINE,
+                PostureSyncTracker.BroadcastKind.PRISTINE,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+        assertFalse(tracker.syncPeriodic("mal_c10", null, () -> true,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
+
+        // OP A updates its own report to unsupported -> withdrawn & cleared immediately.
+        var beforeUpdate = RendererDiscoveryStore.pendingTargets();
+        RendererDiscoveryReportProcessor.process(opA, FP, Set.of(maledictus), Set.of(),
+                Set.of(), Set.of(), id -> true, (id, kind) -> true,
+                ids -> new RendererDiscoveryRuntime.LiveRefresh(0, 0));
+        assertEquals(Set.of(maledictus), withdrawnAll(beforeUpdate, RendererDiscoveryStore.pendingTargets()));
+        tracker.forceRemoveTracking("mal_c10",
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr)));
+        assertFalse(sent.get(sent.size() - 1).present());
+    }
+
+    @Test
+    void removalSnapshotIntegratesCleanlyWithClientPostureStore_C10() {
+        ClientPostureStore.clear();
+        int entityId = 4242;
+        UUID uuid = UUID.randomUUID();
+        ClientPostureStore.update(entityId, uuid, PRISTINE.current(), PRISTINE.max(), PRISTINE.broken());
+        assertNotNull(ClientPostureStore.get(entityId, uuid));
+
+        // Both Forge PostureSyncPacket.handle and NeoForgePostureNetworking.receiveOnClient
+        // call ClientPostureStore.remove(id, uuid) whenever present == false, ignoring REMOVAL values.
+        PostureSyncTracker<String, String> tracker = new PostureSyncTracker<>();
+        tracker.forceRemoveTracking("saved_mob", (e, snapshot, present) -> {
+            assertEquals(PostureSyncTracker.Snapshot.REMOVAL, snapshot);
+            assertFalse(present);
+            if (!present) {
+                ClientPostureStore.remove(entityId, uuid);
+            }
+        });
+        assertNull(ClientPostureStore.get(entityId, uuid));
+        ClientPostureStore.clear();
     }
 
     @Test
@@ -280,19 +468,23 @@ class PostureSyncTrackerTest {
                 (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr)));
         assertTrue(sent.get(sent.size() - 1).present());
         assertEquals(PRISTINE, sent.get(sent.size() - 1).snapshot());
-        assertEquals(PostureSyncTracker.LifecycleState.BROADCAST_SYNCED, tracker.stateOf("mal_1"));
+        assertEquals(PostureSyncTracker.LifecycleState.PRISTINE_SYNCED, tracker.stateOf("mal_1"));
+        // Verify C-09: deferred recovery pristine bar survives subsequent periodic ticks!
+        assertFalse(tracker.syncPeriodic("mal_1", null, () -> true,
+                (e, s, pr) -> sent.add(new Sent("track", e, null, s, pr))));
     }
 
     private static Set<ResourceLocation> withdrawnAll(
             RendererDiscoveryStore.ActiveTargets previous,
             RendererDiscoveryStore.ActiveTargets current) {
-        Set<ResourceLocation> withdrawn = new HashSet<>();
-        withdrawn.addAll(previous.vanillaHumanoid());
-        withdrawn.addAll(previous.extendedHumanoid());
-        withdrawn.addAll(previous.vanillaSpider());
-        withdrawn.removeAll(current.vanillaHumanoid());
-        withdrawn.removeAll(current.extendedHumanoid());
-        withdrawn.removeAll(current.vanillaSpider());
-        return withdrawn;
+        Set<ResourceLocation> prevAll = new HashSet<>();
+        prevAll.addAll(previous.vanillaHumanoid());
+        prevAll.addAll(previous.extendedHumanoid());
+        prevAll.addAll(previous.vanillaSpider());
+        Set<ResourceLocation> currAll = new HashSet<>();
+        currAll.addAll(current.vanillaHumanoid());
+        currAll.addAll(current.extendedHumanoid());
+        currAll.addAll(current.vanillaSpider());
+        return PostureSyncTracker.withdrawnTargets(prevAll, currAll);
     }
 }

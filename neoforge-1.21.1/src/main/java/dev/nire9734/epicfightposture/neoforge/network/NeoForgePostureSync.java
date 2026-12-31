@@ -40,30 +40,47 @@ public final class NeoForgePostureSync {
 
     public static void syncPeriodic(LivingEntity mob, PostureEngine.SyncState state) {
         if (Math.floorMod(mob.tickCount + mob.getId(), PostureTuning.SYNC_INTERVAL_TICKS) != 0) return;
-        TRACKER.syncPeriodic(mob, toSnapshot(state), NeoForgePostureSync::sendTracking);
+        TRACKER.syncPeriodic(mob, toSnapshot(state),
+                () -> NeoForgePostureServerEvents.canKeepPristineHud(mob),
+                NeoForgePostureSync::sendTracking);
     }
 
     /** A null state (blacklisted or untracked mob) has nothing to send. */
     public static void syncNow(LivingEntity mob, PostureEngine.SyncState state) {
         if (state == null || mob.level().isClientSide()) return;
-        TRACKER.syncIfChanged(mob, toSnapshot(state), NeoForgePostureSync::sendTracking);
+        TRACKER.syncIfChanged(mob, toSnapshot(state),
+                PostureSyncTracker.BroadcastKind.ACTIVE, NeoForgePostureSync::sendTracking);
     }
 
     /** Pushes an initial pristine snapshot immediately after dynamic Server patch attach (M-08). */
     public static void syncInitialNow(LivingEntity mob) {
         if (mob == null || mob.level().isClientSide()) return;
+        PostureSyncTracker.Snapshot active = toSnapshot(NeoForgePostureServerEvents.stateForSync(mob));
+        if (active != null) {
+            TRACKER.syncIfChanged(mob, active,
+                    PostureSyncTracker.BroadcastKind.ACTIVE, NeoForgePostureSync::sendTracking);
+            return;
+        }
         TRACKER.syncIfChanged(mob, toSnapshot(NeoForgePostureServerEvents.stateForTracking(mob)),
-                NeoForgePostureSync::sendTracking);
+                PostureSyncTracker.BroadcastKind.PRISTINE, NeoForgePostureSync::sendTracking);
     }
 
     /**
      * Forces an initial Posture HUD resync after approval/re-approval or deferred
-     * combat resolution (C-08), even when snapshot values match {@code lastBroadcast}.
+     * combat resolution (C-08), even when snapshot values match previous broadcasts.
+     * Distinguishes ACTIVE vs PRISTINE explicitly so periodic ticks never erase
+     * an undamaged eligible mob's HUD (C-09).
      */
     public static void resyncAfterApproval(LivingEntity mob) {
         if (mob == null || mob.level().isClientSide()) return;
+        PostureSyncTracker.Snapshot active = toSnapshot(NeoForgePostureServerEvents.stateForSync(mob));
+        if (active != null) {
+            TRACKER.forceResyncTracking(mob, active,
+                    PostureSyncTracker.BroadcastKind.ACTIVE, NeoForgePostureSync::sendTracking);
+            return;
+        }
         TRACKER.forceResyncTracking(mob, toSnapshot(NeoForgePostureServerEvents.stateForTracking(mob)),
-                NeoForgePostureSync::sendTracking);
+                PostureSyncTracker.BroadcastKind.PRISTINE, NeoForgePostureSync::sendTracking);
     }
 
     public static void removeNow(LivingEntity mob) {
