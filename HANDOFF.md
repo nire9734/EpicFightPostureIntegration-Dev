@@ -1,26 +1,35 @@
-# HANDOFF — 個体別追従ゲート実追従状態連動修正完了・独立確認待ち（コード固定 `106dc43`）
+# HANDOFF — FIX.1〜FIX.3 修正・両 loader 検証完了／独立再監査待ち（コード固定 `a2172f0`）
 
-- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `106dc43815d7f58208cdfa869eb7c731fb1e9a71`**）。
+- 作業ブランチ `feature/body-profile-compatibility`（基点 `7b9d1d108b5e3be895fb2e64000fbd800f2d00f7`、3.4.1基準 `4854484fc1e9ddcd1b33d881f8b1b6b399f2cb60`、**コード固定 HEAD: `a2172f05b154456211213df43f3ea0d0291f3785`**）。
 - **正式完了承認済み**: **ARCH / DETECT**（FULL CI Run `52773480054`・code `0022078`）。
 - **次バージョン工程（[ROADMAP](docs/ROADMAP.md)）**: `BASE → ARCH → DETECT → MULTIPART → BIND → RETARGET → VERIFY → RELEASE`（`SPIDER`・`SELECT`・`QUALITY` 延期）。
-- **保全済み検証 JAR（`.efpi-local/manual-verify-106dc43/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
-  - Forge 1.20.1: `9475327D6C553E8DCC20A35D4A0553D045308B379F19C1E7468333836C4F669E`
-  - NeoForge 1.21.1: `0E83709BBF32552FCDE0D735110A828ECAC84A9FA642E22E5EDCFCB4D875017A`
+- **保全済み検証 JAR（`.efpi-local/manual-verify-a2172f0/`・既定 `efpi.enableMultipartProductionCandidate=false`）**:
+  - Forge 1.20.1: `938CBA4E45502D59064A7DD71CE6A770FAA5F09BA56A78ED24D419E3B134DA6C`
+  - NeoForge 1.21.1: `DC629C931A88AAE443D023F93E76FCD8D5ACBCB7525CDAE50B8980A86B7EBC78`
   - 配置済み検証環境（SHA-256 一致確認済み）: `.efpi-local/dedserver-multipart/mods/`、`.efpi-local/neoforge-verify-mods/`、`.efpi-local/neoforge-smoke-server/server/mods/`。
-  - 旧保全 JAR（`434fb7d` / `d231d63` / `e4c7f60` / `aeca8ca` / `0022078` / `6aa2c06` / `6422b16`）は未変更維持。
-- **今回修正（`106dc43` — 4ファイル・Forge/NeoForge 対称・既存 `EntityFollowGate` 通信基盤利用）**:
-  - **骨格適格性と実 Part 追従成立状態の分離**: `MultipartRuntimeController.isFollowEstablished(key, entityInstance, mode, expectedSkeletonGeneration)` を追加。許可済みインスタンス・非隔離・非所有権喪失・非 HOLD・非空 `binding`・`skeletonGeneration` 一致・（`PRODUCTION` 時は `isProductionFollowEligible()`）を要求。
-  - **送信順序を実追従処理後に変更**: Forge `ForgeMultipartParentBridge.updatePartFollow` / NeoForge `NeoForgeMultipartParentBridge.updatePartFollow` で、`CONTROLLER.updateFollow(...)` の完了・例外処理後にのみ `syncFollowGate(mob, true, false)` を送信。
-  - **失効経路の網羅**: 死亡/離脱、骨格不適格、`rawParts` 欠損/所有異常、`updateFollow` 例外（ロールバック後）、`binding == null`、証拠不足（`rejectedProductionEvidence` / `PRODUCTION` での `PROXIMITY_ONLY_DIAGNOSTIC`）、`HOLD_STABILIZING`、`HOLD_OWNER_UNAVAILABLE`、隔離（`quarantineCleanup`）、`tickPostEntityFollow` での追跡解除時に `revokeFollowGate` で即時失効。
-  - **`StartTracking` 厳格化**: 骨格適格性のみでの許可送信を廃止。`isFollowEnabled` / `LightweightHumanoidPatch` / 所有権 `OWNED` / 有効所有 Part / `CONTROLLER.isFollowEstablished(...)` / 骨格適格性の全成立時のみ `allowed=true` を送信し、不成立時は既存追跡者含め失効させたうえで参加プレイヤーへ `allowed=false` を送信。
-- **自動検証結果（`106dc43`）**:
-  - **Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**591/591 passed**・`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar` 含む）。
-  - **NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**558/558 passed**）。
-  - **追加テスト**: `MultipartRuntimeControllerTest.tracksFollowEstablishmentSeparatelyFromSkeletonEligibility`（未バインド・1 tick 中立・2 tick 連続バインド・`skeletonGeneration` 不一致・`HOLD_STABILIZING`・所有権喪失/復帰・隔離・`PRODUCTION` での `PROXIMITY_ONLY_DIAGNOSTIC` 拒否）。
-  - **Forge 1.20.1 Dedicated Server 実起動**（`dedserver-multipart`, `-Defpi.enableMultipartProductionCandidate=true`）: **`EXIT=0`**・`Done (5.895s)!`・stderr 空・保存済み `Netherite Monstrosity` の `HOLD_OWNER_UNAVAILABLE` → `OWNER_UNAVAILABLE_TIMEOUT` 隔離・状態解放までエラーなく完走。ログ: `.efpi-local/manual-verify-106dc43/forge-boot.log`。
-  - **NeoForge 1.21.1 Dedicated Server 実起動**（`neoforge-smoke-server`）: **`EXIT=0`**・`Done (0.956s)!`・stderr 空・`EFPI registered 2 NeoForge automatic compatibility target(s)`・エラーなし。ログ: `.efpi-local/manual-verify-106dc43/neoforge-boot.log`。
+  - 障害証拠保全: `.efpi-local/manual-verify-106dc43/incident-logs/`（`server-latest.log`・`client-latest.log`・`renderer-discovery.json`・`forge-diagnostics.tsv`）。
+  - 旧保全 JAR（`434fb7d`〜`106dc43`）は未変更維持。
+- **今回修正（`a2172f0` — 15ファイル・Forge/NeoForge 対称・`NetworkProtocol`: `"mod 3.4.1 (rig-sync v4)"`）**:
+  - **FIX.1 — EntityType 単位の骨格検証・部分受理**（`RendererDiscoveryReportProcessor`）:
+    - 形式・上限・認証・`null`・`extended` 外（orphan）等のプロトコル不正は従来どおり報告全体拒否。
+    - 個別 EntityType の寸法・構造・Armature 再構築検証失敗は `rejectedSkeletons` に記録し `validExtended` から除外（`validInspected` に残し再探索・複数 OP 競合・旧骨格破棄を fail-closed 化）。他の正常な EntityType の受理・登録・同期を継続。
+  - **FIX.2 — 汎用 Renderer スケール計測の反映**（閾値緩和・Mob 固有例外なし）:
+    - 原因: `Coral_Golem_Renderer.scale(...)` が `PoseStack.scale(1.75f, 1.75f, 1.75f)` を適用する一方、Server 側 `validateForEntity` が**未スケーリング**ピボット高 `0.99332047` を世界 Hitbox 高 `2.7` と直接比較していた（`0.3679 < 0.45`）。スケール反映後は `1.7383 / 2.7 = 0.6438`。Cataclysm 内の他非 1.0 倍率 Renderer（`Aptrgangr` `1.35`・`Coralssus` `1.35`・`Scylla` `1.15`・`Cindaria` `0.8` 等）も同一構造。
+    - 修正: `HumanoidJointPositions` に `(renderScaleX, renderScaleY, renderScaleZ)` を保持（`MIN_RENDER_SCALE=0.1F`〜`MAX_RENDER_SCALE=10.0F`、`canonicalHash()` は未スケーリング 51 float のまま維持、`equals`/`matches` はスケール差も検出）。`REPORT_FORMAT_V3`（`216 bytes/entry`、V2 も読込互換）・`RendererDiscoveryStore` `schema: 4`（`{"coords":[51],"scale":[3]}`）。Forge/NeoForge 双方で探索報告返信時に `LivingEntityRendererScaleInvoker` / `NeoForgeLivingRendererScaleInvoker` で実倍率を計測（未追加一時 Entity は `finally` で `discard()`）。比率閾値（`0.45`〜`1.60` 等）は一切緩和せず。
+  - **FIX.3 — 初期登録待ちと所有権喪失の分離**（`MultipartRuntimeController` / 両 Bridge）:
+    - `everAdmitted` と `isAwaitingInitialRegistration(key, ownerMissing, hasLiveEfpiPatch, alreadyApprovedByDiscovery)` を追加。
+    - Dedicated Server で初回探索報告前・未装着・未承認・`owner=MISSING`・非隔離の個体は **`HOLD_AWAITING_INITIAL_REGISTRATION`** として Posture・追従・オーバーライド無効（`EntityFollowGate` も未許可/失効）を維持し、`QUARANTINED` へ昇格させず、承認確立後に通常安定化・装着経路へ復帰。`FOREIGN`・`UNKNOWN`・既承認/既装着後の喪失・異常隔離は無条件解除せず維持し、`failedAttach` による再試行制限も維持。
+- **自動検証結果（`a2172f0`）**:
+  - **Forge 1.20.1 `test build --offline --no-daemon`**: 成功（**595/595 passed**、`checkHumanoidCoreDependencies`・`reobfJar`・`reobfJarJar` 含む）。
+  - **NeoForge 1.21.1 `test build --offline --no-daemon`**: 成功（**562/562 passed**）。
+  - **追加テスト**:
+    - `RendererDiscoverySkeletonSyncTest`: 混在報告での部分受理・`rejectedSkeletons`・再探索/OP 競合での旧骨格破棄・OP 取消での復帰・orphan 全体拒否・V3 スケール送受信・`schema: 4` 永続化・`schema: 2/3` 破棄。
+    - `HumanoidJointPositionsTest`: Coral Golem 実比率（未スケール拒否 / `1.75x` 受理）・範囲外/改ざんスケール拒否・スケール不一致検出。
+    - `MultipartRuntimeControllerTest`: `separatesAwaitingInitialRegistrationFromOwnershipLoss`。
+  - **Forge 1.20.1 Dedicated Server 実起動**（`dedserver-multipart`, `-Defpi.enableMultipartProductionCandidate=true`）: **`EXIT=0`**・`Done (6.525s)!`・`schema 3` 破棄確認・保存済み `Netherite Monstrosity` **2 個体**とも起動 4 秒超（80 tick 超）で **`HOLD_AWAITING_INITIAL_REGISTRATION` を維持・`QUARANTINED` 未発生**（ログ: `.efpi-local/manual-verify-a2172f0/forge-boot.log`）。
+  - **NeoForge 1.21.1 Dedicated Server 実起動**（`neoforge-smoke-server`, `-Defpi.enableMultipartProductionCandidate=true`）: **`EXIT=0`**・`Done (1.008s)!`・`schema 3` 破棄確認・`EFPI registered 2 NeoForge automatic compatibility target(s)`・エラーなし（ログ: `.efpi-local/manual-verify-a2172f0/neoforge-boot.log`）。
 - **未確認・保留事項**:
-  - **独立確認完了まで手動検証・正式 FULL CI は保留**（両手動検証環境へ `106dc43` JAR 配置済み）。
-  - 実 Client 接続が必要な検証（S2C 初回スナップショット & 個体別追従許可受信、Server/Client 実 `contractHash`・`STRICT_GEOMETRY_PROXIMITY` 一致、Part 追従位置・ダメージ転送・ガードブレイク・処刑・死亡解放、再接続・Chunk 再読込、競合・取消・戦闘中延期・canonical 復帰、旧個体 vs 新規個体）。
-  - 複数クライアント（2 アカウント同時接続）は追加アカウント不在のため実環境未検証。
-- **承認境界**: **手動検証着手（独立確認後）・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
+  - **独立再監査完了後に Forge 手動検証を再開**（Client 側も `a2172f0` JAR へ差し替え必須・サーバーは停止済み）。
+  - 実 Client 接続で `cataclysm:coral_golem` を含む実スキャン報告の `REPORT_FORMAT_V3` 受理・`cataclysm:netherite_monstrosity` の既存/新規個体 Patch 装着・Part 追従・Posture・処刑・死亡・再接続・Chunk 再読込・取消/復帰を確認すること。
+  - NeoForge 手動検証・複数クライアント（2 アカウント同時接続）は未実施。
+- **承認境界**: **独立再監査後の手動検証再開・正式 FULL CI・BIND/RETARGET 実装・一般 Multipart 既定有効化・main 統合・公開は保留／未承認。**
